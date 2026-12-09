@@ -1,0 +1,86 @@
+{
+  "parse_qr": {
+    "success": true,
+    "requestId": "req_parse",
+    "data": {
+      "isValid": true,
+      "encodedString": "TEST QR",
+      "country": "VN",
+      "qrProvider": "VietQR",
+      "bankBin": "970407",
+      "accountNumber": "TEST_ACCOUNT",
+      "beneficiaryName": "CÔNG TY TNHH MẪU",
+      "bankName": "Example Bank",
+      "currency": "VND"
+    }
+  },
+  "user": {
+    "data": { "userId": "user_123" }
+  },
+  "kyc": {
+    "data": { "kycStatus": "PENDING" }
+  },
+  "markets": {
+    "requestId": "req_markets",
+    "data": { "markets": { "VN": { "status": "APPROVED" } } }
+  },
+  "quote": {
+    "success": true,
+    "requestId": "req_quote",
+    "data": {
+      "quoteId": "quote_123",
+      "chainId": 148,
+      "fiatAmount": 250000,
+      "fiatCurrency": "VND",
+      "settlementAmount": "9.50",
+      "settlementCurrency": "USDC",
+      "exchangeRate": "26315.79",
+      "expiresAt": "2026-12-09T12:02:00Z"
+    }
+  },
+  "order": {
+    "success": true,
+    "requestId": "req_order",
+    "data": {
+      "orderId": "order_123",
+      "status": 0,
+      "statusLabel": "awaiting_deposit",
+      "chainId": 148,
+      "depositAddress": "TEST_DEPOSIT",
+      "encodedTransaction": "VEVTVCBYRFI=",
+      "expiresAt": "2026-12-09T12:02:00Z",
+      "memo": "TEST_MEMO",
+      "settlementAmount": "9.50",
+      "settlementAmountBaseUnits": "95000000",
+      "settlementCurrency": "USDC",
+      "tokenAddress": "USDC:TEST_ISSUER"
+    }
+  },
+  "verify": {
+    "success": true,
+    "requestId": "req_verify",
+    "data": {
+      "orderId": "order_123",
+      "status": 1,
+      "statusLabel": "processing",
+      "transactionHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "message": "Payment received"
+    }
+  },
+  "status": {
+    "success": true,
+    "requestId": "req_status",
+    "data": {
+      "orderId": "order_123",
+      "status": 2,
+      "statusLabel": "completed",
+      "chainId": 148,
+      "fiatAmount": 250000,
+      "fiatCurrency": "VND",
+      "settlementAmount": "9.50",
+      "settlementCurrency": "USDC",
+      "exchangeRate": "26315.79",
+      "transactionHash": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}
