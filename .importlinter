@@ -1,0 +1,30 @@
+[importlinter]
+root_package = countersign
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Layers depend inward
+type = layers
+containers = countersign
+layers =
+    entrypoints : bootstrap
+    adapters
+    application
+    domain
+
+[importlinter:contract:infrastructure]
+name = Inner layers are independent of infrastructure
+type = forbidden
+source_modules =
+    countersign.domain
+    countersign.application
+forbidden_modules =
+    fastapi
+    pydantic
+    pydantic_settings
+    sqlite3
+    httpx
+    stellar_sdk
+    anthropic
+    cv2
+    pypdfium2
