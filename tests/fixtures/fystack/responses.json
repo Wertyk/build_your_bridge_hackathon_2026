@@ -1,0 +1,24 @@
+{
+  "networks": [{ "internal_code": "STELLAR_TESTNET" }],
+  "assets": [{ "id": "test_asset", "symbol": "USDC" }],
+  "wallets": [{ "id": "wallet_123", "name": "Treasury wallet", "wallet_type": "mpc" }],
+  "create_wallet": {
+    "success": true,
+    "code": 0,
+    "data": { "wallet_id": "wallet_123", "status": "pending" }
+  },
+  "wallet_creation_status": { "wallet_id": "wallet_123", "status": "success" },
+  "withdrawal_status": {
+    "success": true,
+    "code": 0,
+    "data": {
+      "id": "withdrawal_123",
+      "status": "SUCCESS",
+      "amount": "1.5",
+      "recipient_address": "TEST_VAULT",
+      "transaction": {
+        "tx_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  }
+}
