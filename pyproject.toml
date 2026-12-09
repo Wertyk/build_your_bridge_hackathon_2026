@@ -1,0 +1,36 @@
+[project]
+name = "countersign"
+version = "0.1.0"
+description = "Verification of Payee for stablecoin-to-bank payments"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi>=0.166.0",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "uvicorn>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.17",
+    "pytest>=9.2.0",
+    "pytest-socket>=0.8.1",
+    "respx>=0.23.1",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+required_plugins = ["pytest-socket"]
+addopts = "--disable-socket --allow-unix-socket"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
