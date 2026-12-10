@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from countersign.domain import payout, xdr_guard
 from countersign.domain import vop as domain_vop
+from countersign.domain.passport import PaymentPassport
 
 from . import dto
 
@@ -153,7 +154,7 @@ def map_passport(
     gaian_source: str,
     reference_line: str,
 ) -> dto.Passport:
-    """Assemble a passport from its recorded fields until it has a domain model."""
+    """Assemble a wire passport from its recorded fields."""
     return dto.Passport(
         payout_id=payout_id,
         invoice_hash=invoice_hash,
@@ -167,5 +168,31 @@ def map_passport(
         usdc_amount=_money(usdc_amount),
         fx=fx,
         status_sources=dto.StatusSources(stellar=stellar_source, gaian=gaian_source),
+        reference_line=reference_line,
+    )
+
+
+def map_payment_passport(passport: PaymentPassport, reference_line: str) -> dto.Passport:
+    fx = passport.fx
+    return map_passport(
+        payout_id=passport.payout_id,
+        invoice_hash=passport.invoice_hash,
+        vop=passport.vop,
+        approvals=passport.approvals,
+        treasury_to_vault_tx=passport.treasury_to_vault_tx,
+        vault_to_gaian_tx=passport.vault_to_gaian_tx,
+        order_id=passport.order_id,
+        fiat_amount=passport.fiat_amount,
+        fiat_currency=passport.fiat_currency,
+        usdc_amount=passport.usdc_amount,
+        fx=dto.Fx(
+            source=fx.source,
+            rate=format(fx.oracle_rate, "f") if fx.oracle_rate is not None else None,
+            gaian_rate=format(fx.gaian_rate, "f"),
+            spread_bps=float(fx.spread_bps) if fx.spread_bps is not None else None,
+            at=fx.at,
+        ),
+        stellar_source=passport.stellar_source,
+        gaian_source=passport.gaian_source,
         reference_line=reference_line,
     )

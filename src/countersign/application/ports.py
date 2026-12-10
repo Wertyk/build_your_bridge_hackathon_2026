@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
+from countersign.domain.passport import OracleRate
 from countersign.domain.payout import (
     LedgerStatus,
     Order,
@@ -27,6 +28,12 @@ class PayeeLookup(Protocol):
 
 class SupplierRegistry(Protocol):
     def list_suppliers(self) -> tuple[Supplier, ...]: ...
+
+
+class FxOracle(Protocol):
+    def usd_per_unit(self, currency: str) -> OracleRate | None:
+        """Return USD per unit of fiat, or None when the oracle has no rate."""
+        ...
 
 
 class CustodyGateway(Protocol):

@@ -1,0 +1,308 @@
+{
+  "recordedAt": "2026-12-10T18:49:53+00:00",
+  "rpc": "https://mainnet.sorobanrpc.com",
+  "contract": "CBKGPWGKSKZF52CFHMTRR23TBWTPMRDIYZ4O2P5VS65BMHYH4DXMCJZC",
+  "network": "mainnet",
+  "calls": {
+    "decimals": {
+      "function": "decimals",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAAAQAAAAEAAAAAAAAAAAAAAABrGvRRAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAIZGVjaW1hbHMAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAAurDAAAAAAAAAAAAAAAAAAAGQM=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACGRlY2ltYWxzAAAAAQ==",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAIZGVjaW1hbHMAAAADAAAADg=="
+          ],
+          "minResourceFee": "6403",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAAwAAAA4="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "base": {
+      "function": "base",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAAAgAAAAEAAAAAAAAAAAAAAABrGvRTAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAEYmFzZQAAAAAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAAvmVAAAAAAAAAAAAAAAAAAAGVc=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAABGJhc2UAAAAB",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAEYmFzZQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1VTRAA="
+          ],
+          "minResourceFee": "6487",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAEAAAAAEAAAACAAAADwAAAAVPdGhlcgAAAAAAAA8AAAADVVNEAA=="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-PHP": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAAAwAAAAEAAAAAAAAAAAAAAABrGvRTAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1BIUAAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAA3QzgAAAAAAAAAAAAAAAAAAGlY=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1BIUAA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAAWsOIC48AAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+          ],
+          "minResourceFee": "6742",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAAWsOIC48AAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-BRL": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAABAAAAAEAAAAAAAAAAAAAAABrGvRTAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0JSTAAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAA1ITgAAAAAAAAAAAAAAAAAAGkw=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0JSTAA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAD+w3ePGJAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+          ],
+          "minResourceFee": "6732",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAD+w3ePGJAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-ARS": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAABQAAAAEAAAAAAAAAAAAAAABrGvRUAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0FSUwAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAA17fgAAAAAAAAAAAAAAAAAAGlA=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0FSUwA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAAA5RuOLiAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+          ],
+          "minResourceFee": "6736",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAAA5RuOLiAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-PEN": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAABgAAAAEAAAAAAAAAAAAAAABrGvRUAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1BFTgAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAA2EBgAAAAAAAAAAAAAAAAAAGlA=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1BFTgA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAGkHuT6PDAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+          ],
+          "minResourceFee": "6736",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAGkHuT6PDAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-COP": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAABwAAAAEAAAAAAAAAAAAAAABrGvRUAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0NPUAAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAA2urgAAAAAAAAAAAAAAAAAAGlQ=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0NPUAA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAAAaf9B8iAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+          ],
+          "minResourceFee": "6740",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAEQAAAAEAAAACAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAAAAaf9B8iAAAADwAAAAl0aW1lc3RhbXAAAAAAAAAFAAAAAGsa8yw="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-VND": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAACAAAAAEAAAAAAAAAAAAAAABrGvRUAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1ZORAAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAAx6fgAAAAAAAAAAAAAAAAAAGWY=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1ZORAA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAAQ=="
+          ],
+          "minResourceFee": "6502",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAAQ=="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-THB": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAACQAAAAEAAAAAAAAAAAAAAABrGvRVAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1RIQgAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAAx6fgAAAAAAAAAAAAAAAAAAGWY=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA1RIQgA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAAQ=="
+          ],
+          "minResourceFee": "6502",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAAQ=="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    },
+    "lastprice-IDR": {
+      "function": "lastprice",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "simulateTransaction",
+        "params": {
+          "transaction": "AAAAAgAAAAABlHJijueOuScU0i0DkJY8JNkn6gCZmUhuiR+sLaqcIQAAAGQAAAAAAAAACgAAAAEAAAAAAAAAAAAAAABrGvRVAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAJbGFzdHByaWNlAAAAAAAAAQAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0lEUgAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "transactionData": "AAAAAAAAAAIAAAAGAAAAAVRn2MqSsl7oRTsnGOtzDab2RGjGeO0/tZe6Fh8H4O7BAAAAFAAAAAEAAAAHJfwwYGXLubBUYdt47CWYAsuRYFO6Wzq5EbCnLdGoFDkAAAAAAAx6fgAAAAAAAAAAAAAAAAAAGWY=",
+          "events": [
+            "AAAAAQAAAAAAAAAAAAAAAgAAAAAAAAADAAAADwAAAAdmbl9jYWxsAAAAAA0AAAAgVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAAPAAAACWxhc3RwcmljZQAAAAAAABAAAAABAAAAAgAAAA8AAAAFT3RoZXIAAAAAAAAPAAAAA0lEUgA=",
+            "AAAAAQAAAAAAAAABVGfYypKyXuhFOycY63MNpvZEaMZ47T+1l7oWHwfg7sEAAAACAAAAAAAAAAIAAAAPAAAACWZuX3JldHVybgAAAAAAAA8AAAAJbGFzdHByaWNlAAAAAAAAAQ=="
+          ],
+          "minResourceFee": "6502",
+          "results": [
+            {
+              "auth": [],
+              "xdr": "AAAAAQ=="
+            }
+          ],
+          "latestLedger": 65927466
+        }
+      }
+    }
+  }
+}
