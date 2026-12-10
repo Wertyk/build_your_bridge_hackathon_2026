@@ -69,6 +69,7 @@ class GaianStatus(StrEnum):
     PENDING = "pending"
     AWAITING_DEPOSIT = "awaiting_deposit"
     PAYMENT_RECEIVED = "payment_received"
+    VERIFIED = "verified"
     QUEUED = "queued"
     PROCESSING = "processing"
     COMPLETED = "completed"

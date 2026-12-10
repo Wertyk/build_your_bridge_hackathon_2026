@@ -1,0 +1,28 @@
+{
+  "markets": {
+    "AR": {
+      "status": "APPROVED"
+    },
+    "BR": {
+      "status": "APPROVED"
+    },
+    "CO": {
+      "status": "APPROVED"
+    },
+    "ID": {
+      "status": "APPROVED"
+    },
+    "PE": {
+      "status": "APPROVED"
+    },
+    "PH": {
+      "status": "APPROVED"
+    },
+    "TH": {
+      "status": "APPROVED"
+    },
+    "VN": {
+      "status": "APPROVED"
+    }
+  }
+}

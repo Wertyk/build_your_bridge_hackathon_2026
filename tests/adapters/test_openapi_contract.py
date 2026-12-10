@@ -74,6 +74,7 @@ def test_openapi_documents_the_frontend_routes():
         "pending",
         "awaiting_deposit",
         "payment_received",
+        "verified",
         "queued",
         "processing",
         "completed",

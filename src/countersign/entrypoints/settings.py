@@ -1,16 +1,28 @@
-"""Secrets supplied through the process environment."""
+"""Runtime configuration supplied through the process environment."""
+
+from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_ignore_empty=True)
+    model_config = SettingsConfigDict(env_ignore_empty=True, hide_input_in_errors=True)
 
     gaian_api_key: SecretStr | None = None
     gaian_secret: SecretStr | None = None
+    gaian_user_id: str | None = None
     fystack_api_key: SecretStr | None = None
     fystack_api_secret: SecretStr | None = None
+    fystack_workspace_id: str | None = None
+    fystack_wallet_id: str | None = None
+    stellar_network: Literal["testnet"] = "testnet"
+    usdc_issuer: str | None = None
+    vault_public: str | None = None
+    treasury_address: str | None = None
+    registry_path: Path = Path("demo/registry.json")
+    db_path: Path = Path("countersign.sqlite3")
     vault_secret: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     operator_token: SecretStr | None = None

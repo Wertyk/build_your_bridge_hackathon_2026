@@ -1,0 +1,26 @@
+{
+  "success": true,
+  "requestId": "8891f238-5b60-44b2-b5b7-9b9d11004ebc",
+  "data": {
+    "isValid": true,
+    "encodedString": "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B",
+    "country": "VN",
+    "qrProvider": "vietqr",
+    "bankBin": "970407",
+    "accountNumber": "9704000000000018",
+    "beneficiaryName": "TRAN MINH QUANG",
+    "detailedQrInfo": {
+      "bankAccountNumber": "9704000000000018",
+      "bankCode": "970407",
+      "bankName": "Ngân hàng TMCP Kỹ thương Việt Nam",
+      "countryCode": "VN",
+      "qrType": "vietqr",
+      "recipientName": "TRAN MINH QUANG",
+      "content": null,
+      "amount": null,
+      "additionalData": null,
+      "timestamp": "2026-12-10T17:46:24.496Z"
+    },
+    "bankName": "Ngân hàng TMCP Kỹ thương Việt Nam"
+  }
+}
