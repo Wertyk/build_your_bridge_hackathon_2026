@@ -12,6 +12,8 @@ CONTRACT_PATH = Path(__file__).resolve().parents[2] / "openapi.json"
 EXPECTED_PATHS = {
     "/api/invoices": "get",
     "/api/invoices/{id}": "get",
+    "/api/batches": "post",
+    "/api/batches/{id}": "get",
     "/api/batches/{id}/approve": "post",
     "/api/batches/{id}/payout": "post",
     "/api/payouts/{id}/events": "get",
@@ -40,10 +42,10 @@ def test_openapi_documents_registered_accounts_and_public_bank_bin():
     assert registered_accounts["items"] == {"$ref": "#/components/schemas/QrDetails"}
 
 
-async def _request(method, path, headers=None):
+async def _request(method, path, *, headers=None, body=None):
     transport = httpx.ASGITransport(app=create_contract_app())
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        return await client.request(method, path, headers=headers)
+        return await client.request(method, path, headers=headers, json=body)
 
 
 def test_openapi_documents_the_frontend_routes():
@@ -61,6 +63,7 @@ def test_openapi_documents_the_frontend_routes():
     }
     for path, model in (
         ("/api/invoices/{id}", "Invoice"),
+        ("/api/batches/{id}", "Batch"),
         ("/api/batches/{id}/approve", "Batch"),
         ("/api/batches/{id}/payout", "PayoutStarted"),
         ("/api/passports/{id}", "Passport"),
@@ -101,13 +104,66 @@ def test_openapi_documents_the_frontend_routes():
     }
 
 
+def test_openapi_documents_batch_creation():
+    spec = create_contract_app().openapi()
+    operation = spec["paths"]["/api/batches"]["post"]
+    assert operation["requestBody"]["required"] is True
+    assert operation["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/BatchCreate"
+    }
+    batch_create = spec["components"]["schemas"]["BatchCreate"]
+    assert batch_create["required"] == ["invoiceIds"]
+    invoice_ids = batch_create["properties"]["invoiceIds"]
+    assert invoice_ids["type"] == "array"
+    assert invoice_ids["items"] == {"type": "string"}
+    assert invoice_ids["minItems"] == 1
+    assert invoice_ids["uniqueItems"] is True
+
+    responses = operation["responses"]
+    assert responses["201"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/Batch"
+    }
+    assert "unknown" in responses["404"]["description"].lower()
+    assert "blocked" in responses["409"]["description"].lower()
+
+
+def test_openapi_documents_batch_status_and_nullable_payout_id():
+    schemas = create_contract_app().openapi()["components"]["schemas"]
+    assert set(schemas["BatchStatus"]["enum"]) == {
+        "awaiting_approval",
+        "approved",
+        "paying",
+        "paid",
+        "failed",
+    }
+    batch = schemas["Batch"]
+    assert batch["properties"]["status"] == {"$ref": "#/components/schemas/BatchStatus"}
+    assert "payoutId" in batch["required"]
+    assert batch["properties"]["payoutId"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
+
+
 @pytest.mark.parametrize(("path", "method"), EXPECTED_PATHS.items())
 def test_contract_routes_are_unimplemented(path, method):
     response = asyncio.run(
-        _request(method, path.format(id="unit-test"), headers={"X-Idempotency-Key": "unit-test"})
+        _request(
+            method,
+            path.format(id="unit-test"),
+            headers={"X-Idempotency-Key": "unit-test"},
+            body={"invoiceIds": ["invoice-a", "invoice-b"]} if path == "/api/batches" else None,
+        )
     )
 
     assert response.status_code == 501
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"invoiceIds": []}, {"invoiceIds": ["invoice-a", "invoice-a"]}, {"invoiceIds": [1]}],
+)
+def test_create_batch_requires_a_nonempty_list_of_unique_string_ids(body):
+    response = asyncio.run(_request("POST", "/api/batches", body=body))
+
+    assert response.status_code == 422
 
 
 def test_start_payout_requires_idempotency_header():

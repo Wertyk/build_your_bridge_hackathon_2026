@@ -47,6 +47,17 @@
             "title": "Invoiceids",
             "type": "array"
           },
+          "payoutId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutid"
+          },
           "quote": {
             "anyOf": [
               {
@@ -63,8 +74,7 @@
             "type": "integer"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/BatchStatus"
           }
         },
         "required": [
@@ -74,10 +84,41 @@
           "approvals",
           "requiredApprovals",
           "status",
-          "quote"
+          "quote",
+          "payoutId"
         ],
         "title": "Batch",
         "type": "object"
+      },
+      "BatchCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "invoiceIds": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Invoiceids",
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "invoiceIds"
+        ],
+        "title": "BatchCreate",
+        "type": "object"
+      },
+      "BatchStatus": {
+        "enum": [
+          "awaiting_approval",
+          "approved",
+          "paying",
+          "paid",
+          "failed"
+        ],
+        "title": "BatchStatus",
+        "type": "string"
       },
       "DiffSegment": {
         "additionalProperties": false,
@@ -813,6 +854,89 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/batches": {
+      "post": {
+        "operationId": "create_batch_api_batches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Batch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "At least one invoice ID is unknown."
+          },
+          "409": {
+            "description": "At least one invoice is blocked by payee verification."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Batch"
+      }
+    },
+    "/api/batches/{id}": {
+      "get": {
+        "operationId": "get_batch_api_batches__id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Batch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Batch"
+      }
+    },
     "/api/batches/{id}/approve": {
       "post": {
         "operationId": "approve_batch_api_batches__id__approve_post",

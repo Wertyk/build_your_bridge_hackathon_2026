@@ -133,14 +133,14 @@ def test_quote_maps_exact_decimal_amounts():
     }
 
 
-def test_batch_serializes_approval_records_and_nullable_quote():
+def test_batch_serializes_approval_records_and_nullable_fields():
     batch = Batch(
         id="batch-id",
         invoice_ids=["invoice-id"],
         ceiling_usdc="1.5000000",
         approvals=[Approval(approver="Operator", at=NOW)],
         required_approvals=2,
-        status="pending_approval",
+        status="awaiting_approval",
     )
 
     assert batch.model_dump(mode="json") == {
@@ -149,9 +149,22 @@ def test_batch_serializes_approval_records_and_nullable_quote():
         "ceilingUsdc": "1.5000000",
         "approvals": [{"approver": "Operator", "at": "2026-12-10T12:00:00Z"}],
         "requiredApprovals": 2,
-        "status": "pending_approval",
+        "status": "awaiting_approval",
         "quote": None,
+        "payoutId": None,
     }
+
+
+def test_batch_rejects_unknown_status():
+    with pytest.raises(ValidationError, match="status"):
+        Batch(
+            id="batch-id",
+            invoice_ids=["invoice-id"],
+            ceiling_usdc="1.5000000",
+            approvals=[],
+            required_approvals=2,
+            status="pending_approval",
+        )
 
 
 @pytest.mark.parametrize("amount", [1.25, Decimal("1.2500000"), "1.25", "1.25e0", "-1.2500000"])

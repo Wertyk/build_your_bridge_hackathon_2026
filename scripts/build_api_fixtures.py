@@ -10,7 +10,15 @@ from pathlib import Path
 from pydantic import TypeAdapter
 from stellar_sdk import Network, TransactionEnvelope
 
-from countersign.adapters.http.dto import Batch, Fx, InjectedText, Invoice, Passport, PayoutEvent
+from countersign.adapters.http.dto import (
+    Batch,
+    BatchStatus,
+    Fx,
+    InjectedText,
+    Invoice,
+    Passport,
+    PayoutEvent,
+)
 from countersign.adapters.http.mapping import map_invoice, map_passport, map_payout_event, map_quote
 from countersign.adapters.registry.json_registry import JsonSupplierRegistry
 from countersign.adapters.replay.gaian import RecordedPayeeLookup
@@ -392,8 +400,9 @@ def build_payout_fixtures(
         ceiling_usdc=format(ceiling, "f"),
         approvals=passport.approvals,
         required_approvals=vop.required_approvals,
-        status="paid",
+        status=BatchStatus.PAID,
         quote=map_quote(quote),
+        payout_id=record["id"],
     )
     return batch, events, passport
 
@@ -419,8 +428,15 @@ def main() -> None:
 
     match_invoice = next(invoice for invoice in invoices if invoice.id == "match")
     batch, events, passport = build_payout_fixtures(match_invoice, vop_by_id[match_invoice.id])
+    awaiting_approval = batch.model_copy(
+        update={"approvals": [], "status": BatchStatus.AWAITING_APPROVAL, "payout_id": None}
+    )
     _write_json(args.output_dir / "invoices.json", invoice_json)
     _write_json(args.output_dir / "batch.json", batch.model_dump(mode="json", by_alias=True))
+    _write_json(
+        args.output_dir / "batch-awaiting-approval.json",
+        awaiting_approval.model_dump(mode="json", by_alias=True),
+    )
     _write_json(
         args.output_dir / "payout-events.json",
         TypeAdapter(list[PayoutEvent]).dump_python(events, mode="json", by_alias=True),
