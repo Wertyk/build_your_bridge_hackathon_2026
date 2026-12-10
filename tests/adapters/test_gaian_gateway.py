@@ -142,6 +142,7 @@ def test_recorded_quote_keeps_seven_decimal_places(gateway, respx_mock):
         "VND",
     )
     assert quote.expires_at == datetime(2026, 12, 10, 17, 56, 8, 564000, tzinfo=UTC)
+    assert quote.recipient == BankDetails("970407", "9704000000000018")
 
 
 def test_recorded_order_supplies_payment_terms_despite_rounded_status(gateway, respx_mock):

@@ -3,10 +3,18 @@
 from datetime import datetime
 from decimal import Decimal
 
-from countersign.domain.payout import GaianStatus, Order, OrderStatus, Quote
+from countersign.domain.payout import (
+    GaianStatus,
+    Order,
+    OrderRejected,
+    OrderStatus,
+    Quote,
+    VerifyPending,
+    VerifyRejected,
+)
 from countersign.domain.vop import BankDetails
 
-from .client import GaianClient
+from .client import GaianClient, GaianError
 from .models import OrderState
 
 _STELLAR_CHAIN = 148
@@ -23,6 +31,18 @@ def _status(response: OrderState) -> GaianStatus:
     return GaianStatus(response["statusLabel"].strip().lower())
 
 
+def _bank_details(response: object) -> BankDetails | None:
+    if not isinstance(response, dict):
+        return None
+    bank_bin = response.get("bankBin")
+    account_number = response.get("accountNumber")
+    if not isinstance(bank_bin, str) or not bank_bin:
+        return None
+    if not isinstance(account_number, str) or not account_number:
+        return None
+    return BankDetails(bank_bin, account_number)
+
+
 class GaianOffRampGateway:
     def __init__(
         self, client: GaianClient, *, user_id: str | None = None, vault_address: str | None = None
@@ -35,13 +55,10 @@ class GaianOffRampGateway:
         response = self._client.parse_qr(qr, user_id=self._user_id)
         if response["isValid"] is not True:
             raise ValueError("Gaian rejected the QR")
-        bank_bin = response.get("bankBin")
-        account_number = response.get("accountNumber")
-        if not isinstance(bank_bin, str) or not bank_bin:
+        details = _bank_details(response)
+        if details is None:
             raise ValueError("Gaian did not return valid bank details")
-        if not isinstance(account_number, str) or not account_number:
-            raise ValueError("Gaian did not return valid bank details")
-        return response.get("beneficiaryName"), BankDetails(bank_bin, account_number)
+        return response.get("beneficiaryName"), details
 
     def quote(self, qr: str, fiat_amount: Decimal, fiat_currency: str) -> Quote:
         if not self._user_id or not self._vault_address:
@@ -68,12 +85,24 @@ class GaianOffRampGateway:
             fiat_amount=Decimal(str(response["fiatAmount"])),
             fiat_currency=response["fiatCurrency"],
             expires_at=datetime.fromisoformat(response["expiresAt"]),
+            recipient=_bank_details(response.get("qrInfo")),
         )
 
     def place_order(self, quote_id: str, payer_address: str, idempotency_key: str) -> Order:
         if payer_address != self._vault_address:
             raise ValueError("Gaian order payer must be the configured vault")
-        response = self._client.place_order(quote_id)
+        try:
+            response = self._client.place_order(quote_id)
+        except GaianError as error:
+            status = error.status
+            if (
+                status is not None
+                and 400 <= status < 500
+                and status not in {408, 409, 429}
+                and error.code
+            ):
+                raise OrderRejected(error.code) from None
+            raise
         _check_settlement(response["chainId"], response["settlementCurrency"])
         memo = response.get("memo")
         if not memo:
@@ -99,6 +128,13 @@ class GaianOffRampGateway:
         response = self._client.verify_order(order_id, tx_hash)
         if response["orderId"] != order_id or response["transactionHash"] != tx_hash:
             raise ValueError("Gaian verify returned a different order or transaction")
+        status = response.get("status")
+        if type(status) is not int or status not in (0, 1, 2):
+            raise ValueError("Gaian returned an unknown verification status")
+        if status == 0:
+            raise VerifyPending
+        if status == 2:
+            raise VerifyRejected(response.get("reasonCode"))
 
     def order_status(self, order_id: str) -> OrderStatus:
         response = self._client.get_order_status(order_id)

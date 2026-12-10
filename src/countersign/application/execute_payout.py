@@ -18,6 +18,7 @@ from countersign.domain.payout import (
     GaianStatus,
     LedgerStatus,
     Order,
+    OrderRejected,
     OrderStatus,
     Payout,
     PayoutEvent,
@@ -27,6 +28,8 @@ from countersign.domain.payout import (
     QuoteExpired,
     SignedTransaction,
     StellarStatus,
+    VerifyPending,
+    VerifyRejected,
     WithdrawalStatus,
     XdrRejected,
     amount,
@@ -75,7 +78,8 @@ class ExecutePayout:
         payout = self._get(payout_id)
         while True:
             current = self._step(payout)
-            if current.revision == payout.revision:
+            # A pending verify yields until the next run even when first saved.
+            if current.revision == payout.revision or current.verify_pending:
                 return current
             payout = current
 
@@ -192,6 +196,8 @@ class ExecutePayout:
             else:
                 if quote.is_expired(self._clock.now()):
                     return self._requote(payout)
+                if quote.recipient is None or quote.recipient != payout.recipient:
+                    return self._fail(payout, "quote recipient differs from verified payee")
                 if not payout.matches_fiat_terms(quote):
                     return self._fail(payout, "Quote does not match the approved fiat terms")
                 if not payout.accepts_price(quote):
@@ -202,6 +208,8 @@ class ExecutePayout:
                 order = self._offramp.place_order(quote.id, self._rail.vault_address, key)
         except QuoteExpired:
             return self._requote(payout)
+        except OrderRejected as rejection:
+            return self._fail(payout, str(rejection))
         return self._move(payout, PayoutState.ORDERED, order=order, gaian_status=order.status)
 
     def _expired_order(self, payout: Payout, order: Order) -> Payout | None:
@@ -258,7 +266,12 @@ class ExecutePayout:
     def _ledger_failure(self, payout: Payout, status: LedgerStatus) -> Payout:
         if status == LedgerStatus.EXPIRED:
             return self._move(payout, PayoutState.EXPIRED, failure_reason="Stellar payment expired")
-        return self._fail(payout, "Stellar rejected the payment")
+        return self._move(
+            payout,
+            PayoutState.FAILED,
+            stellar_status=StellarStatus.FAILED,
+            failure_reason="Stellar rejected the payment",
+        )
 
     def _submit(self, payout: Payout) -> Payout:
         assert payout.payment is not None
@@ -306,8 +319,18 @@ class ExecutePayout:
         order_status = self._offramp.order_status(payout.order.id)
         if ended := self._gaian_failure(payout, order_status):
             return ended
-        if order_status.status in _UNPAID or order_status.tx_hash is None:
-            self._offramp.verify(payout.order.id, payout.payment.tx_hash)
+        if payout.verify_pending or order_status.status in _UNPAID or order_status.tx_hash is None:
+            try:
+                self._offramp.verify(payout.order.id, payout.payment.tx_hash)
+            except VerifyPending:
+                return self._persist(payout, replace(payout, verify_pending=True))
+            except VerifyRejected as rejection:
+                return self._move(
+                    payout,
+                    PayoutState.FAILED,
+                    gaian_status=GaianStatus.FAILED,
+                    failure_reason=str(rejection),
+                )
         return self._move(payout, PayoutState.GAIAN_VERIFIED, gaian_status=order_status.status)
 
     def _await_gaian(self, payout: Payout) -> Payout:

@@ -2,7 +2,6 @@
 
 import re
 from decimal import Decimal
-from typing import cast
 from uuid import UUID
 
 from countersign.domain.payout import PolicyDenied, Withdrawal, WithdrawalRef, WithdrawalStatus
@@ -19,13 +18,17 @@ class FystackCustodyGateway:
         self._wallet_id = wallet_id
         self._vault_address = vault_address
 
-    def _check_scope(self, response: ProviderWithdrawal) -> None:
-        if response["recipient_address"] != self._vault_address:
+    def _check_scope(
+        self, response: ProviderWithdrawal, *, allow_missing_ids: bool = False
+    ) -> None:
+        if response.get("recipient_address") != self._vault_address:
             raise ValueError("Fystack returned a different withdrawal recipient")
-        if response.get("wallet_id", self._wallet_id) != self._wallet_id:
-            raise ValueError("Fystack returned a different withdrawal wallet")
-        if response.get("asset_id", _STELLAR_TESTNET_USDC) != _STELLAR_TESTNET_USDC:
-            raise ValueError("Fystack returned a different withdrawal asset")
+        wallet_id = response.get("wallet_id")
+        if wallet_id != self._wallet_id and (not allow_missing_ids or "wallet_id" in response):
+            raise ValueError("Fystack returned a missing or different withdrawal wallet")
+        asset_id = response.get("asset_id")
+        if asset_id != _STELLAR_TESTNET_USDC and (not allow_missing_ids or "asset_id" in response):
+            raise ValueError("Fystack returned a missing or different withdrawal asset")
 
     def request_withdrawal(
         self, amount: Decimal, destination: str, idempotency_key: str
@@ -48,12 +51,8 @@ class FystackCustodyGateway:
             if error.status == 403:
                 raise PolicyDenied("Fystack policy denied the withdrawal") from None
             raise
-        withdrawal_data = response.get("withdrawal", response)
-        if not isinstance(withdrawal_data, dict):
-            raise TypeError("Fystack returned an invalid withdrawal response")
-        withdrawal = cast(ProviderWithdrawal, withdrawal_data)
-        self._check_scope(withdrawal)
-        return WithdrawalRef(withdrawal["id"])
+        self._check_scope(response, allow_missing_ids=True)
+        return WithdrawalRef(response["id"])
 
     def withdrawal_status(self, ref: WithdrawalRef) -> Withdrawal:
         response = self._client.get_withdrawal_status(self._wallet_id, ref.id)

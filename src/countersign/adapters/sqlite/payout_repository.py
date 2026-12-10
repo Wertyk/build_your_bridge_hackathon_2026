@@ -21,6 +21,7 @@ from countersign.domain.payout import (
     StellarStatus,
     WithdrawalRef,
 )
+from countersign.domain.vop import BankDetails
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS payouts (
@@ -53,6 +54,7 @@ def _encode_value(value: object) -> str:
 
 def _decode_snapshot(payload: str, revision: int) -> Payout:
     fields: dict[str, Any] = json.loads(payload)
+    fields["recipient"] = BankDetails(**fields["recipient"])
     started_at = fields.get("withdrawal_started_at")
     if started_at is not None:
         fields["withdrawal_started_at"] = datetime.fromisoformat(started_at)
@@ -64,6 +66,8 @@ def _decode_snapshot(payload: str, revision: int) -> Payout:
         quote["usdc_amount"] = Decimal(quote["usdc_amount"])
         quote["fiat_amount"] = Decimal(quote["fiat_amount"])
         quote["expires_at"] = datetime.fromisoformat(quote["expires_at"])
+        if (recipient := quote.get("recipient")) is not None:
+            quote["recipient"] = BankDetails(**recipient)
         fields["quote"] = Quote(**quote)
     if (order := fields["order"]) is not None:
         order["settlement_amount"] = Decimal(order["settlement_amount"])
