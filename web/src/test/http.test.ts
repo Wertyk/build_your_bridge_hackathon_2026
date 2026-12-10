@@ -66,15 +66,55 @@ describe('httpApi', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('delivers SSE messages and closes the stream on unsubscribe', () => {
+  function stubEventSource() {
+    const listeners = new Map<string, () => void>()
     const stream = {
+      readyState: 1,
       onmessage: null as ((event: MessageEvent<string>) => void) | null,
+      onerror: null as (() => void) | null,
       close: vi.fn(),
+      addEventListener: vi.fn((type: string, listener: () => void) => listeners.set(type, listener)),
+      removeEventListener: vi.fn((type: string) => listeners.delete(type)),
+      emit: (type: string) => listeners.get(type)?.(),
     }
-    const eventSource = vi.fn(function () {
-      return stream
-    })
+    const eventSource = Object.assign(
+      vi.fn(function () {
+        return stream
+      }),
+      { CONNECTING: 0, OPEN: 1, CLOSED: 2 },
+    )
     vi.stubGlobal('EventSource', eventSource)
+    return { stream, eventSource }
+  }
+
+  it('ends the subscription when the server sends the end event', () => {
+    const { stream } = stubEventSource()
+    const onEnd = vi.fn()
+
+    httpApi.subscribePayout('p1', vi.fn(), { onEnd })
+    stream.emit('end')
+
+    expect(onEnd).toHaveBeenCalledOnce()
+    expect(stream.close).toHaveBeenCalledOnce()
+    expect(stream.onmessage).toBeNull()
+    expect(stream.removeEventListener).toHaveBeenCalledWith('end', expect.any(Function))
+  })
+
+  it('reports whether the transport is retrying after an error', () => {
+    const { stream } = stubEventSource()
+    const onError = vi.fn()
+
+    httpApi.subscribePayout('p1', vi.fn(), { onError })
+    stream.readyState = 0
+    stream.onerror?.()
+    stream.readyState = 2
+    stream.onerror?.()
+
+    expect(onError.mock.calls).toEqual([[{ retrying: true }], [{ retrying: false }]])
+  })
+
+  it('delivers SSE messages and closes the stream on unsubscribe', () => {
+    const { stream, eventSource } = stubEventSource()
     const onEvent = vi.fn()
     // Shape check only: transport test values, not recorded data.
     const payoutEvent: PayoutEvent = {

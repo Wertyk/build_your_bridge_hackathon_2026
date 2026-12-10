@@ -1,5 +1,12 @@
 import type { Batch, Invoice, Passport, PayoutEvent, PayoutStarted } from './types'
 
+export interface PayoutStreamHandlers {
+  /** The source has no more events for this payout and has closed the stream. */
+  onEnd?: () => void
+  /** The stream failed. `retrying` is true while the transport reconnects by itself. */
+  onError?: (error: { retrying: boolean }) => void
+}
+
 export interface CountersignApi {
   listInvoices(): Promise<Invoice[]>
   getInvoice(id: string): Promise<Invoice>
@@ -9,7 +16,11 @@ export interface CountersignApi {
   approveBatch(id: string): Promise<Batch>
   // The caller reuses the same key when retrying the same payout intent.
   startPayout(batchId: string, idempotencyKey: string): Promise<PayoutStarted>
-  subscribePayout(id: string, onEvent: (event: PayoutEvent) => void): () => void
+  subscribePayout(
+    id: string,
+    onEvent: (event: PayoutEvent) => void,
+    handlers?: PayoutStreamHandlers,
+  ): () => void
   getPassport(id: string): Promise<Passport>
   passportCsvUrl(id: string): string | undefined
 }

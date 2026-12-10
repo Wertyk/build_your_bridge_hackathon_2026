@@ -30,10 +30,12 @@ export const fixturesApi: CountersignApi = {
   async startPayout() {
     throw new Error('The fixtures data source is read-only')
   },
-  subscribePayout(id, onEvent) {
+  subscribePayout(id, onEvent, handlers = {}) {
+    // The recording is complete, so the stream ends right after its last event.
     for (const event of fixtureData.payoutEvents.get(id) ?? []) {
       onEvent(event)
     }
+    handlers.onEnd?.()
     return () => {}
   },
   async getPassport(id) {

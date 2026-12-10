@@ -20,8 +20,10 @@ it('serves the recorded demo invoices and stays read-only', async () => {
   await expect(fixturesApi.startPayout('batch', 'attempt-1')).rejects.toThrow('read-only')
   expect(fixturesApi.passportCsvUrl('missing')).toBeUndefined()
   const onEvent = vi.fn()
-  fixturesApi.subscribePayout('missing', onEvent)()
+  const onEnd = vi.fn()
+  fixturesApi.subscribePayout('missing', onEvent, { onEnd })()
   expect(onEvent).not.toHaveBeenCalled()
+  expect(onEnd).toHaveBeenCalledOnce()
 })
 
 it('serves the recorded batch before approval and finds it by its invoices', async () => {
@@ -34,7 +36,13 @@ it('serves the recorded batch before approval and finds it by its invoices', asy
 
 it('replays the recorded payout steps in order and serves its passport', async () => {
   const events: PayoutEvent[] = []
-  fixturesApi.subscribePayout(RECORDED_PAYOUT, (event) => events.push(event))
+  let eventsAtEnd = -1
+  fixturesApi.subscribePayout(RECORDED_PAYOUT, (event) => events.push(event), {
+    onEnd: () => {
+      eventsAtEnd = events.length
+    },
+  })
+  expect(eventsAtEnd).toBe(11)
   expect(events.map((event) => event.step)).toEqual([
     'withdrawal_requested',
     'vault_funded',

@@ -35,16 +35,29 @@ export const httpApi: CountersignApi = {
       headers: { 'X-Idempotency-Key': idempotencyKey },
     })
   },
-  subscribePayout(id, onEvent) {
+  subscribePayout(id, onEvent, handlers = {}) {
     const stream = new EventSource(`/api/payouts/${encodeURIComponent(id)}/events`)
+    const detach = () => {
+      stream.onmessage = null
+      stream.onerror = null
+      stream.removeEventListener('end', end)
+      stream.close()
+    }
+    // The server sends `event: end` before closing a finished stream; without it EventSource
+    // would reconnect and replay the history again.
+    const end = () => {
+      detach()
+      handlers.onEnd?.()
+    }
     stream.onmessage = (event: MessageEvent<string>) => {
       const payoutEvent: PayoutEvent = JSON.parse(event.data)
       onEvent(payoutEvent)
     }
-    return () => {
-      stream.onmessage = null
-      stream.close()
+    stream.addEventListener('end', end)
+    stream.onerror = () => {
+      handlers.onError?.({ retrying: stream.readyState !== EventSource.CLOSED })
     }
+    return detach
   },
   getPassport(id) {
     return requestJson(`/api/passports/${encodeURIComponent(id)}`)
