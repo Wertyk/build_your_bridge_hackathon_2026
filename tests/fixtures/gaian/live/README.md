@@ -11,5 +11,10 @@ Recorded by Claude in the live spike (TASK-6) against `https://sandbox.gaian.net
   payout vault. Stellar tx `f10a4a96e60d758e0c594b0b63693b98cd60231f180e0e9216b1c3815820629a`.
 - Note: `verify-order.json` has `statusLabel "verified"`; `order-status.json` has 6-decimal
   `settlementAmount "2.131370"` while the order has `"2.1313699"`.
+- `demo-parseqr.json` — `parseQr` (`data` only) for the three demo invoice QRs (`match`, `new_payee`,
+  `details_changed`), each with the exact `qrString` sent. Generated VietQRs with synthetic sandbox accounts.
+  **The sandbox resolves every account to the same holder, `TRAN MINH QUANG`**: the lookup is a real API call,
+  the name is sandbox data. Demo supplier names are chosen around it.
+- `limits.json` — `GET /limits/user` for the payer: 4 payments per 60 s, about 4,000 USD per transaction.
 
 No keys, signatures or personal data. Do not edit by hand: these are records, not examples.

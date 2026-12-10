@@ -40,11 +40,70 @@ def test_thresholds_use_unrounded_similarity(monkeypatch, similarity, outcome, a
 
 
 @pytest.mark.parametrize(
+    ("similarity", "outcome", "approvals", "blocked"),
+    [
+        (79.99, VopOutcome.NO_MATCH, 0, True),
+        (80, VopOutcome.NEW_PAYEE, 2, False),
+        (100, VopOutcome.NEW_PAYEE, 2, False),
+    ],
+)
+def test_unknown_payee_uses_close_threshold(monkeypatch, similarity, outcome, approvals, blocked):
+    def score(invoice_name, bank_name):
+        assert (invoice_name, bank_name) == ("TAVON", "TAVEN")
+        return similarity
+
+    monkeypatch.setattr(engine, "token_set_ratio", score)
+
+    result = verify_payee(
+        invoice_name="Tavon LLC",
+        bank_name="Taven Corp.",
+        bank_details=DETAILS,
+        suppliers=(SUPPLIER,),
+        invoice_hash="invoice-001",
+        seen_invoice_hashes=set(),
+    )
+
+    assert (result.outcome, result.required_approvals, result.blocked) == (
+        outcome,
+        approvals,
+        blocked,
+    )
+    assert result.similarity == similarity
+
+
+@pytest.mark.parametrize(
+    ("invoice_name", "bank_name"),
+    [
+        ("", "Tavon"),
+        ("Công ty TNHH", "Tavon"),
+        ("Tavon", None),
+        ("Tavon", ""),
+        ("Tavon", " \t"),
+        ("Tavon", "Corp. Ltd."),
+        ("", None),
+    ],
+)
+def test_unknown_payee_requires_both_names(invoice_name, bank_name):
+    result = verify_payee(
+        invoice_name=invoice_name,
+        bank_name=bank_name,
+        bank_details=DETAILS,
+        suppliers=(SUPPLIER,),
+        invoice_hash="invoice-001",
+        seen_invoice_hashes=set(),
+    )
+
+    assert result.outcome is VopOutcome.NO_MATCH
+    assert result.required_approvals == 0
+    assert result.blocked is True
+    assert result.similarity is None
+
+
+@pytest.mark.parametrize(
     ("suppliers", "bank_details", "seen", "outcome", "approvals", "blocked"),
     [
         ((), DETAILS, True, VopOutcome.DUPLICATE_INVOICE, 0, True),
         ((SUPPLIER,), DETAILS, True, VopOutcome.DUPLICATE_INVOICE, 0, True),
-        ((), DETAILS, False, VopOutcome.NEW_PAYEE, 2, False),
         (
             (SUPPLIER,),
             BankDetails(bank_bin="990002", account_number=DETAILS.account_number),

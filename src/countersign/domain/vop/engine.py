@@ -33,6 +33,9 @@ class VopOutcome(StrEnum):
     DUPLICATE_INVOICE = "Duplicate invoice"
 
 
+_MATCH_THRESHOLD = 92
+_CLOSE_THRESHOLD = 80
+
 _APPROVALS = {
     VopOutcome.MATCH: 1,
     VopOutcome.CLOSE: 2,
@@ -93,18 +96,23 @@ def _assess(
         return VopOutcome.DUPLICATE_INVOICE, None
 
     if not invoice:
-        return VopOutcome.NEW_PAYEE, None
+        return VopOutcome.NO_MATCH, None
     registered = [supplier for supplier in suppliers if normalize_name(supplier.name) == invoice]
     if not registered:
-        return VopOutcome.NEW_PAYEE, None
+        if not bank:
+            return VopOutcome.NO_MATCH, None
+        similarity = token_set_ratio(invoice, bank)
+        if similarity >= _CLOSE_THRESHOLD:
+            return VopOutcome.NEW_PAYEE, similarity
+        return VopOutcome.NO_MATCH, similarity
     if not any(bank_details in supplier.accounts for supplier in registered):
         return VopOutcome.DETAILS_CHANGED, None
 
     # The normalized invoice name here is also the normalized registry name.
     similarity = token_set_ratio(invoice, bank)
-    if similarity >= 92:
+    if similarity >= _MATCH_THRESHOLD:
         return VopOutcome.MATCH, similarity
-    if similarity >= 80:
+    if similarity >= _CLOSE_THRESHOLD:
         return VopOutcome.CLOSE, similarity
     return VopOutcome.NO_MATCH, similarity
 
@@ -118,10 +126,12 @@ def verify_payee(
     invoice_hash: str,
     seen_invoice_hashes: AbstractSet[str],
 ) -> VopResult:
-    """Check duplicates, then new payees, then changed details, then name similarity.
+    """Check duplicates, then new payees, then changed details, then registered names.
 
-    A supplier is looked up by exact normalized invoice name. Its registered
-    bank BIN and account number must match as a pair before name scoring.
+    A supplier is looked up by exact normalized invoice name. A new payee must
+    have two nonempty normalized names that meet the Close threshold.
+    For a registered supplier, the bank BIN and account number must match a
+    registered pair before name scoring.
     """
     invoice = normalize_name(invoice_name)
     bank = normalize_name(bank_name or "")
