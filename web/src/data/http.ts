@@ -16,6 +16,16 @@ export const httpApi: CountersignApi = {
   getInvoice(id) {
     return requestJson(`/api/invoices/${encodeURIComponent(id)}`)
   },
+  createBatch(invoiceIds) {
+    return requestJson('/api/batches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invoiceIds }),
+    })
+  },
+  getBatch(id) {
+    return requestJson(`/api/batches/${encodeURIComponent(id)}`)
+  },
   approveBatch(id) {
     return requestJson(`/api/batches/${encodeURIComponent(id)}/approve`, { method: 'POST' })
   },

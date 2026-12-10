@@ -10,6 +10,20 @@ export const fixturesApi: CountersignApi = {
     if (!invoice) throw new Error(`Invoice fixture ${id} was not found`)
     return invoice
   },
+  async createBatch(invoiceIds) {
+    // Read-only: only the recorded batch exists, so creating returns it when the invoice set matches.
+    const wanted = [...invoiceIds].sort().join(',')
+    const batch = [...fixtureData.batches.values()].find(
+      (candidate) => [...candidate.invoiceIds].sort().join(',') === wanted,
+    )
+    if (!batch) throw new Error('The fixtures data source has no recorded batch for these invoices')
+    return batch
+  },
+  async getBatch(id) {
+    const batch = fixtureData.batches.get(id)
+    if (!batch) throw new Error(`Batch fixture ${id} was not found`)
+    return batch
+  },
   async approveBatch() {
     throw new Error('The fixtures data source is read-only')
   },

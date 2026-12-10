@@ -34,6 +34,22 @@ describe('httpApi', () => {
     })
   })
 
+  it('creates a batch from invoice IDs and reads it back', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: 'batch' }))
+      .mockResolvedValueOnce(Response.json({ id: 'batch' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(httpApi.createBatch(['match', 'new_payee'])).resolves.toEqual({ id: 'batch' })
+    await expect(httpApi.getBatch('batch/1')).resolves.toEqual({ id: 'batch' })
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/batches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invoiceIds: ['match', 'new_payee'] }),
+    })
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/batches/batch%2F1', undefined)
+  })
+
   it('rejects an unsuccessful response', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ detail: 'Conflict' }, {
       status: 409,

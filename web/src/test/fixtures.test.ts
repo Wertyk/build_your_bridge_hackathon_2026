@@ -1,5 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { fixturesApi } from '@/data/fixtures'
+import type { PayoutEvent } from '@/data/types'
+
+const RECORDED_PAYOUT = '1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47'
 
 it('serves the recorded demo invoices and stays read-only', async () => {
   const invoices = await fixturesApi.listInvoices()
@@ -19,4 +22,35 @@ it('serves the recorded demo invoices and stays read-only', async () => {
   const onEvent = vi.fn()
   fixturesApi.subscribePayout('missing', onEvent)()
   expect(onEvent).not.toHaveBeenCalled()
+})
+
+it('serves the recorded batch before approval and finds it by its invoices', async () => {
+  const batch = await fixturesApi.getBatch('batch-match')
+  expect(batch).toMatchObject({ status: 'awaiting_approval', approvals: [], payoutId: null, requiredApprovals: 1 })
+  await expect(fixturesApi.createBatch(['match'])).resolves.toBe(batch)
+  await expect(fixturesApi.createBatch(['new_payee'])).rejects.toThrow('no recorded batch')
+  await expect(fixturesApi.getBatch('missing')).rejects.toThrow('missing')
+})
+
+it('replays the recorded payout steps in order and serves its passport', async () => {
+  const events: PayoutEvent[] = []
+  fixturesApi.subscribePayout(RECORDED_PAYOUT, (event) => events.push(event))
+  expect(events.map((event) => event.step)).toEqual([
+    'withdrawal_requested',
+    'vault_funded',
+    'quoted',
+    'ordered',
+    'xdr_verified',
+    'signed',
+    'submitted',
+    'submitted',
+    'gaian_verified',
+    'completed',
+    'remainder_returned',
+  ])
+  expect(events.find((event) => event.step === 'xdr_verified')?.xdrChecks).toHaveLength(10)
+  await expect(fixturesApi.getPassport(RECORDED_PAYOUT)).resolves.toMatchObject({
+    fiatCurrency: 'VND',
+    usdcAmount: '95.8447980',
+  })
 })
