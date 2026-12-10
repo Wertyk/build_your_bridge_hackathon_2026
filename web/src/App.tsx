@@ -1,3 +1,4 @@
+import { InboxPage } from "@/routes/inbox/InboxPage"
 import { InvoicePage } from "@/routes/invoice/InvoicePage"
 import { PreviewPage } from "@/routes/preview/PreviewPage"
 
@@ -9,6 +10,9 @@ function App() {
   const invoice = /\/invoices\/([^/]+)$/.exec(path)
   if (invoice) {
     return <InvoicePage invoiceId={decodeURIComponent(invoice[1])} />
+  }
+  if (path === "/app") {
+    return <InboxPage />
   }
   return (
     <main className="min-h-svh p-8">
