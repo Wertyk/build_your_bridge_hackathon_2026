@@ -69,6 +69,7 @@ def test_unknown_payee_uses_close_threshold(monkeypatch, similarity, outcome, ap
         blocked,
     )
     assert result.similarity == similarity
+    assert result.registered_accounts == ()
 
 
 @pytest.mark.parametrize(
@@ -146,10 +147,13 @@ def test_preconditions_take_precedence_over_name_comparison(
     )
     assert result.similarity is None
     assert result.name_diff.bank
+    if seen:
+        assert result.registered_accounts == ()
 
 
 def test_account_details_must_match_one_registered_pair():
     second_account = BankDetails(bank_bin="990002", account_number="0000000202")
+    third_account = BankDetails(bank_bin="990003", account_number="0000000303")
     supplier = Supplier(name=SUPPLIER.name, accounts=(DETAILS, second_account))
     mixed_details = BankDetails(
         bank_bin=DETAILS.bank_bin, account_number=second_account.account_number
@@ -157,13 +161,22 @@ def test_account_details_must_match_one_registered_pair():
     invoice = {
         "invoice_name": "Taven",
         "bank_name": "Taven",
-        "suppliers": (supplier,),
+        "suppliers": (
+            supplier,
+            Supplier("Other supplier", (mixed_details,)),
+            Supplier("Távén Inc.", (third_account,)),
+        ),
         "invoice_hash": "invoice-002",
         "seen_invoice_hashes": set(),
     }
 
-    assert verify_payee(bank_details=second_account, **invoice).outcome is VopOutcome.MATCH
-    assert verify_payee(bank_details=mixed_details, **invoice).outcome is VopOutcome.DETAILS_CHANGED
+    match = verify_payee(bank_details=second_account, **invoice)
+    assert match.outcome is VopOutcome.MATCH
+    assert match.registered_accounts == (DETAILS, second_account, third_account)
+
+    changed = verify_payee(bank_details=mixed_details, **invoice)
+    assert changed.outcome is VopOutcome.DETAILS_CHANGED
+    assert changed.registered_accounts == (DETAILS, second_account, third_account)
 
 
 @pytest.mark.parametrize("bank_name", [None, " ", "Corp. Ltd."])

@@ -519,7 +519,7 @@
             "type": "string"
           },
           "bankBin": {
-            "pattern": "^••••( [!-~]{4})?$",
+            "pattern": "^[0-9]{6}$",
             "title": "Bankbin",
             "type": "string"
           }
@@ -677,6 +677,13 @@
           "outcome": {
             "$ref": "#/components/schemas/VopOutcome"
           },
+          "registeredAccounts": {
+            "items": {
+              "$ref": "#/components/schemas/QrDetails"
+            },
+            "title": "Registeredaccounts",
+            "type": "array"
+          },
           "requiredApprovals": {
             "minimum": 0.0,
             "title": "Requiredapprovals",
@@ -703,6 +710,7 @@
           "similarity",
           "invoiceName",
           "bankName",
+          "registeredAccounts",
           "nameDiff"
         ],
         "title": "VopResult",

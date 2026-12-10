@@ -1,0 +1,124 @@
+{
+  "id": "ab467dfb-06fb-426c-bd7f-411e09b6b6e9",
+  "created_at": "2026-12-10T18:12:50.550616Z",
+  "updated_at": "2026-12-10T18:15:42.557665Z",
+  "amount": "5",
+  "status": "SUCCESS",
+  "recipient_address": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+  "withdrawal_approvals": [
+    {
+      "id": "a81b90f3-260d-4b35-b8aa-82c6ceef713d",
+      "created_at": "2026-12-10T18:12:50.556547Z",
+      "updated_at": "2026-12-10T18:12:50.556547Z",
+      "status": "PENDING",
+      "withdrawal_id": "ab467dfb-06fb-426c-bd7f-411e09b6b6e9",
+      "withdrawal": null,
+      "user_id": "09e2c274-60c5-41d4-8952-04c6020aff53",
+      "user": {
+        "id": "09e2c274-60c5-41d4-8952-04c6020aff53",
+        "created_at": "0001-01-01T00:00:00Z",
+        "updated_at": "0001-01-01T00:00:00Z",
+        "username": "<participant-redacted>",
+        "is_service_account": true
+      }
+    },
+    {
+      "id": "272b6dd2-dd3f-44bd-9b6b-69af3f208ce4",
+      "created_at": "2026-12-10T18:12:50.556547Z",
+      "updated_at": "2026-12-10T18:15:35.298951Z",
+      "status": "APPROVED",
+      "withdrawal_id": "ab467dfb-06fb-426c-bd7f-411e09b6b6e9",
+      "withdrawal": null,
+      "user_id": "0df1c111-35c3-4bee-98a9-33a1bd212a7c",
+      "user": {
+        "id": "0df1c111-35c3-4bee-98a9-33a1bd212a7c",
+        "created_at": "0001-01-01T00:00:00Z",
+        "updated_at": "0001-01-01T00:00:00Z",
+        "username": "<participant-redacted>",
+        "email": "<participant-redacted>"
+      }
+    }
+  ],
+  "creator_id": "09e2c274-60c5-41d4-8952-04c6020aff53",
+  "creator": {
+    "id": "09e2c274-60c5-41d4-8952-04c6020aff53",
+    "created_at": "0001-01-01T00:00:00Z",
+    "updated_at": "0001-01-01T00:00:00Z",
+    "username": "<participant-redacted>"
+  },
+  "request_origin": {
+    "kind": "api_key",
+    "label": "Countersign sandbox",
+    "ref": "sha256:<api-key-fingerprint-redacted>",
+    "version": 1
+  },
+  "asset_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+  "asset": {
+    "id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+    "created_at": "2026-08-25T00:00:00Z",
+    "updated_at": "2026-08-25T00:00:00Z",
+    "name": "USD Coin (Stellar testnet)",
+    "symbol": "USDC",
+    "decimals": 7,
+    "logo_url": "https://s2.coinmarketcap.com/static/img/coins/64x64/3408.png",
+    "address": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5:USDC",
+    "is_native": false,
+    "address_type": "stellar",
+    "is_whitelisted": true,
+    "network_id": "b2e6f9a1-3c7d-4e15-9a2b-8f4c1d6e0a55",
+    "network": {
+      "id": "b2e6f9a1-3c7d-4e15-9a2b-8f4c1d6e0a55",
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z",
+      "name": "Stellar Testnet",
+      "is_evm": false,
+      "explorer_tx": "https://stellar.expert/explorer/testnet/tx/%s",
+      "disabled": null,
+      "logo_url": "https://s2.coinmarketcap.com/static/img/coins/64x64/512.png"
+    },
+    "price_usd": "0.9998311865002066",
+    "price_usd_updated_at": "2026-12-10T18:05:54.764745Z"
+  },
+  "wallet_id": "0ee555d8-80f4-4b5d-9bdc-042358fde672",
+  "transaction_id": "ecb07115-9fd6-49fd-957b-a759c1bccdc7",
+  "transaction": {
+    "id": "ecb07115-9fd6-49fd-957b-a759c1bccdc7",
+    "created_at": "2026-12-10T18:15:36.621958Z",
+    "updated_at": "2026-12-10T18:15:42.549347Z",
+    "user_id": "0df1c111-35c3-4bee-98a9-33a1bd212a7c",
+    "asset_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+    "workspace_id": "bae350d7-ac72-471c-9763-34b79f9025dc",
+    "wallet_id": "0ee555d8-80f4-4b5d-9bdc-042358fde672",
+    "network_id": "b2e6f9a1-3c7d-4e15-9a2b-8f4c1d6e0a55",
+    "asset_hold_id": "4bd86ba5-7099-4f62-9abc-d12089bf1a25",
+    "from_address": "GBE7V65PRW2SFLIFFS2SKKEK6EW6RHMV7YSHN3VODPHQIBVIXRUYSSBK",
+    "to_address": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+    "amount": "5",
+    "tx_hash": "88753ad39367064353791f4c6591a5e473c7390efcfd6a758d8a166059571f8b",
+    "direction": "out",
+    "block_number": 0,
+    "status": "confirmed",
+    "type": "withdrawal",
+    "method": "transfer",
+    "tx_fee": "0.00001",
+    "price_native_token": "0.11904542847800342",
+    "price_token": "0.9998311865002066",
+    "request_origin": {
+      "kind": "api_key",
+      "label": "Countersign sandbox",
+      "ref": "sha256:<api-key-fingerprint-redacted>",
+      "version": 1
+    },
+    "description": "",
+    "user": null,
+    "asset": null,
+    "asset_hold": null,
+    "wallet": null,
+    "network": null,
+    "workspace": null
+  },
+  "asset_hold_id": "4bd86ba5-7099-4f62-9abc-d12089bf1a25",
+  "error_reason": null,
+  "fee_priority": "standard",
+  "approval_threshold": 1
+}
