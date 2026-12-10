@@ -3,13 +3,15 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_ignore_empty=True, hide_input_in_errors=True)
 
+    countersign_mode: Literal["live", "replay"] = "live"
+    replay_speedup: float = Field(default=8, gt=0, allow_inf_nan=False)
     gaian_api_key: SecretStr | None = None
     gaian_secret: SecretStr | None = None
     gaian_user_id: str | None = None

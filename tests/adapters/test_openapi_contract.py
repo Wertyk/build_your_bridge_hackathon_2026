@@ -5,6 +5,7 @@ from countersign.adapters.http.api_contract import create_contract_app
 
 CONTRACT_PATH = Path(__file__).resolve().parents[2] / "openapi.json"
 EXPECTED_PATHS = {
+    "/api/meta": "get",
     "/api/invoices": "get",
     "/api/invoices/{id}": "get",
     "/api/batches": "post",
@@ -52,6 +53,7 @@ def test_openapi_documents_the_frontend_routes():
         "$ref": "#/components/schemas/Invoice"
     }
     for path, model in (
+        ("/api/meta", "ApiMeta"),
         ("/api/invoices/{id}", "Invoice"),
         ("/api/batches/{id}", "Batch"),
         ("/api/batches/{id}/approve", "Batch"),
@@ -67,6 +69,7 @@ def test_openapi_documents_the_frontend_routes():
             "schema": {"type": "object", "$ref": "#/components/schemas/PayoutEvent"}
         }
     }
+    assert "`end`" in paths["/api/payouts/{id}/events"]["get"]["responses"]["200"]["description"]
     parameters = paths["/api/batches/{id}/payout"]["post"]["parameters"]
     assert [(p["name"], p["in"], p["required"]) for p in parameters] == [
         ("id", "path", True),
@@ -149,3 +152,6 @@ def test_openapi_documents_multipart_upload_and_write_authentication():
         operation = paths["/api" + path]["post"]
         assert operation["security"] == [{"HTTPBearer": []}]
         assert "WWW-Authenticate" in operation["responses"]["401"]["headers"]
+        assert operation["responses"]["403"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }

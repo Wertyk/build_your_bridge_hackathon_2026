@@ -8,9 +8,12 @@ from threading import Lock
 
 from fastapi.responses import StreamingResponse
 
+from countersign.application.execute_payout import payout_event_tx_hash
 from countersign.domain.payout import Payout, PayoutEvent, PayoutState
 
 from .mapping import map_payout_event
+
+END_EVENT = "event: end\ndata: {}\n\n"
 
 
 def stops_polling(step: PayoutState) -> bool:
@@ -23,7 +26,7 @@ def current_event(payout: Payout, at: datetime) -> PayoutEvent:
         step=payout.state,
         stellar_status=payout.stellar_status,
         gaian_status=payout.gaian_status,
-        tx_hash=payout.payment.tx_hash if payout.payment else None,
+        tx_hash=payout_event_tx_hash(payout, payout.state),
         order_id=payout.order.id if payout.order else None,
         at=at,
         failure_reason=payout.failure_reason,
@@ -62,6 +65,7 @@ class PayoutEventJournal:
                 for event in pending:
                     yield f"data: {map_payout_event(payout_id, event).model_dump_json()}\n\n"
                     if stops_polling(event.step):
+                        yield END_EVENT
                         return
 
                 with self._lock:

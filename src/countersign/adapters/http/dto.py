@@ -31,6 +31,13 @@ class WireModel(BaseModel):
     )
 
 
+class ApiMeta(WireModel):
+    mode: Literal["live", "replay"]
+    network: Literal["testnet"]
+    recorded_at: AwareDatetime | None
+    recording: str | None
+
+
 class VopOutcome(StrEnum):
     MATCH = "MATCH"
     CLOSE = "CLOSE"

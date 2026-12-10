@@ -44,6 +44,23 @@ _GAIAN_FAILURES = {
 }
 
 
+def payout_event_tx_hash(payout: Payout, step: PayoutState) -> str | None:
+    match step:
+        case PayoutState.VAULT_FUNDED:
+            return payout.withdrawal_tx_hash
+        case (
+            PayoutState.SIGNED
+            | PayoutState.SUBMITTED
+            | PayoutState.GAIAN_VERIFIED
+            | PayoutState.COMPLETED
+        ):
+            return payout.payment.tx_hash if payout.payment else None
+        case PayoutState.REMAINDER_RETURNED:
+            return payout.remainder.tx_hash if payout.remainder else None
+        case _:
+            return None
+
+
 class ExecutePayout:
     def __init__(
         self,
@@ -129,7 +146,7 @@ class ExecutePayout:
                     step=saved.state,
                     stellar_status=saved.stellar_status,
                     gaian_status=saved.gaian_status,
-                    tx_hash=saved.payment.tx_hash if saved.payment else None,
+                    tx_hash=payout_event_tx_hash(saved, saved.state),
                     order_id=saved.order.id if saved.order else None,
                     at=self._clock.now(),
                     failure_reason=saved.failure_reason,

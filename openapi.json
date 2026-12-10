@@ -1,6 +1,55 @@
 {
   "components": {
     "schemas": {
+      "ApiMeta": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "live",
+              "replay"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "network": {
+            "const": "testnet",
+            "title": "Network",
+            "type": "string"
+          },
+          "recordedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recordedat"
+          },
+          "recording": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording"
+          }
+        },
+        "required": [
+          "mode",
+          "network",
+          "recordedAt",
+          "recording"
+        ],
+        "title": "ApiMeta",
+        "type": "object"
+      },
       "Approval": {
         "additionalProperties": false,
         "properties": {
@@ -949,6 +998,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1100,6 +1159,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1182,6 +1251,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode."
           },
           "404": {
             "content": {
@@ -1324,6 +1403,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode."
+          },
           "413": {
             "content": {
               "application/json": {
@@ -1410,6 +1499,24 @@
           }
         },
         "summary": "Get Invoice"
+      }
+    },
+    "/api/meta": {
+      "get": {
+        "operationId": "get_meta_api_meta_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiMeta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Meta"
       }
     },
     "/api/passports/{id}": {
@@ -1541,7 +1648,7 @@
                 }
               }
             },
-            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field.",
+            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field. A completed stream sends a named `end` event with data `{}` before closing.",
             "headers": {
               "Cache-Control": {
                 "schema": {

@@ -1,10 +1,11 @@
 """Resolve the UI's invoice, approval, payout and passport requests."""
 
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from email import policy
 from email.parser import BytesParser
-from typing import Annotated
+from typing import Annotated, Protocol
 from uuid import uuid4
 
 import httpx
@@ -25,15 +26,19 @@ from countersign.application.ports import (
 from countersign.application.start_payout import StartPayout
 from countersign.domain.batch import Batch, BatchConflict, BatchNotFound, InvoiceRecord
 from countersign.domain.invoice import ExtractedFields, FieldValue
-from countersign.domain.payout import TERMINAL_OUTCOMES, PayoutState, amount
+from countersign.domain.payout import TERMINAL_OUTCOMES, PayoutEvent, PayoutState, amount
 from countersign.domain.vop import BankDetails, verify_payee
 
 from . import dto, mapping
 from .auth import OperatorRoute, require_operator
 from .passport_csv import export_passports_csv
-from .sse import PayoutEventJournal, PayoutStreamResponse, current_event
+from .sse import PayoutStreamResponse, current_event
 
 router = APIRouter(prefix="/api", route_class=OperatorRoute)
+READ_ONLY_DETAIL = (
+    "This is a read-only replay of a recorded testnet run. "
+    "Live actions need an operator in live mode."
+)
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 _INVOICE_TYPES = {"application/pdf", "image/png", "image/jpeg"}
 _UPLOAD_SCHEMA = {
@@ -60,7 +65,8 @@ _AUTH_REQUIRED = {
         "model": dto.ErrorResponse,
         "description": "A valid operator token is required.",
         "headers": {"WWW-Authenticate": {"schema": {"type": "string", "example": "Bearer"}}},
-    }
+    },
+    403: {"model": dto.ErrorResponse, "description": READ_ONLY_DETAIL},
 }
 _UNAVAILABLE = {503: {"model": dto.ErrorResponse, "description": "Provider settings are missing."}}
 _PROVIDER_ERROR = {502: {"model": dto.ErrorResponse, "description": "The provider request failed."}}
@@ -70,12 +76,16 @@ _BATCH_ERRORS = {
 }
 
 
+class PayoutEventStream(Protocol):
+    def stream(self, payout_id: str, snapshot: PayoutEvent) -> AsyncIterator[str]: ...
+
+
 @dataclass(frozen=True)
 class ApiServices:
     invoices: InvoiceRepository
     batches: BatchRepository
     payouts: PayoutRepository
-    events: PayoutEventJournal
+    events: PayoutEventStream
     clock: Clock
     approve_batch: ApproveBatch
     start_payout: StartPayout
@@ -85,6 +95,9 @@ class ApiServices:
     schedule_payout: Callable[[str], None] | None = None
     stellar_source: str = "Horizon testnet"
     gaian_source: str = "Gaian sandbox order status"
+    invoice_annotations: Mapping[str, Sequence[dto.InjectedText]] = field(default_factory=dict)
+    batch_payout_ids: Mapping[str, str] = field(default_factory=dict)
+    gaian_rates: Mapping[str, Decimal] = field(default_factory=dict)
 
 
 def _services(request: Request) -> ApiServices:
@@ -98,7 +111,14 @@ Services = Annotated[ApiServices, Depends(_services)]
 Operator = Annotated[str, Depends(require_operator)]
 
 
-def _invoice_dto(invoice: InvoiceRecord) -> dto.Invoice:
+@router.get("/meta", response_model=dto.ApiMeta)
+def get_meta(request: Request) -> dto.ApiMeta:
+    return request.app.state.api_meta
+
+
+def _invoice_dto(
+    invoice: InvoiceRecord, injected_text: Sequence[dto.InjectedText] = ()
+) -> dto.Invoice:
     return mapping.map_invoice(
         invoice_id=invoice.id,
         invoice_hash=invoice.invoice_hash,
@@ -108,12 +128,16 @@ def _invoice_dto(invoice: InvoiceRecord) -> dto.Invoice:
         amount=invoice.fiat_amount,
         received_at=invoice.received_at,
         vop=invoice.vop,
+        injected_text=injected_text,
     )
 
 
 @router.get("/invoices", response_model=list[dto.Invoice])
 def list_invoices(services: Services) -> list[dto.Invoice]:
-    return [_invoice_dto(invoice) for invoice in services.invoices.list()]
+    return [
+        _invoice_dto(invoice, services.invoice_annotations.get(invoice.id, ()))
+        for invoice in services.invoices.list()
+    ]
 
 
 @router.get(
@@ -125,7 +149,7 @@ def get_invoice(id: str, services: Services) -> dto.Invoice:
     invoice = services.invoices.get(id)
     if invoice is None:
         raise HTTPException(404, "Invoice not found")
-    return _invoice_dto(invoice)
+    return _invoice_dto(invoice, services.invoice_annotations.get(id, ()))
 
 
 async def _read_upload(request: Request) -> tuple[bytes, str, ExtractedFields | None]:
@@ -272,8 +296,10 @@ async def upload_invoice(request: Request, operator: Operator, services: Service
     return await run_in_threadpool(_store_invoice, services, document, media_type, manual)
 
 
-def _batch_dto(batch: Batch, payouts: PayoutRepository) -> dto.Batch:
-    payout = payouts.get(batch.id)
+def _batch_dto(
+    batch: Batch, payouts: PayoutRepository, *, payout_id: str | None = None
+) -> dto.Batch:
+    payout = payouts.get(payout_id or batch.id)
     if payout is None:
         status = dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
     elif (payout.outcome or payout.state) == PayoutState.COMPLETED:
@@ -330,7 +356,7 @@ def get_batch(id: str, services: Services) -> dto.Batch:
     batch = services.batches.get(id)
     if batch is None:
         raise HTTPException(404, "Batch not found")
-    return _batch_dto(batch, services.payouts)
+    return _batch_dto(batch, services.payouts, payout_id=services.batch_payout_ids.get(id))
 
 
 @router.post(
@@ -376,7 +402,10 @@ async def start_payout(
         200: {
             "model": dto.PayoutEvent,
             "content": {"text/event-stream": {"schema": {"type": "object"}}},
-            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field.",
+            "description": (
+                "A stream of default SSE messages with one JSON PayoutEvent per data field. "
+                "A completed stream sends a named `end` event with data `{}` before closing."
+            ),
             "headers": {"Cache-Control": {"schema": {"type": "string", "example": "no-cache"}}},
         },
         404: {
@@ -399,7 +428,11 @@ def payout_events(id: str, services: Services) -> PayoutStreamResponse:
 
 def _read_passport(id: str, services: ApiServices) -> dto.Passport:
     payout = services.payouts.get(id)
-    batch = services.batches.get(id)
+    batch_id = next(
+        (batch_id for batch_id, payout_id in services.batch_payout_ids.items() if payout_id == id),
+        id,
+    )
+    batch = services.batches.get(batch_id)
     if (
         payout is None
         or batch is None
@@ -417,6 +450,7 @@ def _read_passport(id: str, services: ApiServices) -> dto.Passport:
         approvals=batch.approvals,
         stellar_source=services.stellar_source,
         gaian_source=services.gaian_source,
+        gaian_rate=services.gaian_rates.get(id),
     )
     reference = (
         f"order {passport.order_id} · vault-tx {passport.vault_to_gaian_tx}"

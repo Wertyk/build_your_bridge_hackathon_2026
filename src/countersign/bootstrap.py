@@ -4,10 +4,11 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import ExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
@@ -26,6 +27,7 @@ from countersign.adapters.gaian import GaianClient
 from countersign.adapters.gaian.gateway import GaianOffRampGateway
 from countersign.adapters.http.api_contract import create_contract_app
 from countersign.adapters.http.auth import OperatorTokens
+from countersign.adapters.http.dto import ApiMeta, InjectedText
 from countersign.adapters.http.health import router as health_router
 from countersign.adapters.http.routes import ApiServices
 from countersign.adapters.http.sse import PayoutEventJournal, stops_polling
@@ -33,6 +35,16 @@ from countersign.adapters.llm.factory import build_invoice_field_extractor
 from countersign.adapters.qr import PdfImageQrDecoder
 from countersign.adapters.reflector import ReflectorFxOracle, ReflectorRpcError
 from countersign.adapters.registry.json_registry import JsonSupplierRegistry
+from countersign.adapters.replay.errors import require_equal
+from countersign.adapters.replay.fx import ReplayFxOracle
+from countersign.adapters.replay.gateways import (
+    ReplayClock,
+    ReplayCustodyGateway,
+    ReplayLedgerGateway,
+    ReplayOffRampGateway,
+)
+from countersign.adapters.replay.journal import ReplayEventJournal
+from countersign.adapters.replay.recording import ReplayRecording
 from countersign.adapters.sqlite.batch_repository import SQLiteBatchRepository
 from countersign.adapters.sqlite.invoice_repository import SQLiteInvoiceRepository
 from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
@@ -57,6 +69,7 @@ from countersign.application.ports import (
 )
 from countersign.application.start_payout import StartPayout
 from countersign.application.verify_payee import VerifyPayee
+from countersign.domain.batch import Batch
 from countersign.domain.passport import OracleRate
 from countersign.domain.payout import Payout, PayoutRail, WithdrawalRef
 from countersign.domain.qr import ParsedQr
@@ -67,6 +80,7 @@ _HORIZON_TESTNET = "https://horizon-testnet.stellar.org"
 _REFLECTOR_FX_CONTRACT = "CBKGPWGKSKZF52CFHMTRR23TBWTPMRDIYZ4O2P5VS65BMHYH4DXMCJZC"
 _LOG = logging.getLogger(__name__)
 _WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+_REPLAY_RECORDING = Path("demo/replay/testnet-run-2026-12-10.json")
 _RAIL_SETTINGS = ("USDC_ISSUER", "VAULT_PUBLIC", "VAULT_SECRET", "TREASURY_ADDRESS")
 _CUSTODY_SETTINGS = ("FYSTACK_API_KEY", "FYSTACK_API_SECRET", "FYSTACK_WALLET_ID")
 
@@ -344,12 +358,100 @@ def mount_web_app(app: FastAPI) -> None:
         app.mount("/app", _WebApp(directory=_WEB_DIST, html=True), name="web")
 
 
+def _build_replay_services(
+    recording: ReplayRecording, db_path: Path, speedup: float
+) -> ApiServices:
+    invoices = SQLiteInvoiceRepository(db_path)
+    batches = SQLiteBatchRepository(db_path)
+    payouts = SQLitePayoutRepository(db_path)
+    # SQLite lists the newest insert first. Preserve the curated demo order.
+    for demo in reversed(recording.invoices):
+        require_equal("demo invoice insert", True, invoices.add(demo.invoice))
+
+    evidence = recording.evidence
+    final = evidence.final
+    invoice = recording.matching_invoice
+    assert final.quote is not None and final.rail is not None
+    batch = Batch(
+        id="batch-match",
+        invoice_ids=(invoice.id,),
+        required_approvals=invoice.vop.required_approvals,
+        quotes=(final.quote,),
+        ceiling_usdc=final.approved_ceiling,
+    )
+    require_equal("demo batch insert", True, batches.add(batch))
+    for name, at in evidence.approvals:
+        batch = ApproveBatch(batches, ReplayClock(at))(batch.id, name)
+    require_equal("demo batch approvals", tuple(evidence.approvals), batch.approvals)
+
+    clock = ReplayClock(recording.recorded_at)
+    events = ReplayEventJournal(evidence, speedup)
+    # The CLI payout ID is the QR hash. The HTTP demo has a separate batch ID.
+    payouts.save(
+        Payout(
+            id=final.id,
+            idempotency_key=final.idempotency_key,
+            qr=invoice.qr,
+            fiat_amount=invoice.fiat_amount,
+            fiat_currency=invoice.fiat_currency,
+            approved_ceiling=batch.ceiling_usdc,
+            recipient=invoice.vop.bank_details,
+        )
+    )
+    replayed = ExecutePayout(
+        payouts,
+        ReplayCustodyGateway(recording, clock),
+        ReplayOffRampGateway(recording, clock),
+        ReplayLedgerGateway(recording, clock),
+        events,
+        clock,
+        final.rail,
+    ).run(final.id)
+    require_equal("final replay payout", final, replace(replayed, revision=final.revision))
+    events.check_complete()
+
+    return ApiServices(
+        invoices=invoices,
+        batches=batches,
+        payouts=payouts,
+        events=events,
+        clock=clock,
+        approve_batch=ApproveBatch(batches, clock),
+        start_payout=StartPayout(batches, invoices, payouts),
+        build_passport=BuildPaymentPassport(ReplayFxOracle(recording.reflector)),
+        invoice_annotations={
+            demo.invoice.id: [InjectedText.model_validate(row) for row in demo.injected_text]
+            for demo in recording.invoices
+        },
+        batch_payout_ids={batch.id: final.id},
+        gaian_rates={final.id: evidence.gaian_rate},
+    )
+
+
 def build_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
+    recording = None
+    if settings.countersign_mode == "replay":
+        bundled = Path(__file__).resolve().parents[2] / _REPLAY_RECORDING
+        recording = ReplayRecording.load(bundled if bundled.is_file() else _REPLAY_RECORDING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         with ExitStack() as clients:
+            if recording is not None:
+                directory = clients.enter_context(TemporaryDirectory(prefix="countersign-replay-"))
+                app.state.api_services = await run_in_threadpool(
+                    _build_replay_services,
+                    recording,
+                    Path(directory) / "replay.sqlite3",
+                    settings.replay_speedup,
+                )
+                try:
+                    yield
+                finally:
+                    del app.state.api_services
+                return
+
             invoices = SQLiteInvoiceRepository(settings.db_path)
             batches = SQLiteBatchRepository(settings.db_path)
             payouts = SQLitePayoutRepository(settings.db_path)
@@ -397,9 +499,17 @@ def build_app(settings: Settings | None = None) -> FastAPI:
                     await poller.close()
                 del app.state.api_services
 
-    app = create_contract_app(lifespan=lifespan)
-    tokens = settings.operator_tokens
-    app.state.operator_tokens = OperatorTokens(tokens.get_secret_value() if tokens else "")
+    app = create_contract_app(
+        lifespan=lifespan,
+        meta=ApiMeta(
+            mode=settings.countersign_mode,
+            network=settings.stellar_network,
+            recorded_at=recording.recorded_at if recording else None,
+            recording=recording.name if recording else None,
+        ),
+    )
+    if recording is None and (tokens := settings.operator_tokens):
+        app.state.operator_tokens = OperatorTokens(tokens.get_secret_value())
     app.include_router(health_router)
     mount_web_app(app)
     return app

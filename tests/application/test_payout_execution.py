@@ -243,13 +243,25 @@ def test_treasury_to_vault_to_gaian_and_refund_with_separate_statuses(scenario):
         S.COMPLETED,
         S.REMAINDER_RETURNED,
     ]
+    assert [event.tx_hash for event in events] == [
+        None,
+        "funding-hash",
+        None,
+        None,
+        None,
+        "payment-hash",
+        "payment-hash",
+        "payment-hash",
+        "payment-hash",
+        "payment-hash",
+        "remainder-hash",
+    ]
     submitted = [event for event in events if event.step == S.SUBMITTED]
     assert [event.stellar_status for event in submitted] == [
         StellarStatus.SUBMITTED,
         StellarStatus.CONFIRMED,
     ]
     assert all(event.gaian_status == GaianStatus.AWAITING_DEPOSIT for event in submitted)
-    assert submitted[-1].tx_hash == "payment-hash"
     assert submitted[-1].order_id == "order"
     assert all(event.at == clock.now() for event in events)
     assert events[-1].gaian_status == GaianStatus.COMPLETED
