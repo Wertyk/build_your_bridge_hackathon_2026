@@ -701,7 +701,12 @@ def test_startup_resumes_a_payout_saved_before_the_worker_was_scheduled(scenario
                 Payout(
                     "cli-payout",
                     "cli-key",
-                    _qr(),
+                    generate_vietqr(
+                        bank_bin="970407",
+                        account_number="00123456",
+                        amount=Decimal(125000),
+                        purpose="UNRELATED CLI INVOICE",
+                    ),
                     Decimal(125000),
                     "VND",
                     Decimal("1.2592593"),
@@ -888,3 +893,30 @@ def test_operator_resolves_price_increase(scenario, decision):
                 assert gateway.withdrawal_keys == [KEY["X-Idempotency-Key"]]
 
     asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+def test_http_payout_stops_when_the_fresh_quote_names_another_holder(scenario):
+    settings, gateway = scenario
+    normal_quote = gateway.quote
+
+    async def run():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            services = app.state.api_services
+            invoice = (await _upload(client)).json()
+            payout_id = (await _create_batch(client, [invoice["id"]])).json()["id"]
+            await _approve_batch(client, payout_id, ALICE)
+            await _approve_batch(client, payout_id, BOB)
+
+            gateway.quote = lambda *args: replace(normal_quote(*args), recipient_name="TRAN THI B")
+            gateway.place_order = Mock(wraps=gateway.place_order)
+            assert (await _request_payout(client, payout_id)).status_code == 200
+            events = _events(await client.get(f"/api/payouts/{payout_id}/events"))
+
+            held = services.payouts.get(payout_id)
+            assert held.verified_name == "Orchid Supply"
+            assert events[-1]["step"] == "needs_reapproval"
+            assert "TRAN THI B" in events[-1]["message"]
+            gateway.place_order.assert_not_called()
+
+    asyncio.run(run())

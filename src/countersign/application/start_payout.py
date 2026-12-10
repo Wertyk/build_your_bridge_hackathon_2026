@@ -3,11 +3,14 @@
 from countersign.application.ports import (
     BatchRepository,
     InvoiceRepository,
+    PaymentIdentityConflict,
     PayoutConflict,
     PayoutRepository,
 )
 from countersign.domain.batch import BatchConflict, BatchNotFound
 from countersign.domain.payout import Payout
+
+__all__ = ["PaymentIdentityConflict", "StartPayout"]
 
 
 class StartPayout:
@@ -43,8 +46,14 @@ class StartPayout:
                     fiat_currency=invoice.fiat_currency,
                     approved_ceiling=batch.ceiling_usdc,
                     recipient=invoice.vop.bank_details,
+                    verified_name=invoice.vop.bank_name,
                 )
             )
+        except PaymentIdentityConflict as error:
+            existing = self._payouts.get(error.payout_id)
+            if existing is None:
+                raise BatchConflict("The payment intent already has a payout") from None
+            return existing
         except PayoutConflict:
             existing = self._payouts.get_by_idempotency_key(key)
             if existing is None or existing.id != batch.id:

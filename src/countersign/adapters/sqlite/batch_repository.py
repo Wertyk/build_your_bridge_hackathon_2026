@@ -36,9 +36,14 @@ class SQLiteBatchRepository:
             return result.rowcount == 1
 
     def update(self, previous: Batch, batch: Batch) -> bool:
+        # Compare decoded snapshots, then swap on the stored bytes: snapshots written
+        # before a field was added decode equal but serialize differently.
         with closing(sqlite3.connect(self._path)) as conn, conn:
+            row = conn.execute("SELECT payload FROM batches WHERE id = ?", (batch.id,)).fetchone()
+            if row is None or _BATCH.validate_json(row[0]) != previous:
+                return False
             result = conn.execute(
                 "UPDATE batches SET payload = ? WHERE id = ? AND payload = ?",
-                (_BATCH.dump_json(batch), batch.id, _BATCH.dump_json(previous)),
+                (_BATCH.dump_json(batch), batch.id, row[0]),
             )
             return result.rowcount == 1

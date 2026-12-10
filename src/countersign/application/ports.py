@@ -116,6 +116,14 @@ class PayoutConflict(RuntimeError):
     """The payout revision or idempotency key conflicts with a saved payout."""
 
 
+class PaymentIdentityConflict(PayoutConflict):
+    """The canonical payment intent already has an active payout."""
+
+    def __init__(self, payout_id: str) -> None:
+        super().__init__(payout_id)
+        self.payout_id = payout_id
+
+
 class VaultBusy(RuntimeError):
     """A different payout currently owns the vault."""
 

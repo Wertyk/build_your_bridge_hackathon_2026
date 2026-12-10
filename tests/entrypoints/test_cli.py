@@ -1,22 +1,31 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import UUID
+from hashlib import sha256
+from threading import Event, Lock
+from time import monotonic, sleep
+from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from stellar_sdk import Account, Asset, Keypair, Network, TransactionBuilder
 from typer.testing import CliRunner
 
+from countersign import bootstrap
 from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
 from countersign.bootstrap import CliServices, build_payout_runner
+from countersign.domain.batch import Batch, InvoiceRecord
 from countersign.domain.payout import (
     GaianStatus,
     LedgerStatus,
     Order,
     OrderStatus,
     PayoutRail,
+    PayoutState,
     Quote,
     SignedTransaction,
     StellarStatus,
@@ -27,12 +36,17 @@ from countersign.domain.payout import (
 from countersign.domain.qr import generate_vietqr, parse_qr
 from countersign.domain.vop import BankDetails, Supplier, verify_payee
 from countersign.domain.xdr_guard import GuardResult
+from countersign.entrypoints.app import create_app
 from countersign.entrypoints.cli import app
+from countersign.entrypoints.settings import Settings
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 EXPIRY = NOW + timedelta(minutes=2)
 SUPPLIER = "Maviren Portafeli"
 QR = generate_vietqr(bank_bin="970407", account_number="00123456", amount=Decimal(79000))
+REENCODED_QR = generate_vietqr(
+    bank_bin="970407", account_number="00123456", amount=Decimal("79000.00"), merchant_name="Shop"
+)
 FUNDING_HASH = "a" * 64
 PAYMENT_HASH = "b" * 64
 ORDER_ID = "order-from-replay"
@@ -50,9 +64,9 @@ class Replay:
 
     def verify_payee(self, qr, supplier):
         self.calls.append("verify_payee")
-        assert (qr, supplier) == (QR, SUPPLIER)
+        assert supplier == SUPPLIER
         parsed = parse_qr(qr)
-        details = BankDetails(parsed.bank_bin, parsed.account_number)
+        _, details = self.parse_qr(qr)
         suppliers = [Supplier(SUPPLIER, (details,))] if self.registered else []
         result = verify_payee(
             invoice_name=supplier,
@@ -63,6 +77,10 @@ class Replay:
             seen_invoice_hashes=set(),
         )
         return parsed, result
+
+    def parse_qr(self, qr):
+        parsed = parse_qr(qr)
+        return self.bank_name, BankDetails(parsed.bank_bin, parsed.account_number)
 
     def now(self):
         return NOW
@@ -83,7 +101,12 @@ class Replay:
         return Decimal("3.0000001")
 
     def quote(self, qr, fiat_amount, fiat_currency):
-        assert (qr, fiat_amount, fiat_currency) == (QR, Decimal(79000), "VND")
+        parsed = parse_qr(qr)
+        assert (parsed.amount, fiat_amount, fiat_currency) == (
+            Decimal(79000),
+            Decimal(79000),
+            "VND",
+        )
         self.calls.append("quote")
         return Quote(
             "quote-from-replay",
@@ -280,6 +303,23 @@ def test_pending_payout_resumes_without_second_withdrawal(wired_cli):
     assert len(repository.list()) == 1
 
 
+def test_cli_can_retry_same_qr_after_failed_payout(wired_cli):
+    gateway, services, repository = wired_cli
+    gateway.withdrawal_state = WithdrawalStatus.FAILED
+    assert pay(services).exit_code == 1
+    (failed,) = repository.list()
+    assert failed.outcome == PayoutState.FAILED
+
+    gateway.withdrawal_state = WithdrawalStatus.SUCCESS
+    retried = pay(services)
+
+    assert retried.exit_code == 0, retried.output
+    (completed,) = [p for p in repository.list() if p.id != failed.id]
+    assert completed.outcome == PayoutState.COMPLETED
+    assert completed.idempotency_key != failed.idempotency_key
+    assert gateway.calls.count("withdrawal") == 2
+
+
 def test_changed_ceiling_cannot_restart_a_pending_payout(wired_cli):
     replay, services, repository = wired_cli
     replay.withdrawal_state = WithdrawalStatus.PENDING_APPROVAL
@@ -400,6 +440,213 @@ def bank_lookup(respx_mock, name):
     )
 
 
+@pytest.mark.parametrize("command", ["verify", "pay", "dry-run"])
+def test_replay_stops_cli_before_client_creation(configured_environment, monkeypatch, command):
+    _, db = configured_environment
+    monkeypatch.setenv("COUNTERSIGN_MODE", "replay")
+    calls = []
+
+    def unexpected_call(*args, **kwargs):
+        calls.append("provider")
+        pytest.fail("replay opened a provider or attempted a payment")
+
+    for constructor in ("GaianClient", "FystackClient", "StellarClient"):
+        monkeypatch.setattr(bootstrap, constructor, unexpected_call)
+    monkeypatch.setattr(bootstrap.httpx, "Client", unexpected_call)
+    monkeypatch.setattr(bootstrap.FystackCustodyGateway, "request_withdrawal", unexpected_call)
+    monkeypatch.setattr(bootstrap.StellarLedgerGateway, "sign_if_valid", unexpected_call)
+    monkeypatch.setattr(bootstrap.StellarLedgerGateway, "submit", unexpected_call)
+
+    if command == "verify":
+        result = CliRunner().invoke(app, ["verify", QR, "--supplier-name", SUPPLIER])
+    else:
+        result = pay(None, QR, *(["--dry-run"] if command == "dry-run" else []))
+
+    assert result.exit_code == 2, result.output
+    assert "Replay mode is read-only. Set COUNTERSIGN_MODE=live to verify or pay." in result.output
+    assert calls == []
+    assert not db.exists()
+
+
+@pytest.fixture
+def shared_entrypoints(configured_environment, monkeypatch):
+    _, db = configured_environment
+    gateway = Replay()
+    fystack = IdempotentFystackClient()
+    monkeypatch.setenv("COUNTERSIGN_MODE", "live")
+    monkeypatch.setenv("OPERATOR_TOKENS", "Alice:demo-alice")
+    monkeypatch.setattr(bootstrap, "GaianClient", lambda *_: nullcontext())
+    monkeypatch.setattr(bootstrap, "FystackClient", lambda *_: nullcontext(fystack))
+    monkeypatch.setattr(bootstrap, "GaianOffRampGateway", lambda *_, **__: gateway)
+    monkeypatch.setattr(bootstrap, "_build_stellar_rail", lambda *_: (RAIL, gateway))
+    monkeypatch.setattr(bootstrap, "_SystemClock", lambda: gateway)
+
+    http = create_app(Settings())
+    with TestClient(http) as client:
+        yield client, http.state.api_services, gateway, fystack, SQLitePayoutRepository(db)
+
+
+class IdempotentFystackClient:
+    def __init__(self):
+        self.request_keys = []
+        self.withdrawals = {}
+        self.status = WithdrawalStatus.SUCCESS
+        self._lock = Lock()
+
+    def request_withdrawal(
+        self, wallet_id, *, asset_id, amount, recipient_address, idempotency_key
+    ):
+        assert (wallet_id, amount, recipient_address) == (
+            "test-wallet",
+            "3.0000001",
+            RAIL.vault_address,
+        )
+        with self._lock:
+            self.request_keys.append(idempotency_key)
+            if idempotency_key not in self.withdrawals:
+                self.withdrawals[idempotency_key] = {
+                    "id": f"withdrawal-{len(self.withdrawals) + 1}",
+                    "wallet_id": wallet_id,
+                    "asset_id": asset_id,
+                    "recipient_address": recipient_address,
+                }
+            return self.withdrawals[idempotency_key]
+
+    def get_withdrawal_status(self, wallet_id, withdrawal_id):
+        with self._lock:
+            withdrawal = next(
+                row for row in self.withdrawals.values() if row["id"] == withdrawal_id
+            )
+        assert withdrawal["wallet_id"] == wallet_id
+        transaction = {"tx_hash": FUNDING_HASH} if self.status == WithdrawalStatus.SUCCESS else None
+        return {**withdrawal, "status": self.status.value, "transaction": transaction}
+
+
+def fystack_withdrawal_key(key):
+    return str(uuid5(NAMESPACE_URL, f"urn:countersign:fystack-withdrawal:{key}"))
+
+
+def store_approved_batch(services):
+    parsed = parse_qr(QR)
+    recipient = BankDetails(parsed.bank_bin, parsed.account_number)
+    invoice = InvoiceRecord(
+        "demo-batch",
+        sha256(QR.encode()).hexdigest(),
+        "INV-1",
+        SUPPLIER,
+        QR,
+        parsed.amount,
+        parsed.currency_alpha,
+        NOW,
+        verify_payee(
+            invoice_name=SUPPLIER,
+            bank_name=SUPPLIER,
+            bank_details=recipient,
+            suppliers=[Supplier(SUPPLIER, (recipient,))],
+            invoice_hash="test-invoice",
+            seen_invoice_hashes=set(),
+        ),
+    )
+    quote = Quote("approval-quote", Decimal("3.0000001"), parsed.amount, "VND", EXPIRY, recipient)
+    batch = Batch(invoice.id, (invoice.id,), 1, (quote,), quote.usdc_amount, (("Alice", NOW),))
+    assert services.invoices.add(invoice)
+    assert services.batches.add(batch)
+
+
+def start_http_payout(client):
+    response = client.post(
+        "/api/batches/demo-batch/payout",
+        headers={"Authorization": "Bearer demo-alice", "X-Idempotency-Key": "demo-request"},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+def test_cli_verification_uses_invoices_from_http_database(shared_entrypoints):
+    _, services, _, fystack, repository = shared_entrypoints
+    store_approved_batch(services)
+
+    result = pay(None, REENCODED_QR)
+
+    assert result.exit_code == 1, result.output
+    assert "VoP=Duplicate invoice" in result.output
+    assert repository.list() == []
+    assert fystack.request_keys == []
+
+
+@pytest.mark.parametrize("cli_qr", [QR, REENCODED_QR], ids=["same-qr", "reencoded-qr"])
+@pytest.mark.parametrize("first", ["cli", "http"])
+def test_cli_and_http_resume_one_payment(shared_entrypoints, cli_qr, first):
+    client, services, gateway, fystack, repository = shared_entrypoints
+    if first == "cli":
+        initial = pay(None, cli_qr)
+        assert initial.exit_code == 0, initial.output
+    store_approved_batch(services)
+    payout_id = start_http_payout(client)
+    deadline = monotonic() + 5
+    while repository.get(payout_id).state != PayoutState.REMAINDER_RETURNED:
+        assert monotonic() < deadline, "payout did not finish"
+        sleep(0.01)
+
+    repeated = pay(None, cli_qr)
+
+    assert repeated.exit_code == 0, repeated.output
+    assert f"resuming payout {payout_id}" in repeated.output
+    (saved,) = repository.list()
+    assert saved.id == payout_id
+    assert saved.outcome == PayoutState.COMPLETED
+    assert fystack.request_keys == [fystack_withdrawal_key(saved.idempotency_key)]
+    assert len(fystack.withdrawals) == 1
+    assert gateway.calls.count("sign") == gateway.calls.count("submit") == 1
+
+
+@pytest.mark.parametrize("cli_qr", [QR, REENCODED_QR], ids=["same-qr", "reencoded-qr"])
+@pytest.mark.parametrize("first", ["cli", "http"])
+def test_cli_and_http_overlap_during_withdrawal(shared_entrypoints, monkeypatch, cli_qr, first):
+    client, services, gateway, fystack, repository = shared_entrypoints
+    fystack.status = WithdrawalStatus.PENDING_APPROVAL
+    first_withdrawal = Event()
+    release_withdrawal = Event()
+    second_request = Event()
+    request = fystack.request_withdrawal
+
+    def hold_first_withdrawal(*args, **kwargs):
+        response = request(*args, **kwargs)
+        if first_withdrawal.is_set():
+            second_request.set()
+        else:
+            first_withdrawal.set()
+            assert release_withdrawal.wait(5)
+        return response
+
+    monkeypatch.setattr(fystack, "request_withdrawal", hold_first_withdrawal)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            if first == "cli":
+                cli = pool.submit(pay, None, cli_qr)
+                assert first_withdrawal.wait(5)
+                store_approved_batch(services)
+                payout_id = start_http_payout(client)
+            else:
+                store_approved_batch(services)
+                payout_id = start_http_payout(client)
+                assert first_withdrawal.wait(5)
+                cli = pool.submit(pay, None, cli_qr)
+            assert second_request.wait(5)
+        finally:
+            release_withdrawal.set()
+        result = cli.result(timeout=5)
+
+    assert result.exit_code == 0, result.output
+    (saved,) = repository.list()
+    assert saved.id == payout_id
+    assert saved.state == PayoutState.WITHDRAWAL_REQUESTED
+    assert fystack.request_keys == [fystack_withdrawal_key(saved.idempotency_key)] * 2
+    assert len(fystack.withdrawals) == 1
+    assert saved.withdrawal_ref.id == next(iter(fystack.withdrawals.values()))["id"]
+    assert "sign" not in gateway.calls and "submit" not in gateway.calls
+
+
 def test_configured_pay_composes_real_adapters(configured_environment, respx_mock):
     env, db = configured_environment
     vault = env["VAULT_PUBLIC"]
@@ -512,7 +759,10 @@ def test_configured_pay_composes_real_adapters(configured_environment, respx_moc
 
     assert result.exit_code == 0, result.output
     assert lookup.called and withdrawal.called and submit.called
-    assert UUID(withdrawal.calls.last.request.headers["X-Idempotency-Key"]).version == 5
+    (saved,) = SQLitePayoutRepository(db).list()
+    assert withdrawal.calls.last.request.headers["X-Idempotency-Key"] == fystack_withdrawal_key(
+        saved.idempotency_key
+    )
     assert json.loads(quote.calls.last.request.content)["userId"] == env["GAIAN_USER_ID"]
     assert db.is_file()
     assert "Stellar=confirmed Gaian=completed" in result.output
