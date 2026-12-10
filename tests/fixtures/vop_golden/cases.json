@@ -1,0 +1,505 @@
+{
+  "accounts": {
+    "sea-primary": {
+      "bank_bin": "990001",
+      "account_number": "0000000101"
+    },
+    "sea-secondary": {
+      "bank_bin": "990002",
+      "account_number": "0000000102"
+    },
+    "mila": {
+      "bank_bin": "990002",
+      "account_number": "0000000201"
+    },
+    "moc": {
+      "bank_bin": "990003",
+      "account_number": "0000000301"
+    },
+    "taven": {
+      "bank_bin": "990004",
+      "account_number": "0000000401"
+    },
+    "maviren": {
+      "bank_bin": "990005",
+      "account_number": "0000000501"
+    },
+    "foreign": {
+      "bank_bin": "990099",
+      "account_number": "0000000901"
+    },
+    "different-bin": {
+      "bank_bin": "990099",
+      "account_number": "0000000101"
+    },
+    "different-account": {
+      "bank_bin": "990001",
+      "account_number": "0000000199"
+    },
+    "mixed-pair": {
+      "bank_bin": "990001",
+      "account_number": "0000000102"
+    },
+    "dropped-leading-zeroes": {
+      "bank_bin": "990001",
+      "account_number": "101"
+    }
+  },
+  "suppliers": [
+    {
+      "name": "Công Ty TNHH Sao Biển Đỏ",
+      "accounts": [
+        "sea-primary",
+        "sea-secondary"
+      ]
+    },
+    {
+      "name": "Míla Dela Cruz Corp.",
+      "accounts": [
+        "mila"
+      ]
+    },
+    {
+      "name": "Công ty Cổ phần Viễn Lâm Mộc",
+      "accounts": [
+        "moc"
+      ]
+    },
+    {
+      "name": "Taven Limited",
+      "accounts": [
+        "taven"
+      ]
+    },
+    {
+      "name": "Maviren Portafeli Noravia Inc.",
+      "accounts": [
+        "maviren"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "vn-marks",
+      "invoice_name": "CÔNG TY TNHH Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-combining-marks",
+      "invoice_name": "SAO BIỂN ĐỎ",
+      "bank_name": "Sao Bien Do",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-prefix-plc",
+      "invoice_name": "Công Ty Cổ Phần Viễn Lâm Mộc",
+      "bank_name": "VIEN LAM MOC JSC",
+      "account": "moc",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-prefix-short",
+      "invoice_name": "CTY TNHH Sao Biển Đỏ",
+      "bank_name": "sao bien do",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-prefix-one-member",
+      "invoice_name": "Công ty TNHH Một Thành Viên Sao Biển Đỏ",
+      "bank_name": "Sao Bien Do",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-prefix-one-member-short",
+      "invoice_name": "Công ty TNHH MTV Sao Biển Đỏ",
+      "bank_name": "Sao Bien Do",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-punctuation",
+      "invoice_name": "  Sao—Biển / Đỏ  ",
+      "bank_name": "Sao Bien Do Co., Ltd.",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-reordered",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "DO SAO BIEN",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-extra-bank-descriptor",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO BLUE",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-bank-subset",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-secondary-account",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "sea-secondary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "vn-typo-within-match",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIN DO",
+      "account": "sea-primary",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "ph-de-la-invoice",
+      "invoice_name": "Mila De La Cruz, Inc.",
+      "bank_name": "MILA DELA CRUZ",
+      "account": "mila",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "ph-de-la-bank",
+      "invoice_name": "Míla Dela Crúz Corp.",
+      "bank_name": "Mila De La Cruz Incorporated",
+      "account": "mila",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "ph-reordered",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "CRUZ, MILA DELA",
+      "account": "mila",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "ph-accented-bank",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "Míla DÉLA Crúz Corp.",
+      "account": "mila",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "ph-bank-descriptor",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "MILA DELA CRUZ TRADING CO.",
+      "account": "mila",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "ph-close-typo-match",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "MILA DELA CRUS",
+      "account": "mila",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "compatibility-width",
+      "invoice_name": "Ｔａｖｅｎ　Ｃｏ．",
+      "bank_name": "TAVEN",
+      "account": "taven",
+      "expected_outcome": "Match",
+      "expected_approvals": 1
+    },
+    {
+      "id": "threshold-exactly-92",
+      "invoice_name": "Maviren Portafeli Noravia",
+      "bank_name": "MAVIREN PORTAXELI NORAVIX",
+      "account": "maviren",
+      "expected_outcome": "Match",
+      "expected_approvals": 1,
+      "expected_similarity": 92
+    },
+    {
+      "id": "threshold-above-92",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "MIRA DELA CRUZ",
+      "account": "mila",
+      "expected_outcome": "Match",
+      "expected_approvals": 1,
+      "expected_similarity": 92.85714285714286
+    },
+    {
+      "id": "threshold-exactly-80",
+      "invoice_name": "Taven Ltd.",
+      "bank_name": "TAVON",
+      "account": "taven",
+      "expected_outcome": "Close",
+      "expected_approvals": 2,
+      "expected_similarity": 80
+    },
+    {
+      "id": "threshold-80-leading-typo",
+      "invoice_name": "Taven",
+      "bank_name": "GAVEN",
+      "account": "taven",
+      "expected_outcome": "Close",
+      "expected_approvals": 2,
+      "expected_similarity": 80
+    },
+    {
+      "id": "threshold-below-92",
+      "invoice_name": "Viễn Lâm Mộc",
+      "bank_name": "VIEN LAM LOC",
+      "account": "moc",
+      "expected_outcome": "Close",
+      "expected_approvals": 2,
+      "expected_similarity": 91.66666666666667
+    },
+    {
+      "id": "threshold-above-80",
+      "invoice_name": "Viễn Lâm Mộc",
+      "bank_name": "VIEN LAO MOI",
+      "account": "moc",
+      "expected_outcome": "Close",
+      "expected_approvals": 2,
+      "expected_similarity": 83.33333333333333
+    },
+    {
+      "id": "vn-close-single-typo",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN TO",
+      "account": "sea-primary",
+      "expected_outcome": "Close",
+      "expected_approvals": 2
+    },
+    {
+      "id": "ph-close-double-typo",
+      "invoice_name": "Mila De La Cruz Corp.",
+      "bank_name": "MILLA DELA CRUS",
+      "account": "mila",
+      "expected_outcome": "Close",
+      "expected_approvals": 2
+    },
+    {
+      "id": "ph-close-variant",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "MIKA DELA CROZ",
+      "account": "mila",
+      "expected_outcome": "Close",
+      "expected_approvals": 2
+    },
+    {
+      "id": "latin-close-extra-letter",
+      "invoice_name": "Taven",
+      "bank_name": "TAVENA",
+      "account": "taven",
+      "expected_outcome": "Close",
+      "expected_approvals": 2
+    },
+    {
+      "id": "threshold-below-80",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "DANA DELA CRUZ",
+      "account": "mila",
+      "expected_outcome": "No match",
+      "expected_approvals": 0,
+      "expected_similarity": 78.57142857142857
+    },
+    {
+      "id": "vn-different-person",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "Trần Thị Ban",
+      "account": "sea-primary",
+      "expected_outcome": "No match",
+      "expected_approvals": 0
+    },
+    {
+      "id": "vn-different-business",
+      "invoice_name": "Viễn Lâm Mộc",
+      "bank_name": "Vân Mộc",
+      "account": "moc",
+      "expected_outcome": "No match",
+      "expected_approvals": 0
+    },
+    {
+      "id": "ph-different-person",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "Rosa De Los Rios Corp.",
+      "account": "mila",
+      "expected_outcome": "No match",
+      "expected_approvals": 0
+    },
+    {
+      "id": "bank-name-absent",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": null,
+      "account": "sea-primary",
+      "expected_outcome": "No match",
+      "expected_approvals": 0,
+      "expected_similarity": 0
+    },
+    {
+      "id": "bank-name-legal-only",
+      "invoice_name": "Taven",
+      "bank_name": "LTD, INC.",
+      "account": "taven",
+      "expected_outcome": "No match",
+      "expected_approvals": 0,
+      "expected_similarity": 0
+    },
+    {
+      "id": "new-bank-agrees",
+      "invoice_name": "Công Ty TNHH Suối Lam",
+      "bank_name": "SUOI LAM",
+      "account": "foreign",
+      "expected_outcome": "New payee",
+      "expected_approvals": 2
+    },
+    {
+      "id": "new-bank-disagrees",
+      "invoice_name": "Tori Ranas Corp.",
+      "bank_name": "BELO MATAS",
+      "account": "foreign",
+      "expected_outcome": "New payee",
+      "expected_approvals": 2
+    },
+    {
+      "id": "new-similar-to-registered",
+      "invoice_name": "Tavon Ltd.",
+      "bank_name": "TAVEN",
+      "account": "taven",
+      "expected_outcome": "New payee",
+      "expected_approvals": 2
+    },
+    {
+      "id": "new-bank-name-in-registry",
+      "invoice_name": "Galena de Vista",
+      "bank_name": "MILA DELA CRUZ",
+      "account": "mila",
+      "expected_outcome": "New payee",
+      "expected_approvals": 2
+    },
+    {
+      "id": "changed-bin-only",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "different-bin",
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
+    },
+    {
+      "id": "changed-account-only",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "different-account",
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
+    },
+    {
+      "id": "changed-both-agree",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "foreign",
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
+    },
+    {
+      "id": "changed-both-with-mismatch",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "Trần Thị Ban",
+      "account": "foreign",
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
+    },
+    {
+      "id": "changed-cross-supplier-account",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "MILA DELA CRUZ",
+      "account": "mila",
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
+    },
+    {
+      "id": "changed-mixed-registered-pair",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "mixed-pair",
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
+    },
+    {
+      "id": "changed-leading-zeroes",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "dropped-leading-zeroes",
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
+    },
+    {
+      "id": "duplicate-would-match",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "sea-primary",
+      "expected_outcome": "Duplicate invoice",
+      "expected_approvals": 0,
+      "seen_before": true
+    },
+    {
+      "id": "duplicate-would-be-close",
+      "invoice_name": "Taven Ltd.",
+      "bank_name": "TAVON",
+      "account": "taven",
+      "expected_outcome": "Duplicate invoice",
+      "expected_approvals": 0,
+      "seen_before": true
+    },
+    {
+      "id": "duplicate-would-disagree",
+      "invoice_name": "Mila Dela Cruz",
+      "bank_name": "Rosa De Los Rios",
+      "account": "mila",
+      "expected_outcome": "Duplicate invoice",
+      "expected_approvals": 0,
+      "seen_before": true
+    },
+    {
+      "id": "duplicate-would-be-new",
+      "invoice_name": "Công Ty TNHH Suối Lam",
+      "bank_name": "SUOI LAM",
+      "account": "foreign",
+      "expected_outcome": "Duplicate invoice",
+      "expected_approvals": 0,
+      "seen_before": true
+    },
+    {
+      "id": "duplicate-would-change-details",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "Trần Thị Ban",
+      "account": "foreign",
+      "expected_outcome": "Duplicate invoice",
+      "expected_approvals": 0,
+      "seen_before": true
+    }
+  ]
+}
