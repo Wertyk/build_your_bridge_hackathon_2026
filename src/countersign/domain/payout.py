@@ -2,10 +2,12 @@
 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Context, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Context, Decimal, InvalidOperation
 from enum import StrEnum
+from typing import NamedTuple
 
 from countersign.domain.vop import BankDetails
+from countersign.domain.vop.normalization import normalize_name
 from countersign.domain.xdr_guard import ExpectedPayment, GuardResult
 
 _AMOUNT_PRECISION = Decimal("0.0000001")
@@ -51,6 +53,7 @@ class PayoutState(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     EXPIRED = "expired"
+    CANCELLED = "cancelled"
     REMAINDER_RETURNED = "remainder_returned"
 
 
@@ -156,10 +159,33 @@ class WithdrawalRef:
     id: str
 
 
+class CustodyApproval(NamedTuple):
+    role: str
+    at: datetime
+
+
+class OperatorDecision(NamedTuple):
+    operator: str
+    at: datetime
+    round: int
+    quote_id: str
+
+
+def _approval_time(at: datetime | str) -> datetime:
+    return _utc(datetime.fromisoformat(at) if isinstance(at, str) else at)
+
+
+def _restore_decision(
+    operator: str, at: datetime | str, round: int, quote_id: str
+) -> OperatorDecision:
+    return OperatorDecision(operator, _approval_time(at), round, quote_id)
+
+
 @dataclass(frozen=True)
 class Withdrawal:
     status: WithdrawalStatus
     tx_hash: str | None = None
+    approvals: tuple[CustodyApproval, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -170,6 +196,7 @@ class Quote:
     fiat_currency: str
     expires_at: datetime
     recipient: BankDetails | None = None
+    recipient_name: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "usdc_amount", _positive_amount(self.usdc_amount))
@@ -223,7 +250,9 @@ class SignedTransaction:
             object.__setattr__(self, "expires_at", _utc(self.expires_at))
 
 
-TERMINAL_OUTCOMES = frozenset({PayoutState.COMPLETED, PayoutState.FAILED, PayoutState.EXPIRED})
+TERMINAL_OUTCOMES = frozenset(
+    {PayoutState.COMPLETED, PayoutState.FAILED, PayoutState.EXPIRED, PayoutState.CANCELLED}
+)
 
 _TRANSITIONS = {
     PayoutState.APPROVED: {PayoutState.WITHDRAWAL_REQUESTED, PayoutState.FAILED},
@@ -235,15 +264,16 @@ _TRANSITIONS = {
         PayoutState.ORDERED,
         PayoutState.FAILED,
     },
-    PayoutState.NEEDS_REAPPROVAL: set(),
+    PayoutState.NEEDS_REAPPROVAL: {PayoutState.VAULT_FUNDED, PayoutState.CANCELLED},
     PayoutState.ORDERED: {PayoutState.XDR_VERIFIED, PayoutState.FAILED, PayoutState.EXPIRED},
     PayoutState.XDR_VERIFIED: {PayoutState.SIGNED, PayoutState.FAILED, PayoutState.EXPIRED},
     PayoutState.SIGNED: {PayoutState.SUBMITTED, PayoutState.FAILED, PayoutState.EXPIRED},
     PayoutState.SUBMITTED: {PayoutState.GAIAN_VERIFIED, PayoutState.FAILED, PayoutState.EXPIRED},
-    PayoutState.GAIAN_VERIFIED: TERMINAL_OUTCOMES,
+    PayoutState.GAIAN_VERIFIED: {PayoutState.COMPLETED, PayoutState.FAILED, PayoutState.EXPIRED},
     PayoutState.COMPLETED: {PayoutState.REMAINDER_RETURNED},
     PayoutState.FAILED: {PayoutState.REMAINDER_RETURNED},
     PayoutState.EXPIRED: {PayoutState.REMAINDER_RETURNED},
+    PayoutState.CANCELLED: {PayoutState.REMAINDER_RETURNED},
     PayoutState.REMAINDER_RETURNED: set(),
 }
 
@@ -273,6 +303,13 @@ class Payout:
     outcome: PayoutState | None = None
     failure_reason: str | None = None
     revision: int = 0
+    verified_name: str | None = None
+    reapproved_name: str | None = None
+    funded_amount: Decimal | None = None
+    reapproval_round: int = 0
+    reapprovals: tuple[OperatorDecision, ...] = ()
+    cancellation: OperatorDecision | None = None
+    custody_approvals: tuple[CustodyApproval, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.id.strip() or not self.idempotency_key.strip():
@@ -281,6 +318,20 @@ class Payout:
         object.__setattr__(self, "approved_ceiling", _positive_amount(self.approved_ceiling))
         if self.withdrawal_started_at is not None:
             object.__setattr__(self, "withdrawal_started_at", _utc(self.withdrawal_started_at))
+
+        # Immutable checkpoint values can also arrive as JSON-decoded scalars and arrays.
+        if self.funded_amount is not None:
+            object.__setattr__(self, "funded_amount", _positive_amount(Decimal(self.funded_amount)))
+        object.__setattr__(
+            self,
+            "custody_approvals",
+            tuple(CustodyApproval(role, _approval_time(at)) for role, at in self.custody_approvals),
+        )
+        object.__setattr__(
+            self, "reapprovals", tuple(_restore_decision(*vote) for vote in self.reapprovals)
+        )
+        if self.cancellation is not None:
+            object.__setattr__(self, "cancellation", _restore_decision(*self.cancellation))
 
     @property
     def active_vault(self) -> str | None:
@@ -294,6 +345,66 @@ class Payout:
         outcome = target if target in TERMINAL_OUTCOMES else self.outcome
         return replace(self, state=target, outcome=outcome, verify_pending=False, **changes)
 
+    def needs_reapproval(self, reason: str) -> "Payout":
+        return self.transition(
+            PayoutState.NEEDS_REAPPROVAL,
+            reapproval_round=self.reapproval_round + 1,
+            failure_reason=reason,
+        )
+
+    def _decision_quote(self) -> Quote:
+        if (
+            self.state != PayoutState.NEEDS_REAPPROVAL
+            or self.order_request_key is not None
+            or self.order is not None
+        ):
+            raise InvalidTransition(
+                f"Payout is {self.state}; expected needs_reapproval before order"
+            )
+        if self.quote is None:
+            raise InvalidTransition("Payout has no quote to resolve")
+        return self.quote
+
+    def reapprove(self, operator: str, at: datetime, required: int) -> "Payout":
+        quote = self._decision_quote()
+        voters = {vote.operator for vote in self.reapprovals if vote.round == self.reapproval_round}
+        if operator in voters:
+            return self
+
+        votes = (*self.reapprovals, OperatorDecision(operator, at, self.reapproval_round, quote.id))
+        if len(voters) + 1 < required:
+            return replace(self, reapprovals=votes)
+
+        context = Context(prec=28, rounding=ROUND_CEILING)
+        ceiling = context.quantize(
+            context.multiply(quote.usdc_amount, Decimal("1.02")), _AMOUNT_PRECISION
+        )
+        return self.transition(
+            PayoutState.VAULT_FUNDED,
+            funded_amount=self.funded_amount or self.approved_ceiling,
+            approved_ceiling=ceiling,
+            reapproved_name=quote.recipient_name or self.reapproved_name,
+            reapprovals=votes,
+            quote=None,
+            failure_reason=None,
+        )
+
+    def cancel(self, operator: str, at: datetime) -> "Payout":
+        quote = self._decision_quote()
+        return self.transition(
+            PayoutState.CANCELLED,
+            cancellation=OperatorDecision(operator, at, self.reapproval_round, quote.id),
+            failure_reason=None,
+        )
+
+    def bank_holder_changed(self, quote: Quote) -> bool:
+        approved_name = self.reapproved_name or self.verified_name
+        return bool(
+            approved_name
+            and quote.recipient_name
+            and normalize_name(approved_name) != normalize_name(quote.recipient_name)
+        )
+
     def accepts_price(self, quote: Quote) -> bool:
         return quote.usdc_amount <= self.approved_ceiling
 
@@ -306,11 +417,10 @@ class Payout:
     def remainder_due(self) -> Decimal:
         if self.withdrawal_tx_hash is None:
             return amount(Decimal(0))
+        funded = self.funded_amount or self.approved_ceiling
         if self.stellar_status == StellarStatus.CONFIRMED and self.order is not None:
-            return amount(
-                Context(prec=28).subtract(self.approved_ceiling, self.order.settlement_amount)
-            )
-        return self.approved_ceiling
+            return amount(Context(prec=28).subtract(funded, self.order.settlement_amount))
+        return funded
 
 
 @dataclass(frozen=True)

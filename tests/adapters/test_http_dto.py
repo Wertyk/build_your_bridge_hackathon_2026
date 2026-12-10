@@ -23,6 +23,7 @@ from countersign.adapters.http.mapping import (
     map_vop,
 )
 from countersign.domain import payout, vop, xdr_guard
+from countersign.domain.passport import PassportApproval
 
 NOW = datetime(2026, 12, 10, 12, tzinfo=UTC)
 
@@ -139,7 +140,7 @@ def test_batch_serializes_approval_records_and_nullable_fields():
         id="batch-id",
         invoice_ids=["invoice-id"],
         ceiling_usdc="1.5000000",
-        approvals=[Approval(approver="Operator", at=NOW)],
+        approvals=[Approval(approver="Operator", at=NOW, source="countersign")],
         required_approvals=2,
         status="awaiting_approval",
     )
@@ -148,7 +149,9 @@ def test_batch_serializes_approval_records_and_nullable_fields():
         "id": "batch-id",
         "invoiceIds": ["invoice-id"],
         "ceilingUsdc": "1.5000000",
-        "approvals": [{"approver": "Operator", "at": "2026-12-10T12:00:00Z"}],
+        "approvals": [
+            {"approver": "Operator", "at": "2026-12-10T12:00:00Z", "source": "countersign"}
+        ],
         "requiredApprovals": 2,
         "status": "awaiting_approval",
         "quote": None,
@@ -295,7 +298,7 @@ def test_passport_maps_exact_amounts_and_preserves_audit_references():
         payout_id="payout-id",
         invoice_hash="invoice-hash",
         vop=_verify(bank_name="Example A"),
-        approvals=[("Operator", NOW)],
+        approvals=[PassportApproval("Operator", NOW, "countersign")],
         treasury_to_vault_tx="treasury-hash",
         vault_to_gaian_tx="payment-hash",
         order_id="order-id",
@@ -312,7 +315,9 @@ def test_passport_maps_exact_amounts_and_preserves_audit_references():
     assert wire["payoutId"] == "payout-id"
     assert wire["invoiceHash"] == "invoice-hash"
     assert wire["vop"]["outcome"] == "MATCH"
-    assert wire["approvals"] == [{"approver": "Operator", "at": "2026-12-10T12:00:00Z"}]
+    assert wire["approvals"] == [
+        {"approver": "Operator", "at": "2026-12-10T12:00:00Z", "source": "countersign"}
+    ]
     assert wire["treasuryToVaultTx"] == "treasury-hash"
     assert wire["vaultToGaianTx"] == "payment-hash"
     assert wire["orderId"] == "order-id"

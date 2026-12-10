@@ -152,6 +152,7 @@ def pay(
                 fiat_currency=parsed.currency_alpha,
                 approved_ceiling=ceiling,
                 recipient=result.bank_details,
+                verified_name=result.bank_name,
             ),
             _ConsoleEvents(),
         )

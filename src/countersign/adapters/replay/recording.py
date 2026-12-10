@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 from stellar_sdk import Network, TransactionEnvelope
 from stellar_sdk.exceptions import SdkError
 
+from countersign.adapters.fystack.gateway import map_withdrawal_approvals
 from countersign.adapters.stellar.envelope import parse_xdr
 from countersign.application.execute_payout import payout_event_tx_hash
 from countersign.domain import payout, xdr_guard
@@ -61,7 +62,7 @@ def _check_transfer(
 
 def _recorded_approvals(
     withdrawal: dict, record: dict, required: int
-) -> list[tuple[str, datetime]]:
+) -> tuple[payout.CustodyApproval, ...]:
     rail = record["rail"]
     transaction = withdrawal["transaction"]
     require_equal("withdrawal ID", record["withdrawal_ref"]["id"], withdrawal["id"])
@@ -83,15 +84,12 @@ def _recorded_approvals(
         withdrawal["recipient_address"],
         transaction["to_address"],
     )
-    approved = [row for row in withdrawal["withdrawal_approvals"] if row["status"] == "APPROVED"]
-    if len(approved) < max(required, withdrawal["approval_threshold"]):
+    approvals = map_withdrawal_approvals(
+        withdrawal["withdrawal_approvals"], withdrawal["id"], role="Treasury approver (Fystack)"
+    )
+    if len(approvals) < max(required, withdrawal["approval_threshold"]):
         raise ReplayMismatch("TASK-15 records too few approved Fystack withdrawals for the demo")
-    for row in approved:
-        require_equal("approved withdrawal ID", withdrawal["id"], row["withdrawal_id"])
-    return [
-        ("Treasury approver (Fystack)", datetime.fromisoformat(row["updated_at"]))
-        for row in approved
-    ]
+    return approvals
 
 
 def _build_events(
@@ -261,7 +259,7 @@ def _check_stellar(
 @dataclass(frozen=True)
 class PayoutEvidence:
     final: payout.Payout
-    approvals: list[tuple[str, datetime]]
+    approvals: tuple[payout.CustodyApproval, ...]
     events: list[payout.PayoutEvent]
     guard: xdr_guard.GuardResult
     gaian_rate: Decimal
@@ -327,7 +325,11 @@ def validate_payout(
     events = _build_events(saved, gaian, horizon, transcript)
     # The current scenario requires a quote recipient. The original CLI export did
     # not persist it, but the verified parseQr for the exact payout QR recorded it.
-    saved = replace(saved, quote=replace(quote, recipient=invoice.vop.bank_details))
+    saved = replace(
+        saved,
+        quote=replace(quote, recipient=invoice.vop.bank_details),
+        custody_approvals=approvals,
+    )
     return PayoutEvidence(saved, approvals, events, guard, Decimal(gaian["exchangeRate"]))
 
 

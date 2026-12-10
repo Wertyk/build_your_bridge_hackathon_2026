@@ -132,10 +132,16 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
                 "bank_bin": saved.recipient.bank_bin,
                 "account_number": saved.recipient.account_number,
             }
+            assert actual["custody_approvals"] == [
+                ["Treasury approver (Fystack)", "2026-12-10T18:31:36.249652Z"]
+            ]
             for field, value in recorded.items():
                 if field in {"withdrawal_started_at", "quote", "order", "payment", "remainder"}:
                     # The recording and the serializer use equivalent UTC suffixes.
                     value = json.loads(json.dumps(value).replace("+00:00", "Z"))
+                if field == "quote":
+                    assert actual[field]["recipient_name"] is None
+                    value = {**value, "recipient_name": None}
                 assert actual[field] == value, field
 
             before = services.invoices.list(), services.batches.get("batch-match"), saved
@@ -144,6 +150,8 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
                 "/api/batches",
                 "/api/batches/batch-match/approve",
                 "/api/batches/batch-match/payout",
+                "/api/payouts/batch-match/reapprove",
+                "/api/payouts/batch-match/cancel",
             ):
                 for headers in ({}, {"Authorization": "Bearer demo-operator"}):
                     response = await client.post(

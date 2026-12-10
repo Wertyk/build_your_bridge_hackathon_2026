@@ -5,8 +5,8 @@ from datetime import datetime
 from decimal import Context, Decimal
 
 from countersign.application.ports import FxOracle
-from countersign.domain.passport import FxComparison, PaymentPassport
-from countersign.domain.payout import Payout, PayoutState
+from countersign.domain.passport import FxComparison, PassportApproval, PaymentPassport
+from countersign.domain.payout import CustodyApproval, Payout, PayoutState
 from countersign.domain.vop import VopResult
 
 
@@ -20,7 +20,7 @@ class BuildPaymentPassport:
         *,
         invoice_hash: str,
         vop: VopResult,
-        approvals: Sequence[tuple[str, datetime]],
+        approvals: Sequence[tuple[str, datetime] | CustodyApproval],
         stellar_source: str,
         gaian_source: str,
         gaian_rate: Decimal | None = None,
@@ -39,11 +39,23 @@ class BuildPaymentPassport:
         usdc_amount = payout.order.settlement_amount
         if gaian_rate is None:
             gaian_rate = Context(prec=28).divide(payout.fiat_amount, usdc_amount)
+        # Replay projects custody approvals onto its batch so the recorded quorum is visible.
+        evidence = []
+        for approval in approvals:
+            if not isinstance(approval, CustodyApproval):
+                name, at = approval
+                evidence.append(PassportApproval(name, at, "countersign"))
+        evidence.extend(
+            PassportApproval(vote.operator, vote.at, "countersign") for vote in payout.reapprovals
+        )
+        evidence.extend(
+            PassportApproval(vote.role, vote.at, "fystack") for vote in payout.custody_approvals
+        )
         return PaymentPassport(
             payout_id=payout.id,
             invoice_hash=invoice_hash,
             vop=vop,
-            approvals=tuple(approvals),
+            approvals=tuple(sorted(evidence, key=lambda approval: approval.at)),
             treasury_to_vault_tx=payout.withdrawal_tx_hash,
             vault_to_gaian_tx=payout.payment.tx_hash,
             order_id=payout.order.id,

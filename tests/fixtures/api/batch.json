@@ -7,7 +7,8 @@
   "approvals": [
     {
       "approver": "Treasury approver (Fystack)",
-      "at": "2026-12-10T18:31:36.249652Z"
+      "at": "2026-12-10T18:31:36.249652Z",
+      "source": "fystack"
     }
   ],
   "requiredApprovals": 1,

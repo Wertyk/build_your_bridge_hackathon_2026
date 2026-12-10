@@ -21,6 +21,8 @@ from pydantic import SecretStr
 from stellar_sdk import Network
 
 from countersign import bootstrap
+from countersign.adapters.fystack import FystackClient
+from countersign.adapters.fystack.gateway import FystackCustodyGateway
 from countersign.adapters.http.sse import PayoutEventJournal, current_event
 from countersign.application.execute_payout import ExecutePayout
 from countersign.domain.payout import (
@@ -61,7 +63,15 @@ def test_runtime_openapi_matches_the_checked_in_api():
 
 
 @pytest.mark.parametrize(
-    "route", ["/invoices", "/batches", "/batches/one/approve", "/batches/one/payout"]
+    "route",
+    [
+        "/invoices",
+        "/batches",
+        "/batches/one/approve",
+        "/batches/one/payout",
+        "/payouts/one/reapprove",
+        "/payouts/one/cancel",
+    ],
 )
 @pytest.mark.parametrize("authorization", [None, "Bearer unknown"])
 def test_writes_require_a_valid_operator_even_before_body_validation(route, authorization):
@@ -300,6 +310,27 @@ def test_list_batches_shows_newest_first_after_approval(scenario):
 def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
     settings, gateway = scenario
     gateway.timeout_once = True
+    recorded_withdrawal = json.loads(
+        (ROOT / "tests/fixtures/fystack/live/e2e-withdrawal-status.json").read_bytes()
+    )
+    approved_rows = [
+        row for row in recorded_withdrawal["withdrawal_approvals"] if row["status"] == "APPROVED"
+    ]
+    assert len(approved_rows) == 1
+    fystack_at = datetime.fromisoformat(approved_rows[0]["updated_at"])
+    fake_withdrawal = gateway.withdrawal_status
+    ref = WithdrawalRef(recorded_withdrawal["id"])
+
+    def recorded_status(_):
+        fake_withdrawal(ref)  # Keep the existing timeout and retry coverage.
+        with FystackClient("test-key", "test-signing-value") as client:
+            return FystackCustodyGateway(
+                client,
+                wallet_id=recorded_withdrawal["wallet_id"],
+                vault_address=recorded_withdrawal["recipient_address"],
+            ).withdrawal_status(ref)
+
+    gateway.withdrawal_status = recorded_status
 
     async def workflow():
         app = create_app(settings)
@@ -373,16 +404,35 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
             assert passport.status_code == 200
             evidence = passport.json()
             assert evidence["invoiceHash"] == invoice["invoiceHash"]
-            assert evidence["approvals"] == second["approvals"]
+            assert evidence["approvals"] == sorted(
+                [
+                    *second["approvals"],
+                    {
+                        "approver": "Fystack approver",
+                        "at": fystack_at.isoformat().replace("+00:00", "Z"),
+                        "source": "fystack",
+                    },
+                ],
+                key=lambda approval: approval["at"],
+            )
+            assert {a["source"] for a in second["approvals"]} == {"countersign"}
+            assert all(set(a) == {"approver", "at", "source"} for a in evidence["approvals"])
+            saved = app.state.api_services.payouts.get(payout_id)
+            assert [(a.role, a.at) for a in saved.custody_approvals] == [
+                ("Fystack approver", fystack_at)
+            ]
             assert evidence["memo"] == "memo"
             assert evidence["orderId"] == "order"
-            assert evidence["treasuryToVaultUrl"].endswith("/testnet/tx/funding-hash")
+            assert evidence["treasuryToVaultUrl"].endswith(
+                f"/testnet/tx/{recorded_withdrawal['transaction']['tx_hash']}"
+            )
             assert evidence["vaultToGaianUrl"].endswith("/testnet/tx/payment-hash")
             assert evidence["fx"]["source"] == "none"
             csv_response = await client.get(f"/api/passports/{payout_id}/csv")
             assert csv_response.headers["content-type"].startswith("text/csv")
             assert csv_response.headers["content-disposition"].startswith("attachment; ")
             (row,) = csv.DictReader(io.StringIO(csv_response.text))
+            assert json.loads(row["approvals"]) == evidence["approvals"]
             for field in ("memo", "treasuryToVaultUrl", "vaultToGaianUrl"):
                 assert row[field] == evidence[field]
 
@@ -396,6 +446,10 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
 
     with respx.mock(assert_all_called=True) as mock:
         oracle = mock.post("https://reflector.test").mock(return_value=httpx.Response(502))
+        mock.get(
+            "https://api.enterprise-sandbox.fystack.io/api/v1/wallets/"
+            f"{recorded_withdrawal['wallet_id']}/withdrawals/{ref.id}"
+        ).respond(json={"success": True, "data": recorded_withdrawal})
         asyncio.run(workflow())
         assert oracle.call_count == 2
     assert "Payout polling failed (TimeoutError)" in caplog.text
@@ -702,3 +756,135 @@ def test_factory_mounts_the_web_build_at_app(tmp_path, monkeypatch):
             assert (await client.get("/app/assets/missing.js")).status_code == 404
 
     asyncio.run(workflow())
+
+
+@pytest.mark.parametrize("decision", ["cancel", "reapprove"])
+def test_operator_resolves_price_increase(scenario, decision):
+    settings, gateway = scenario
+    normal_quote = gateway.quote
+    gateway.quote = Mock(side_effect=normal_quote)
+
+    async def run():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            services = app.state.api_services
+            invoice = (await _upload(client)).json()
+            batch = (await _create_batch(client, [invoice["id"]])).json()
+            assert batch["requiredApprovals"] == 2
+            payout_id = batch["id"]
+            decision_url = f"/api/payouts/{payout_id}/{decision}"
+            assert (
+                await client.post(f"/api/payouts/missing/{decision}", headers=ALICE)
+            ).status_code == 404
+            event_url = f"/api/payouts/{payout_id}/events"
+            await _approve_batch(client, payout_id, ALICE)
+            await _approve_batch(client, payout_id, BOB)
+
+            gateway.quote.side_effect = lambda *args: replace(
+                normal_quote(*args), usdc_amount=Decimal("1.3100001")
+            )
+            place_order = gateway.place_order
+            gateway.place_order = Mock(wraps=place_order)
+            assert (await _request_payout(client, payout_id)).status_code == 200
+            assert _events(await client.get(event_url))[-1]["step"] == "needs_reapproval"
+            gateway.place_order.assert_not_called()
+            assert services.payouts.get(payout_id).active_vault == RAIL.vault_address
+
+            if decision == "cancel":
+                gateway.quote.side_effect = normal_quote
+                indexed = asyncio.Event()
+                normal_find = gateway.find_transaction
+                gateway.find_transaction = lambda tx_hash, **kwargs: (
+                    LedgerStatus.NOT_FOUND
+                    if tx_hash == "cancel-hash" and not indexed.is_set()
+                    else normal_find(tx_hash, **kwargs)
+                )
+                prepare = gateway.prepare_remainder
+                balance = gateway.usdc_balance
+                gateway.usdc_balance = lambda address: (
+                    Decimal(0) if "cancel-hash" in gateway.transactions else balance(address)
+                )
+
+                def refund(amount, treasury_address):
+                    if amount == Decimal("1.2592593"):
+                        assert treasury_address == RAIL.treasury_address
+                        return SignedTransaction("cancel-hash", "cancel-hash")
+                    return prepare(amount, treasury_address)
+
+                gateway.prepare_remainder = refund
+                assert (await client.post(decision_url, headers=ALICE)).status_code == 200
+                for _ in range(100):
+                    if "cancel-hash" in gateway.transactions:
+                        break
+                    await asyncio.sleep(0.005)
+                assert "cancel-hash" in gateway.transactions
+                assert services.payouts.get(payout_id).active_vault == RAIL.vault_address
+                assert (await client.post(decision_url, headers=BOB)).status_code == 409
+                indexed.set()
+                events = _events(await client.get(event_url))
+                assert [event["step"] for event in events][-2:] == [
+                    "cancelled",
+                    "remainder_returned",
+                ]
+                cancelled = services.payouts.get(payout_id)
+                assert cancelled.outcome == PayoutState.CANCELLED
+                assert cancelled.active_vault is None
+                gateway.place_order.assert_not_called()
+
+                gateway.usdc_balance = balance
+                other_invoice = (await _upload(client, account="00123457")).json()
+                other_batch = (await _create_batch(client, [other_invoice["id"]])).json()["id"]
+                await _approve_batch(client, other_batch, ALICE)
+                await _approve_batch(client, other_batch, BOB)
+                assert (
+                    await _request_payout(client, other_batch, {"X-Idempotency-Key": "second-key"})
+                ).status_code == 200
+                assert (
+                    _events(await client.get(f"/api/payouts/{other_batch}/events"))[-1]["step"]
+                    == "remainder_returned"
+                )
+                assert services.payouts.get(other_batch).outcome == PayoutState.COMPLETED
+            else:
+                for _ in range(2):
+                    assert (await client.post(decision_url, headers=ALICE)).status_code == 200
+                held = services.payouts.get(payout_id)
+                assert held.state == PayoutState.NEEDS_REAPPROVAL
+                assert [vote.operator for vote in held.reapprovals] == ["Alice"]
+                gateway.place_order.assert_not_called()
+
+                accepted = await client.post(decision_url, headers=BOB)
+                assert accepted.status_code == 200
+                assert accepted.json()["ceilingUsdc"] == "1.3362002"
+                events = _events(await client.get(event_url))
+                assert events[0]["step"] == "vault_funded"
+                assert events[-1]["step"] == "needs_reapproval"
+                assert events[-1]["message"] == "Quote exceeds the funded USDC amount"
+                gateway.place_order.assert_not_called()
+
+                # The dedicated vault has since received enough USDC for the same price.
+                gateway.usdc_balance = lambda _: Decimal("1.3400000")
+                gateway.place_order.side_effect = lambda *args: replace(
+                    place_order(*args), settlement_amount=Decimal("1.3100001")
+                )
+
+                def refund(amount, destination):
+                    assert (amount, destination) == (Decimal("0.0299999"), RAIL.treasury_address)
+                    return SignedTransaction("remainder-hash", "remainder-hash")
+
+                gateway.prepare_remainder = refund
+                assert (await client.post(decision_url, headers=BOB)).status_code == 200
+                assert services.payouts.get(payout_id).state == PayoutState.NEEDS_REAPPROVAL
+                assert (await client.post(decision_url, headers=ALICE)).status_code == 200
+                assert _events(await client.get(event_url))[-1]["step"] == "remainder_returned"
+                payout = services.payouts.get(payout_id)
+                assert payout.outcome == PayoutState.COMPLETED
+                assert payout.approved_ceiling == Decimal("1.3362002")
+                assert [(vote.round, vote.operator) for vote in payout.reapprovals] == [
+                    (1, "Alice"),
+                    (1, "Bob"),
+                    (2, "Bob"),
+                    (2, "Alice"),
+                ]
+                assert gateway.withdrawal_keys == [KEY["X-Idempotency-Key"]]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))

@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from countersign.domain import payout, xdr_guard
 from countersign.domain import vop as domain_vop
-from countersign.domain.passport import PaymentPassport
+from countersign.domain.passport import PassportApproval, PaymentPassport
 
 from . import dto
 
@@ -91,6 +91,12 @@ def map_payout(transfer: payout.Payout) -> dto.PayoutStarted:
     return dto.PayoutStarted(id=transfer.id)
 
 
+def map_payout_decision(transfer: payout.Payout) -> dto.PayoutDecision:
+    return dto.PayoutDecision(
+        id=transfer.id, state=transfer.state, ceiling_usdc=_money(transfer.approved_ceiling)
+    )
+
+
 def _check_value(value: object) -> dto.XdrCheckValue:
     if isinstance(value, Decimal):
         try:
@@ -148,7 +154,7 @@ def map_passport(
     payout_id: str,
     invoice_hash: str,
     vop: domain_vop.VopResult,
-    approvals: Sequence[tuple[str, datetime]],
+    approvals: Sequence[PassportApproval],
     treasury_to_vault_tx: str,
     vault_to_gaian_tx: str,
     order_id: str,
@@ -168,7 +174,10 @@ def map_passport(
         payout_id=payout_id,
         invoice_hash=invoice_hash,
         vop=map_vop(vop),
-        approvals=[dto.Approval(approver=approver, at=at) for approver, at in approvals],
+        approvals=[
+            dto.Approval(approver=approval.approver, at=approval.at, source=approval.source)
+            for approval in approvals
+        ],
         treasury_to_vault_tx=treasury_to_vault_tx,
         vault_to_gaian_tx=vault_to_gaian_tx,
         order_id=order_id,

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pytest
 
 from countersign.adapters.fystack import FystackClient, FystackError
 from countersign.adapters.fystack.gateway import FystackCustodyGateway
-from countersign.domain.payout import PolicyDenied, Withdrawal, WithdrawalRef, WithdrawalStatus
+from countersign.domain.payout import PolicyDenied, WithdrawalRef, WithdrawalStatus
 
 WALLETS_URL = "https://api.enterprise-sandbox.fystack.io/api/v1/wallets"
 URL = f"{WALLETS_URL}/test-wallet"
@@ -191,7 +192,8 @@ def test_recorded_withdrawal_status(recorded_gateway, respx_mock, status, tx_has
         del response["data"]["transaction"]
     respx_mock.get(f"{RECORDED_URL}/withdrawals/{RECORDED_REF.id}").respond(json=response)
 
-    assert recorded_gateway.withdrawal_status(RECORDED_REF) == Withdrawal(status, tx_hash)
+    result = recorded_gateway.withdrawal_status(RECORDED_REF)
+    assert (result.status, result.tx_hash) == (status, tx_hash)
 
 
 @pytest.mark.parametrize(
@@ -213,3 +215,33 @@ def test_withdrawal_rejects_unknown_status_without_response_body(
         recorded_gateway.withdrawal_status(RECORDED_REF)
 
     assert str(error.value) == f"Fystack returned an unknown withdrawal status {status_name}"
+
+
+def test_recorded_success_exposes_only_approved_times_and_roles(recorded_gateway, respx_mock):
+    response = _recorded_response("e2e-withdrawal-status")
+    record = response["data"]
+    respx_mock.get(f"{RECORDED_URL}/withdrawals/{record['id']}").respond(json=response)
+
+    result = recorded_gateway.withdrawal_status(WithdrawalRef(record["id"]))
+
+    approved = [row for row in record["withdrawal_approvals"] if row["status"] == "APPROVED"]
+    assert [(approval.at, approval.role) for approval in result.approvals] == [
+        (datetime.fromisoformat(approved[0]["updated_at"]), "Fystack approver")
+    ]
+
+
+def test_multiple_fystack_approvals_are_numbered_in_time_order(recorded_gateway, respx_mock):
+    response = _recorded_response("e2e-withdrawal-status")
+    record = response["data"]
+    earlier = "2026-12-10T18:31:30Z"
+    first, second = record["withdrawal_approvals"]
+    first.update(status="APPROVED", updated_at=earlier)
+    record["withdrawal_approvals"] = [second, first]
+    respx_mock.get(f"{RECORDED_URL}/withdrawals/{record['id']}").respond(json=response)
+
+    result = recorded_gateway.withdrawal_status(WithdrawalRef(record["id"]))
+
+    assert [(approval.role, approval.at) for approval in result.approvals] == [
+        ("Fystack approver 1", datetime.fromisoformat(earlier)),
+        ("Fystack approver 2", datetime.fromisoformat(second["updated_at"])),
+    ]

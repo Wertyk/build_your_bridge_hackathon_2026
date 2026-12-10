@@ -57,6 +57,7 @@ class Gateways:
         self.withdrawals = {}
         self.quotes = []
         self.price = D(8)
+        self.recipient_name = None
         self.order_price = None
         self.orders = {}
         self.transactions = {}
@@ -110,6 +111,7 @@ class Gateways:
             fiat_currency,
             self.clock.now() + timedelta(seconds=120),
             recipient=RECIPIENT,
+            recipient_name=self.recipient_name,
         )
         self.quotes.append(quote)
         return quote
@@ -731,3 +733,39 @@ def test_final_ledger_failure_sets_stellar_status_and_preserves_gaian(scenario, 
     assert execute.run("payout").state == S.REMAINDER_RETURNED
     assert gateways.balance == 0
     assert "verify" not in gateways.logs
+
+
+@pytest.mark.parametrize(
+    ("quoted_name", "expected"),
+    [("Another Holder", S.NEEDS_REAPPROVAL), ("orchid supply", S.REMAINDER_RETURNED)],
+)
+def test_fresh_quote_checks_the_verified_bank_name(scenario, quoted_name, expected):
+    execute, repo, gateways, _, events = scenario
+    repo.save(replace(repo.get("payout"), verified_name="Orchid Súpplý Ltd"))
+    gateways.balance = D(10)
+    gateways.recipient_name = quoted_name
+
+    payout = execute.run("payout")
+
+    assert payout.state == expected
+    if expected == S.NEEDS_REAPPROVAL:
+        assert not gateways.orders
+        assert payout.failure_reason == "Bank account holder changed since approval: Another Holder"
+        assert events[-1].failure_reason == payout.failure_reason
+
+
+def test_reapproval_binds_the_new_holder_and_checks_the_following_quote(scenario):
+    execute, repo, gateways, clock, _ = scenario
+    repo.save(replace(repo.get("payout"), verified_name="Orchid Supply"))
+    gateways.balance = D(10)
+    gateways.recipient_name = "Second Holder"
+    paused = execute.run("payout")
+    assert paused.state == S.NEEDS_REAPPROVAL
+
+    repo.save(paused.reapprove("Alice", clock.now(), required=1))
+    gateways.recipient_name = "Third Holder"
+    paused = execute.run("payout")
+    assert paused.failure_reason == "Bank account holder changed since approval: Third Holder"
+    assert paused.verified_name == "Orchid Supply"
+    assert paused.reapproved_name == "Second Holder"
+    assert not gateways.orders

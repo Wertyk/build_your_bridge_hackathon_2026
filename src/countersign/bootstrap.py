@@ -30,7 +30,7 @@ from countersign.adapters.http.auth import OperatorTokens
 from countersign.adapters.http.dto import ApiMeta, InjectedText
 from countersign.adapters.http.health import router as health_router
 from countersign.adapters.http.routes import ApiServices
-from countersign.adapters.http.sse import PayoutEventJournal, stops_polling
+from countersign.adapters.http.sse import stops_polling
 from countersign.adapters.http.webhooks import WebhookServices
 from countersign.adapters.http.webhooks import router as webhook_router
 from countersign.adapters.llm.factory import build_invoice_field_extractor
@@ -444,6 +444,10 @@ def _build_replay_services(
 
 
 def build_app(settings: Settings | None = None) -> FastAPI:
+    from countersign.adapters.http.routes import PayoutDecisionJournal
+    from countersign.application.cancel_payout import CancelPayout
+    from countersign.application.reapprove_payout import ReapprovePayout
+
     settings = settings if settings is not None else Settings()
     recording = None
     if settings.countersign_mode == "replay":
@@ -470,7 +474,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
             invoices = SQLiteInvoiceRepository(settings.db_path)
             batches = SQLiteBatchRepository(settings.db_path)
             payouts = SQLitePayoutRepository(settings.db_path)
-            events = PayoutEventJournal()
+            events = PayoutDecisionJournal()
             clock = _SystemClock()
 
             offramp = _configure_gaian(settings, clients)
@@ -504,6 +508,8 @@ def build_app(settings: Settings | None = None) -> FastAPI:
                 ingest_invoice=ingest,
                 create_batch=create_batch,
                 schedule_payout=poller.schedule if poller else None,
+                reapprove_payout=ReapprovePayout(payouts, batches, clock),
+                cancel_payout=CancelPayout(payouts, clock),
             )
             app.state.webhook_services = None
             if poller is not None and (

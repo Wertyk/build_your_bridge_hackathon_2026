@@ -189,7 +189,12 @@ class ExecutePayout:
             return payout
         if amount(self._ledger.usdc_balance(self._rail.vault_address)) < payout.approved_ceiling:
             return payout
-        return self._move(payout, PayoutState.VAULT_FUNDED, withdrawal_tx_hash=withdrawal.tx_hash)
+        return self._move(
+            payout,
+            PayoutState.VAULT_FUNDED,
+            withdrawal_tx_hash=withdrawal.tx_hash,
+            custody_approvals=withdrawal.approvals,
+        )
 
     def _quote(self, payout: Payout) -> Payout:
         quote = self._offramp.quote(payout.qr, payout.fiat_amount, payout.fiat_currency)
@@ -217,11 +222,31 @@ class ExecutePayout:
                     return self._fail(payout, "quote recipient differs from verified payee")
                 if not payout.matches_fiat_terms(quote):
                     return self._fail(payout, "Quote does not match the approved fiat terms")
+                if payout.bank_holder_changed(quote):
+                    return self._persist(
+                        payout,
+                        payout.needs_reapproval(
+                            f"Bank account holder changed since approval: {quote.recipient_name}"
+                        ),
+                    )
                 if not payout.accepts_price(quote):
-                    return self._move(payout, PayoutState.NEEDS_REAPPROVAL)
+                    return self._persist(
+                        payout, payout.needs_reapproval("Quote exceeds the approved USDC ceiling")
+                    )
+                funded_amount = payout.funded_amount
+                if funded_amount is not None:
+                    balance = amount(self._ledger.usdc_balance(self._rail.vault_address))
+                    if quote.usdc_amount > balance:
+                        return self._persist(
+                            payout, payout.needs_reapproval("Quote exceeds the funded USDC amount")
+                        )
+                    funded_amount = balance
 
                 key = sha256(f"{payout.idempotency_key}\0{quote.id}".encode()).hexdigest()
-                payout = self._persist(payout, replace(payout, order_request_key=key))
+                payout = self._persist(
+                    payout,
+                    replace(payout, order_request_key=key, funded_amount=funded_amount),
+                )
                 order = self._offramp.place_order(quote.id, self._rail.vault_address, key)
         except QuoteExpired:
             return self._requote(payout)
@@ -360,14 +385,18 @@ class ExecutePayout:
         return self._persist(payout, replace(payout, gaian_status=status.status))
 
     def _return_remainder(self, payout: Payout) -> Payout:
-        amount_due = payout.remainder_due()
-        if not amount_due:
-            return self._move(payout, PayoutState.REMAINDER_RETURNED)
-
         signed = payout.remainder
         if signed is None:
-            if amount(self._ledger.usdc_balance(self._rail.vault_address)) < amount_due:
-                return payout
+            if payout.state == PayoutState.CANCELLED:
+                amount_due = amount(self._ledger.usdc_balance(self._rail.vault_address))
+                if not amount_due:
+                    return payout
+            else:
+                amount_due = payout.remainder_due()
+                if not amount_due:
+                    return self._move(payout, PayoutState.REMAINDER_RETURNED)
+                if amount(self._ledger.usdc_balance(self._rail.vault_address)) < amount_due:
+                    return payout
             signed = self._ledger.prepare_remainder(amount_due, self._rail.treasury_address)
             return self._persist(payout, replace(payout, remainder=signed))
 
@@ -379,4 +408,10 @@ class ExecutePayout:
             if signed.expires_at is not None and self._clock.now() >= signed.expires_at:
                 return payout
             self._broadcast(signed)
+            if (
+                payout.state == PayoutState.CANCELLED
+                and self._ledger.find_transaction(signed.tx_hash, expires_at=signed.expires_at)
+                != LedgerStatus.CONFIRMED
+            ):
+                return payout
         return self._move(payout, PayoutState.REMAINDER_RETURNED)

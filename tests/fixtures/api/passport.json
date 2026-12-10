@@ -32,7 +32,8 @@
   "approvals": [
     {
       "approver": "Treasury approver (Fystack)",
-      "at": "2026-12-10T18:31:36.249652Z"
+      "at": "2026-12-10T18:31:36.249652Z",
+      "source": "fystack"
     }
   ],
   "treasuryToVaultTx": "0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0",

@@ -120,7 +120,7 @@ class ReplayCustodyGateway:
     def withdrawal_status(self, ref: WithdrawalRef) -> Withdrawal:
         saved = self._payout
         require_equal("withdrawal ID", saved.withdrawal_ref, ref)
-        return Withdrawal(self._status, saved.withdrawal_tx_hash)
+        return Withdrawal(self._status, saved.withdrawal_tx_hash, saved.custody_approvals)
 
 
 @dataclass(frozen=True)

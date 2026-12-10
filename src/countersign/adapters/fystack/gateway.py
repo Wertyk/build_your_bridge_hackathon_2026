@@ -1,15 +1,43 @@
 """Map the Stellar testnet treasury withdrawal API to the custody port."""
 
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from countersign.domain.payout import PolicyDenied, Withdrawal, WithdrawalRef, WithdrawalStatus
+from countersign.domain.payout import (
+    CustodyApproval,
+    PolicyDenied,
+    Withdrawal,
+    WithdrawalRef,
+    WithdrawalStatus,
+)
 
 from .client import FystackClient, FystackError
 from .models import Withdrawal as ProviderWithdrawal
 
 _STELLAR_TESTNET_USDC = "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b"
+
+
+def map_withdrawal_approvals(
+    rows: list[dict], withdrawal_id: str, *, role: str = "Fystack approver"
+) -> tuple[CustodyApproval, ...]:
+    timestamps = []
+    for row in rows:
+        if row.get("status") != "APPROVED":
+            continue
+        if row.get("withdrawal_id") != withdrawal_id:
+            raise ValueError("Fystack approval belongs to a different withdrawal")
+        at = datetime.fromisoformat(row["updated_at"])
+        if at.utcoffset() is None:
+            raise ValueError("Fystack approval timestamp must include a time zone")
+        timestamps.append(at.astimezone(UTC))
+    times = sorted(timestamps)
+    if len(times) <= 1:
+        return tuple(CustodyApproval(role=role, at=at) for at in times)
+    return tuple(
+        CustodyApproval(role=f"{role} {index}", at=at) for index, at in enumerate(times, start=1)
+    )
 
 
 class FystackCustodyGateway:
@@ -71,4 +99,9 @@ class FystackCustodyGateway:
             tx_hash = tx_hash.lower().removeprefix("0x")
             if re.fullmatch(r"[0-9a-f]{64}", tx_hash) is None:
                 raise ValueError("Fystack returned an invalid Stellar transaction hash")
-        return Withdrawal(status=status, tx_hash=tx_hash)
+        approvals = (
+            map_withdrawal_approvals(response.get("withdrawal_approvals", []), ref.id)
+            if status == WithdrawalStatus.SUCCESS
+            else ()
+        )
+        return Withdrawal(status=status, tx_hash=tx_hash, approvals=approvals)

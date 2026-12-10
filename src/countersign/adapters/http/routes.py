@@ -1,10 +1,11 @@
 """Resolve the UI's invoice, approval, payout and passport requests."""
 
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from email import policy
 from email.parser import BytesParser
+from threading import Lock
 from typing import Annotated, Protocol
 from uuid import uuid4
 
@@ -15,25 +16,34 @@ from starlette.concurrency import run_in_threadpool
 from countersign.adapters.gaian import GaianError
 from countersign.application.approve_batch import ApproveBatch
 from countersign.application.build_passport import BuildPaymentPassport
+from countersign.application.cancel_payout import CancelPayout
 from countersign.application.create_batch import CreateBatch
 from countersign.application.ingest_invoice import IngestInvoice
 from countersign.application.ports import (
     BatchRepository,
     Clock,
     InvoiceRepository,
+    PayoutConflict,
     PayoutRepository,
 )
+from countersign.application.reapprove_payout import ReapprovePayout
 from countersign.application.start_payout import StartPayout
 from countersign.domain.batch import Batch, BatchConflict, BatchNotFound, InvoiceRecord
 from countersign.domain.invoice import ExtractedFields, FieldValue
-from countersign.domain.payout import TERMINAL_OUTCOMES, PayoutEvent, PayoutState, amount
+from countersign.domain.payout import (
+    TERMINAL_OUTCOMES,
+    InvalidTransition,
+    PayoutEvent,
+    PayoutState,
+    amount,
+)
 from countersign.domain.qr import QrFormatError
 from countersign.domain.vop import BankDetails, verify_payee
 
 from . import dto, mapping
 from .auth import OperatorRoute, require_operator
 from .passport_csv import export_passports_csv
-from .sse import PayoutStreamResponse, current_event
+from .sse import PayoutEventJournal, PayoutStreamResponse, current_event
 
 router = APIRouter(prefix="/api", route_class=OperatorRoute)
 READ_ONLY_DETAIL = (
@@ -77,8 +87,39 @@ _BATCH_ERRORS = {
 }
 
 
+_DECISION_ERRORS = {
+    **_AUTH_REQUIRED,
+    **_UNAVAILABLE,
+    404: {"model": dto.ErrorResponse, "description": "Payout not found."},
+    409: {"model": dto.ErrorResponse, "description": "Payout is not awaiting this decision."},
+}
+
+
 class PayoutEventStream(Protocol):
     def stream(self, payout_id: str, snapshot: PayoutEvent) -> AsyncIterator[str]: ...
+
+
+class PayoutDecisionJournal:
+    """Start a new SSE stream after resolving a hold that ended the previous stream."""
+
+    def __init__(self) -> None:
+        self._initial = PayoutEventJournal()
+        self._resumed: dict[str, PayoutEventJournal] = {}
+        self._lock = Lock()
+
+    def publish(self, payout_id: str, event: PayoutEvent) -> None:
+        with self._lock:
+            self._resumed.get(payout_id, self._initial).publish(payout_id, event)
+
+    def resume(self, payout_id: str, decision: PayoutEvent) -> None:
+        with self._lock:
+            journal = PayoutEventJournal()
+            journal.publish(payout_id, decision)
+            self._resumed[payout_id] = journal
+
+    def stream(self, payout_id: str, snapshot: PayoutEvent) -> AsyncIterator[str]:
+        with self._lock:
+            return self._resumed.get(payout_id, self._initial).stream(payout_id, snapshot)
 
 
 @dataclass(frozen=True)
@@ -94,6 +135,8 @@ class ApiServices:
     ingest_invoice: IngestInvoice | None = None
     create_batch: CreateBatch | None = None
     schedule_payout: Callable[[str], None] | None = None
+    reapprove_payout: ReapprovePayout | None = None
+    cancel_payout: CancelPayout | None = None
     stellar_source: str = "Horizon testnet"
     gaian_source: str = "Gaian sandbox order status"
     invoice_annotations: Mapping[str, Sequence[dto.InjectedText]] = field(default_factory=dict)
@@ -302,7 +345,14 @@ def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
         id=batch.id,
         invoice_ids=list(batch.invoice_ids),
         ceiling_usdc=format(batch.ceiling_usdc, "f"),
-        approvals=[dto.Approval(approver=name, at=at) for name, at in batch.approvals],
+        approvals=[
+            dto.Approval(
+                approver=name,
+                at=at,
+                source="fystack" if batch.id in services.batch_payout_ids else "countersign",
+            )
+            for name, at in batch.approvals
+        ],
         required_approvals=batch.required_approvals,
         status=status,
         quote=mapping.map_quote(batch.quote),
@@ -391,6 +441,47 @@ async def start_payout(
     return mapping.map_payout(payout)
 
 
+async def _decide_payout(
+    id: str, operator: str, services: ApiServices, action: ReapprovePayout | CancelPayout | None
+) -> dto.PayoutDecision:
+    if action is None or services.schedule_payout is None:
+        raise HTTPException(503, "Configure Gaian, Fystack and Stellar to resume a payout")
+    try:
+        payout = await run_in_threadpool(action, id, operator)
+    except KeyError:
+        raise HTTPException(404, "Payout not found") from None
+    except InvalidTransition as error:
+        raise HTTPException(409, str(error)) from None
+    except PayoutConflict:
+        raise HTTPException(409, "The payout changed while recording the decision") from None
+
+    if payout.state != PayoutState.NEEDS_REAPPROVAL:
+        if isinstance(services.events, PayoutDecisionJournal):
+            event = current_event(payout, services.clock.now())
+            message = (
+                f"Payout cancelled by {operator}; returning vault funds to treasury"
+                if payout.state == PayoutState.CANCELLED
+                else f"Payout reapproved with a ceiling of {payout.approved_ceiling:f} USDC"
+            )
+            services.events.resume(id, replace(event, failure_reason=message))
+        services.schedule_payout(id)
+    return mapping.map_payout_decision(payout)
+
+
+@router.post(
+    "/payouts/{id}/reapprove", response_model=dto.PayoutDecision, responses=_DECISION_ERRORS
+)
+async def reapprove_payout(id: str, operator: Operator, services: Services) -> dto.PayoutDecision:
+    """Record a distinct operator's vote. A quorum resumes execution with a new quote."""
+    return await _decide_payout(id, operator, services, services.reapprove_payout)
+
+
+@router.post("/payouts/{id}/cancel", response_model=dto.PayoutDecision, responses=_DECISION_ERRORS)
+async def cancel_payout(id: str, operator: Operator, services: Services) -> dto.PayoutDecision:
+    """Cancel the payout and schedule return of the vault balance to treasury."""
+    return await _decide_payout(id, operator, services, services.cancel_payout)
+
+
 @router.get(
     "/payouts/{id}/events",
     response_class=PayoutStreamResponse,
@@ -400,7 +491,9 @@ async def start_payout(
             "content": {"text/event-stream": {"schema": {"type": "object"}}},
             "description": (
                 "A stream of default SSE messages with one JSON PayoutEvent per data field. "
-                "A completed stream sends a named `end` event with data `{}` before closing."
+                "The stream ends at `needs_reapproval` or `remainder_returned` with a named "
+                "`end` event and data `{}`. Reconnect after reapproval quorum or cancellation "
+                "to receive the decision (`vault_funded` or `cancelled`) and subsequent steps."
             ),
             "headers": {"Cache-Control": {"schema": {"type": "string", "example": "no-cache"}}},
         },
@@ -443,7 +536,7 @@ def _read_passport(id: str, services: ApiServices) -> dto.Passport:
         payout,
         invoice_hash=invoice.invoice_hash,
         vop=invoice.vop,
-        approvals=batch.approvals,
+        approvals=() if batch_id in services.batch_payout_ids else batch.approvals,
         stellar_source=services.stellar_source,
         gaian_source=services.gaian_source,
         gaian_rate=services.gaian_rates.get(id),
