@@ -5,6 +5,7 @@ from time import time
 from types import TracebackType
 from typing import Any, Self, cast
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 
@@ -57,8 +58,10 @@ class GaianClient:
         base_url: str = SANDBOX_URL,
         clock: Callable[[], float] = time,
         timeout: float = 10.0,
+        request_id: Callable[[], str] = lambda: str(uuid4()),
     ) -> None:
         self._api_key = api_key
+        self._request_id = request_id
         self._secret = secret
         self._clock = clock
         self._http = httpx.Client(
@@ -194,6 +197,9 @@ class GaianClient:
                 "X-Gaian-Key": self._api_key,
                 "X-Gaian-Timestamp": timestamp,
                 "X-Gaian-Signature": signature,
+                # The live sandbox rejects requests without it (400 "missing required header"),
+                # although the authentication page calls it optional.
+                "X-Request-ID": self._request_id(),
             }
         )
         if payload is not None:

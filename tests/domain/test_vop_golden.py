@@ -1,0 +1,41 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from countersign.domain.vop import BankDetails, Supplier, VopOutcome, verify_payee
+
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "vop_golden" / "cases.json"
+GOLDEN = json.loads(FIXTURE.read_text(encoding="utf-8"))
+ACCOUNTS = {key: BankDetails(**details) for key, details in GOLDEN["accounts"].items()}
+SUPPLIERS = tuple(
+    Supplier(name=supplier["name"], accounts=tuple(ACCOUNTS[key] for key in supplier["accounts"]))
+    for supplier in GOLDEN["suppliers"]
+)
+CASES = GOLDEN["cases"]
+
+
+def test_golden_corpus_covers_all_outcomes_and_thresholds():
+    assert len({case["id"] for case in CASES}) == len(CASES) >= 40
+    assert {case["expected_outcome"] for case in CASES} == {outcome.value for outcome in VopOutcome}
+    assert {80, 92} <= {case.get("expected_similarity") for case in CASES}
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
+def test_golden_case(case):
+    inputs = {
+        "invoice_name": case["invoice_name"],
+        "bank_name": case["bank_name"],
+        "bank_details": ACCOUNTS[case["account"]],
+        "invoice_hash": case["id"],
+        "seen_invoice_hashes": {case["id"]} if case.get("seen_before") else {"unrelated-invoice"},
+    }
+
+    result = verify_payee(suppliers=SUPPLIERS, **inputs)
+
+    assert result.outcome.value == case["expected_outcome"]
+    assert result.required_approvals == case["expected_approvals"]
+    assert result.blocked is (case["expected_approvals"] == 0)
+    if "expected_similarity" in case:
+        assert result.similarity == pytest.approx(case["expected_similarity"])
+    assert result == verify_payee(suppliers=reversed(SUPPLIERS), **inputs)

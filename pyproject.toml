@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "rapidfuzz>=3.14.7",
     "stellar-sdk>=17.0.2",
+    "typer>=0.29.3",
     "uvicorn>=0.56.0",
 ]
 
