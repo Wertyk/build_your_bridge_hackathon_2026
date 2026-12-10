@@ -3,6 +3,35 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "no-restricted-globals": [
+      "error",
+      {
+        "globals": ["fetch", "EventSource"],
+        "checkGlobalObject": true
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/data/**"],
+      "rules": { "no-restricted-globals": "off" }
+    },
+    {
+      "files": ["src/App.tsx", "src/components/**", "src/features/**/components/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(?:@/|/?src/|(?:\\.{1,2}/)+(?:src/)?)data(?:/|$)",
+                "message": "Read data in feature hooks and pass it to components as props."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }
