@@ -138,3 +138,14 @@
     outline-offset: 2px;
   }
 }
+
+/* DESIGN.md, Signature moment: one short reveal (≤ 240 ms, ease-out) of the Blocked field; none under
+ * prefers-reduced-motion (applied with motion-safe:). The end state is the resting state. */
+@keyframes verdict-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}

@@ -12,6 +12,10 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
+  server: {
+    // The fixtures adapter reads recorded API fixtures from countersign/tests/fixtures/api.
+    fs: { allow: [path.resolve(import.meta.dirname, '..')] },
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

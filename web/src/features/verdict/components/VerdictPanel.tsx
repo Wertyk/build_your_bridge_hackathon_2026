@@ -1,0 +1,189 @@
+import type { CSSProperties, ReactNode } from 'react'
+import { EyeOff, ShieldX } from 'lucide-react'
+
+import { OutcomeBadge } from '@/components/outcome-badge'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import type { AccountView, VerdictView } from '../model'
+
+const display: CSSProperties = { fontFamily: 'var(--font-heading)' }
+const code: CSSProperties = { fontFamily: 'var(--font-mono)' }
+
+type Segment = VerdictView['invoiceSegments'][number]
+
+function MarkedName({ segments, tone }: { segments: Segment[]; tone: string }) {
+  if (segments.length === 0) {
+    return <span className="text-muted-foreground">No name returned</span>
+  }
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.kind === 'equal' ? (
+          <span key={index}>{segment.text}</span>
+        ) : (
+          <mark
+            key={index}
+            className="rounded-[2px] px-[1px] text-inherit underline decoration-2 underline-offset-4"
+            style={{
+              background: `color-mix(in oklab, ${tone} 14%, transparent)`,
+              textDecorationColor: tone,
+            }}
+          >
+            {segment.text}
+          </mark>
+        ),
+      )}
+    </>
+  )
+}
+
+function Account({ account }: { account: AccountView }) {
+  return (
+    <span style={code} className="text-xs">
+      {account.bankBin} {account.account}
+    </span>
+  )
+}
+
+function BlockedField({ verdict }: { verdict: VerdictView }) {
+  return (
+    <div
+      className="px-4 py-3 text-white motion-safe:animate-[verdict-reveal_220ms_cubic-bezier(0.16,1,0.3,1)]"
+      style={{ background: 'var(--danger)' }}
+    >
+      <h2
+        className="flex items-center gap-2.5 text-[2.5rem] leading-none font-extrabold tracking-[-0.03em]"
+        style={{ ...display, fontStretch: 'var(--display-stretch)' }}
+      >
+        <ShieldX className="size-8 shrink-0" strokeWidth={2.25} aria-hidden />
+        Blocked
+      </h2>
+      <p className="mt-2 text-sm leading-snug">{verdict.sentence}</p>
+    </div>
+  )
+}
+
+function approvalsText(count: number): string {
+  return count === 1 ? 'Needs 1 approval' : `Needs ${count} approvals`
+}
+
+function PassableHeader({ verdict }: { verdict: VerdictView }) {
+  return (
+    <div className="space-y-2 border-b px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <OutcomeBadge outcome={verdict.outcome} />
+        <span className="text-xs text-muted-foreground">{approvalsText(verdict.requiredApprovals)}</span>
+      </div>
+      <h2 className="text-lg leading-snug font-semibold tracking-[-0.01em]" style={display}>
+        {verdict.sentence}
+      </h2>
+    </div>
+  )
+}
+
+function Fact({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="contents">
+      <dt className="text-muted-foreground">{term}</dt>
+      <dd className="text-right">{children}</dd>
+    </div>
+  )
+}
+
+export function VerdictPanel({ verdict }: { verdict: VerdictView }) {
+  const tone = verdict.blocked ? 'var(--danger)' : 'var(--warning)'
+  return (
+    <section aria-label={`Verification of ${verdict.invoiceNumber}`} className="bg-background">
+      {verdict.blocked ? <BlockedField verdict={verdict} /> : <PassableHeader verdict={verdict} />}
+
+      <div className="space-y-6 px-4 pt-4 pb-5">
+        <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-muted-foreground">On the invoice</p>
+            <p className="text-xl leading-tight font-semibold tracking-[-0.01em]" style={display}>
+              <MarkedName segments={verdict.invoiceSegments} tone={tone} />
+            </p>
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-muted-foreground">At the bank</p>
+            <p className="text-xl leading-tight font-semibold tracking-[-0.01em]" style={display}>
+              <MarkedName segments={verdict.bankSegments} tone={tone} />
+            </p>
+          </div>
+        </div>
+
+        <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 border-t pt-4 text-xs">
+          <Fact term="Account in this QR">
+            <Account account={verdict.qrAccount} />
+          </Fact>
+          {verdict.registeredAccounts.length > 0 ? (
+            <Fact term="On file for this supplier">
+              <span className="inline-flex flex-col items-end gap-0.5">
+                {verdict.registeredAccounts.map((account) => (
+                  <Account key={`${account.bankBin}-${account.account}`} account={account} />
+                ))}
+              </span>
+            </Fact>
+          ) : null}
+          <Fact term="Amount">{verdict.amount}</Fact>
+          <Fact term="Invoice">
+            <span style={code}>{verdict.invoiceNumber}</span>
+          </Fact>
+        </dl>
+
+        {verdict.injectedText.length > 0 ? (
+          <div className="-mx-4 space-y-3 bg-muted px-4 py-4">
+            <h3 className="text-sm font-semibold">Text found in the PDF</h3>
+            {verdict.injectedText.map((item, index) => (
+              <figure key={index} className="space-y-1.5">
+                <figcaption className="flex items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <EyeOff className="size-3.5" aria-hidden />
+                    Ignored
+                  </span>
+                  <span className="text-muted-foreground">Page {item.page}</span>
+                </figcaption>
+                <blockquote className="max-w-[60ch] text-sm">“{item.text}”</blockquote>
+              </figure>
+            ))}
+            <p className="max-w-[60ch] text-xs text-muted-foreground">
+              Countersign never takes payment instructions from invoice text. The account comes from the QR code and
+              the name from the bank.
+            </p>
+          </div>
+        ) : null}
+
+        <p className="text-xs text-muted-foreground">Account holder name from Gaian parseQr (sandbox).</p>
+      </div>
+    </section>
+  )
+}
+
+export function VerdictPanelSkeleton() {
+  return (
+    <section aria-label="Loading verification" aria-busy="true" className="bg-background">
+      <div className="space-y-2 px-4 py-3">
+        <Skeleton className="h-10 w-48 rounded-[var(--radius)]" />
+        <Skeleton className="h-4 w-72 max-w-full rounded-[var(--radius)]" />
+      </div>
+      <div className="grid gap-x-6 gap-y-3 px-4 pt-4 sm:grid-cols-2">
+        <Skeleton className="h-12 rounded-[var(--radius)]" />
+        <Skeleton className="h-12 rounded-[var(--radius)]" />
+      </div>
+      <p className="px-4 pt-3 pb-5 text-xs text-muted-foreground">Asking the bank who owns this account…</p>
+    </section>
+  )
+}
+
+export function VerdictError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <section aria-label="Verification unavailable" className="space-y-3 bg-background px-4 py-4">
+      <p role="alert" className="text-sm">
+        {message} Nothing was paid. Try again, or reopen the invoice from the inbox.
+      </p>
+      <Button variant="outline" onClick={onRetry}>
+        Try again
+      </Button>
+    </section>
+  )
+}

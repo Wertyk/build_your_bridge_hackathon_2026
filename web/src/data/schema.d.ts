@@ -353,6 +353,8 @@ export interface components {
             invoiceName: string;
             nameDiff: components["schemas"]["NameDiff"];
             outcome: components["schemas"]["VopOutcome"];
+            /** Registeredaccounts */
+            registeredAccounts: components["schemas"]["QrDetails"][];
             /** Requiredapprovals */
             requiredApprovals: number;
             /** Similarity */

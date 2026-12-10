@@ -1,8 +1,14 @@
+import { InvoicePage } from "@/routes/invoice/InvoicePage"
 import { PreviewPage } from "@/routes/preview/PreviewPage"
 
 function App() {
-  if (window.location.pathname.replace(/\/+$/, "").endsWith("/preview")) {
+  const path = window.location.pathname.replace(/\/+$/, "")
+  if (path.endsWith("/preview")) {
     return <PreviewPage />
+  }
+  const invoice = /\/invoices\/([^/]+)$/.exec(path)
+  if (invoice) {
+    return <InvoicePage invoiceId={decodeURIComponent(invoice[1])} />
   }
   return (
     <main className="min-h-svh p-8">

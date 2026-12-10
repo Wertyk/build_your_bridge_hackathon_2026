@@ -1,0 +1,84 @@
+import type { DiffSegment, InjectedText, Invoice, VopOutcome } from '@/data/types'
+import { formatMoney } from '@/lib/money'
+
+export interface AccountView {
+  bankBin: string
+  account: string
+}
+
+export interface VerdictView {
+  invoiceId: string
+  invoiceNumber: string
+  outcome: VopOutcome
+  blocked: boolean
+  requiredApprovals: number
+  /** One plain sentence: what the bank said, or why the payment cannot go. */
+  sentence: string
+  invoiceName: string
+  bankName: string | null
+  invoiceSegments: DiffSegment[]
+  bankSegments: DiffSegment[]
+  amount: string
+  qrAccount: AccountView
+  /** Accounts the registry holds for this supplier; empty when the supplier is new. */
+  registeredAccounts: AccountView[]
+  injectedText: InjectedText[]
+}
+
+/** DESIGN.md: character-level marks only when names are close (similarity ≥ 80). */
+export const CLOSE_SIMILARITY = 80
+
+function joined(segments: DiffSegment[]): string {
+  return segments.map((segment) => segment.text).join('')
+}
+
+/**
+ * Close names keep the engine's character diff (over the normalized names it compared); unrelated names are shown as
+ * written on the invoice and as returned by the bank, marked whole, so a fraud never reads like a typo.
+ */
+export function markNames(invoice: Invoice): { invoice: DiffSegment[]; bank: DiffSegment[] } {
+  const { nameDiff, similarity, bankName, invoiceName } = invoice.vop
+  if (similarity !== null && similarity >= CLOSE_SIMILARITY && joined(nameDiff.invoice)) {
+    return { invoice: nameDiff.invoice, bank: nameDiff.bank }
+  }
+  const whole = (text: string): DiffSegment[] => (text ? [{ kind: 'replace', text }] : [])
+  return { invoice: whole(invoiceName), bank: whole(bankName ?? '') }
+}
+
+function sentenceFor(invoice: Invoice): string {
+  const { outcome, bankName } = invoice.vop
+  const holder = bankName
+    ? `The bank says this account belongs to ${bankName}.`
+    : 'The bank returned no account holder for this QR.'
+  switch (outcome) {
+    case 'DUPLICATE_INVOICE':
+      return 'This invoice was already received. Paying it again would pay twice.'
+    case 'MATCH':
+      return bankName ? `The bank confirms this account belongs to ${bankName}.` : holder
+    case 'NEW_PAYEE':
+      return `Not in your supplier registry. ${holder}`
+    default:
+      return holder
+  }
+}
+
+export function toVerdictView(invoice: Invoice): VerdictView {
+  const marks = markNames(invoice)
+  const vop = invoice.vop
+  return {
+    invoiceId: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    outcome: vop.outcome,
+    blocked: vop.blocked,
+    requiredApprovals: vop.requiredApprovals,
+    sentence: sentenceFor(invoice),
+    invoiceName: vop.invoiceName,
+    bankName: vop.bankName,
+    invoiceSegments: marks.invoice,
+    bankSegments: marks.bank,
+    amount: formatMoney(invoice.amount, invoice.currency),
+    qrAccount: { bankBin: invoice.qr.bankBin, account: invoice.qr.account },
+    registeredAccounts: vop.registeredAccounts.map(({ bankBin, account }) => ({ bankBin, account })),
+    injectedText: invoice.injectedText,
+  }
+}
