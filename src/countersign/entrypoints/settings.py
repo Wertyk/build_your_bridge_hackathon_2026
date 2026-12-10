@@ -26,3 +26,5 @@ class Settings(BaseSettings):
     vault_secret: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     operator_token: SecretStr | None = None
+    operator_tokens: SecretStr | None = None
+    reflector_rpc_url: str = "https://mainnet.sorobanrpc.com"

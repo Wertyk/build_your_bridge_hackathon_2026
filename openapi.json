@@ -145,6 +145,20 @@
         "title": "DiffSegment",
         "type": "object"
       },
+      "ErrorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
       "Fx": {
         "additionalProperties": false,
         "properties": {
@@ -384,6 +398,17 @@
             "title": "Invoicehash",
             "type": "string"
           },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
           "orderId": {
             "title": "Orderid",
             "type": "string"
@@ -403,6 +428,17 @@
             "title": "Treasurytovaulttx",
             "type": "string"
           },
+          "treasuryToVaultUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Treasurytovaulturl"
+          },
           "usdcAmount": {
             "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
             "title": "Usdcamount",
@@ -411,6 +447,17 @@
           "vaultToGaianTx": {
             "title": "Vaulttogaiantx",
             "type": "string"
+          },
+          "vaultToGaianUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vaulttogaianurl"
           },
           "vop": {
             "$ref": "#/components/schemas/VopResult"
@@ -846,6 +893,12 @@
         "title": "XdrTimeBounds",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
@@ -878,11 +931,43 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
             "description": "At least one invoice ID is unknown."
           },
           "409": {
-            "description": "At least one invoice is blocked by payee verification."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "At least one invoice is blocked or already has a payable batch."
           },
           "422": {
             "content": {
@@ -893,8 +978,33 @@
               }
             },
             "description": "Validation Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The provider request failed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider settings are missing."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Create Batch"
       }
     },
@@ -922,6 +1032,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The batch or invoice is unknown."
           },
           "422": {
             "content": {
@@ -962,6 +1082,34 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The batch or invoice is unknown."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -973,6 +1121,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Approve Batch"
       }
     },
@@ -995,6 +1148,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "pattern": "\\S",
               "title": "X-Idempotency-Key",
               "type": "string"
             }
@@ -1011,6 +1165,44 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The batch or invoice is unknown."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The batch cannot start a payout."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1020,8 +1212,23 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider settings are missing."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Start Payout"
       }
     },
@@ -1045,6 +1252,115 @@
           }
         },
         "summary": "List Invoices"
+      },
+      "post": {
+        "operationId": "upload_invoice_api_invoices_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "encoding": {
+                "file": {
+                  "contentType": "application/pdf, image/png, image/jpeg"
+                }
+              },
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "invoiceNumber": {
+                    "type": "string"
+                  },
+                  "supplierName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid invoice or QR. A single VietQR in VND is required."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The invoice upload exceeds 10 MiB."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The provider request failed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider settings are missing."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Invoice"
       }
     },
     "/api/invoices/{id}": {
@@ -1071,6 +1387,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invoice not found."
           },
           "422": {
             "content": {
@@ -1111,6 +1437,16 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Completed payout passport not found."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1148,7 +1484,24 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Completed payout passport not found."
           },
           "422": {
             "content": {
@@ -1188,7 +1541,25 @@
                 }
               }
             },
-            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field."
+            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "example": "no-cache",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout not found."
           },
           "422": {
             "content": {

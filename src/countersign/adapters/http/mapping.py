@@ -153,6 +153,9 @@ def map_passport(
     stellar_source: str,
     gaian_source: str,
     reference_line: str,
+    memo: str | None = None,
+    treasury_to_vault_url: str | None = None,
+    vault_to_gaian_url: str | None = None,
 ) -> dto.Passport:
     """Assemble a wire passport from its recorded fields."""
     return dto.Passport(
@@ -169,6 +172,9 @@ def map_passport(
         fx=fx,
         status_sources=dto.StatusSources(stellar=stellar_source, gaian=gaian_source),
         reference_line=reference_line,
+        memo=memo,
+        treasury_to_vault_url=treasury_to_vault_url,
+        vault_to_gaian_url=vault_to_gaian_url,
     )
 
 
@@ -195,4 +201,7 @@ def map_payment_passport(passport: PaymentPassport, reference_line: str) -> dto.
         stellar_source=passport.stellar_source,
         gaian_source=passport.gaian_source,
         reference_line=reference_line,
+        memo=passport.memo,
+        treasury_to_vault_url=passport.treasury_to_vault_url,
+        vault_to_gaian_url=passport.vault_to_gaian_url,
     )

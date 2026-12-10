@@ -47,6 +47,9 @@ def test_passport_csv_exports_every_wire_field_and_quotes_special_characters():
         "treasuryToVaultTx": wire["treasuryToVaultTx"],
         "vaultToGaianTx": wire["vaultToGaianTx"],
         "orderId": wire["orderId"],
+        "memo": "",
+        "treasuryToVaultUrl": "",
+        "vaultToGaianUrl": "",
         "fiatAmount": wire["fiatAmount"],
         "fiatCurrency": wire["fiatCurrency"],
         "usdcAmount": wire["usdcAmount"],
@@ -94,7 +97,13 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
         memo="memo",
         network_passphrase="Test SDF Network ; September 2015",
     )
-    assert map_payment_passport(passport, expected.reference_line) == expected
+    assert map_payment_passport(passport, expected.reference_line) == expected.model_copy(
+        update={
+            "memo": "memo",
+            "treasury_to_vault_url": f"https://stellar.expert/explorer/testnet/tx/{expected.treasury_to_vault_tx}",
+            "vault_to_gaian_url": f"https://stellar.expert/explorer/testnet/tx/{expected.vault_to_gaian_tx}",
+        }
+    )
 
     at = datetime.fromisoformat("2026-12-10T18:45:00+00:00")
     fx = FxComparison.compare(Decimal("62.8"), OracleRate(Decimal("0.016"), at))

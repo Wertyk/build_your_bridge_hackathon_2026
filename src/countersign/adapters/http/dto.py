@@ -193,3 +193,10 @@ class Passport(WireModel):
     fx: Fx
     status_sources: StatusSources
     reference_line: str
+    memo: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    treasury_to_vault_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    vault_to_gaian_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class ErrorResponse(WireModel):
+    detail: str

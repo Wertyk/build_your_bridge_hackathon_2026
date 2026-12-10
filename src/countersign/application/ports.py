@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
+from countersign.domain.batch import Batch, InvoiceRecord
 from countersign.domain.invoice import ExtractedFields
 from countersign.domain.passport import OracleRate
 from countersign.domain.payout import (
@@ -137,4 +138,26 @@ class EventPublisher(Protocol):
 class Clock(Protocol):
     def now(self) -> datetime:
         """Return a timezone-aware UTC instant."""
+        ...
+
+
+class InvoiceRepository(Protocol):
+    def get(self, invoice_id: str) -> InvoiceRecord | None: ...
+
+    def list(self) -> list[InvoiceRecord]: ...
+
+    def seen_hashes(self) -> set[str]: ...
+
+    def add(self, invoice: InvoiceRecord) -> bool:
+        """Save the invoice. Return False if a verified invoice with this hash raced the insert."""
+        ...
+
+
+class BatchRepository(Protocol):
+    def get(self, batch_id: str) -> Batch | None: ...
+
+    def add(self, batch: Batch) -> bool: ...
+
+    def update(self, previous: Batch, batch: Batch) -> bool:
+        """Compare and replace the saved approval snapshot."""
         ...

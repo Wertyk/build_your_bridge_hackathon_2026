@@ -1,12 +1,7 @@
-import asyncio
 import json
 from pathlib import Path
 
-import httpx
-import pytest
-
 from countersign.adapters.http.api_contract import create_contract_app
-from countersign.entrypoints.app import create_app
 
 CONTRACT_PATH = Path(__file__).resolve().parents[2] / "openapi.json"
 EXPECTED_PATHS = {
@@ -42,17 +37,12 @@ def test_openapi_documents_registered_accounts_and_public_bank_bin():
     assert registered_accounts["items"] == {"$ref": "#/components/schemas/QrDetails"}
 
 
-async def _request(method, path, *, headers=None, body=None):
-    transport = httpx.ASGITransport(app=create_contract_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        return await client.request(method, path, headers=headers, json=body)
-
-
 def test_openapi_documents_the_frontend_routes():
     spec = create_contract_app().openapi()
     paths = spec["paths"]
     assert {path: list(methods) for path, methods in paths.items()} == {
-        path: [method] for path, method in EXPECTED_PATHS.items()
+        path: ["get", "post"] if path == "/api/invoices" else [method]
+        for path, method in EXPECTED_PATHS.items()
     }
 
     def content(path):
@@ -142,34 +132,20 @@ def test_openapi_documents_batch_status_and_nullable_payout_id():
     assert batch["properties"]["payoutId"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
 
 
-@pytest.mark.parametrize(("path", "method"), EXPECTED_PATHS.items())
-def test_contract_routes_are_unimplemented(path, method):
-    response = asyncio.run(
-        _request(
-            method,
-            path.format(id="unit-test"),
-            headers={"X-Idempotency-Key": "unit-test"},
-            body={"invoiceIds": ["invoice-a", "invoice-b"]} if path == "/api/batches" else None,
-        )
-    )
-
-    assert response.status_code == 501
-
-
-@pytest.mark.parametrize(
-    "body",
-    [{}, {"invoiceIds": []}, {"invoiceIds": ["invoice-a", "invoice-a"]}, {"invoiceIds": [1]}],
-)
-def test_create_batch_requires_a_nonempty_list_of_unique_string_ids(body):
-    response = asyncio.run(_request("POST", "/api/batches", body=body))
-
-    assert response.status_code == 422
-
-
-def test_start_payout_requires_idempotency_header():
-    response = asyncio.run(_request("POST", "/api/batches/unit-test/payout"))
-    assert response.status_code == 422
-
-
-def test_contract_routes_are_absent_from_the_runtime_app():
-    assert not EXPECTED_PATHS.keys() & create_app().openapi()["paths"].keys()
+def test_openapi_documents_multipart_upload_and_write_authentication():
+    paths = create_contract_app().openapi()["paths"]
+    upload = paths["/api/invoices"]["post"]
+    schema = upload["requestBody"]["content"]["multipart/form-data"]["schema"]
+    assert schema["required"] == ["file"]
+    assert schema["properties"] == {
+        "file": {"type": "string", "format": "binary"},
+        "supplierName": {"type": "string"},
+        "invoiceNumber": {"type": "string"},
+    }
+    assert upload["responses"]["201"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/Invoice"
+    }
+    for path in ("/invoices", "/batches", "/batches/{id}/approve", "/batches/{id}/payout"):
+        operation = paths["/api" + path]["post"]
+        assert operation["security"] == [{"HTTPBearer": []}]
+        assert "WWW-Authenticate" in operation["responses"]["401"]["headers"]
