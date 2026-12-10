@@ -2,9 +2,58 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { httpApi } from '@/data/http'
 import type { PayoutEvent } from '@/data/types'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  sessionStorage.clear()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+})
 
 describe('httpApi', () => {
+  it('sends the operator token only on writes and builds multipart invoice data', async () => {
+    const fetchMock = vi.fn((_url: string, _options?: RequestInit) => Promise.resolve(Response.json({ id: 'record' })))
+    vi.stubGlobal('fetch', fetchMock)
+    httpApi.setOperatorToken('test-operator')
+    const file = new File(['mock'], 'invoice.png', { type: 'image/png' })
+
+    await httpApi.listInvoices()
+    await httpApi.uploadInvoice({ file, supplierName: 'Supplier', invoiceNumber: 'INV-1' })
+    await httpApi.createBatch(['record'])
+    await httpApi.approveBatch('record')
+    await httpApi.startPayout('record', 'payout-key')
+
+    const requests = fetchMock.mock.calls
+    expect(requests.map(([, options]) => new Headers(options?.headers).get('Authorization')))
+      .toEqual([null, 'Bearer test-operator', 'Bearer test-operator', 'Bearer test-operator', 'Bearer test-operator'])
+    expect(requests[1][0]).toBe('/api/invoices')
+    const multipart = requests[1][1]?.body as FormData
+    expect(multipart.get('file')).toBe(file)
+    expect(multipart.get('supplierName')).toBe('Supplier')
+    expect(multipart.get('invoiceNumber')).toBe('INV-1')
+    expect(new Headers(requests[1][1]?.headers).has('Content-Type')).toBe(false)
+    expect(sessionStorage.getItem('countersign.operator-token')).toBe('test-operator')
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('clears a rejected token and throws an ApiResponseError with status 401', async () => {
+    httpApi.setOperatorToken('expired-test-operator')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ detail: 'invalid' }, { status: 401 })))
+
+    await expect(httpApi.approveBatch('batch')).rejects.toMatchObject({ status: 401 })
+    expect(httpApi.hasOperatorToken()).toBe(false)
+    expect(sessionStorage.getItem('countersign.operator-token')).toBeNull()
+  })
+
+  it('keeps a replacement token when the previous operator request returns a late 401', async () => {
+    let respond!: (response: Response) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { respond = resolve })))
+    httpApi.setOperatorToken('previous-test-operator')
+    const approval = httpApi.approveBatch('batch')
+    httpApi.setOperatorToken('replacement-test-operator')
+    respond(new Response(null, { status: 401 }))
+
+    await expect(approval).rejects.toMatchObject({ status: 401 })
+    expect(sessionStorage.getItem('countersign.operator-token')).toBe('replacement-test-operator')
+  })
   it.each([
     ['/api/meta', () => httpApi.getMeta(), { mode: 'live', network: 'testnet', recordedAt: null, recording: null }],
     ['/api/batches', () => httpApi.listBatches(), []],
@@ -57,7 +106,7 @@ describe('httpApi', () => {
       status: 409,
     })))
 
-    await expect(httpApi.approveBatch('batch')).rejects.toThrow('409')
+    await expect(httpApi.approveBatch('batch')).rejects.toMatchObject({ status: 409, message: 'Conflict' })
   })
 
   it('builds a CSV download URL without initiating a request', () => {

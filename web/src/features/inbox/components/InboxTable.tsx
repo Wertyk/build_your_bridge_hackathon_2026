@@ -42,6 +42,7 @@ export function InboxTable({ batch, ...props }: InboxTableProps & { batch: Retur
         {...props}
         includedIds={batch.selectedIds}
         onInclude={batch.setIncluded}
+        readOnly={batch.approval.readOnly}
       />
     </div>
   )
@@ -53,9 +54,11 @@ function InvoiceTable({
   onSelect,
   includedIds,
   onInclude,
+  readOnly,
 }: InboxTableProps & {
   includedIds: string[]
   onInclude: (id: string, include: boolean) => void
+  readOnly: boolean
 }) {
   return (
     <div className="border-y [&>[data-slot=table-container]]:overflow-visible">
@@ -78,7 +81,7 @@ function InvoiceTable({
                     render={<button type="button" />}
                     nativeButton
                     aria-label={`Include ${row.invoiceNumber} in batch`}
-                    disabled={row.blocked}
+                    disabled={readOnly || row.blocked}
                     checked={included}
                     onCheckedChange={(checked) => onInclude(row.id, checked)}
                     className="rounded-md bg-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 data-checked:border-foreground data-checked:bg-foreground data-checked:text-background"

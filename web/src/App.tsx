@@ -1,4 +1,7 @@
+import { useSyncExternalStore } from "react"
+
 import { AppModeProvider } from "@/features/demo/AppModeProvider"
+import { OperatorProvider } from "@/features/operator/OperatorProvider"
 import { BatchesPage } from "@/routes/batches/BatchesPage"
 import { InboxPage } from "@/routes/inbox/InboxPage"
 import { InvoicePage } from "@/routes/invoice/InvoicePage"
@@ -30,12 +33,21 @@ function appPage(path: string) {
   return null
 }
 
+function subscribePath(onChange: () => void) {
+  window.addEventListener("popstate", onChange)
+  return () => window.removeEventListener("popstate", onChange)
+}
+
+function readPath() {
+  return window.location.pathname.replace(/\/+$/, "")
+}
+
 function App() {
-  const path = window.location.pathname.replace(/\/+$/, "")
+  const path = useSyncExternalStore(subscribePath, readPath)
   if (path.endsWith("/preview")) return <PreviewPage />
 
   const page = appPage(path)
-  if (page) return <AppModeProvider>{page}</AppModeProvider>
+  if (page) return <AppModeProvider><OperatorProvider>{page}</OperatorProvider></AppModeProvider>
 
   return (
     <main className="min-h-svh p-8">

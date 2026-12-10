@@ -1,4 +1,4 @@
-import type { ApiMeta, Batch, Invoice, Passport, PayoutEvent, PayoutStarted } from './types'
+import type { ApiMeta, Batch, Invoice, InvoiceUpload, Passport, PayoutEvent, PayoutStarted } from './types'
 
 export class ApiResponseError extends Error {
   readonly status: number
@@ -17,9 +17,12 @@ export interface PayoutStreamHandlers {
 }
 
 export interface CountersignApi {
+  setOperatorToken(token: string | null): void
+  hasOperatorToken(): boolean
   getMeta(): Promise<ApiMeta>
   listInvoices(): Promise<Invoice[]>
   getInvoice(id: string): Promise<Invoice>
+  uploadInvoice(upload: InvoiceUpload): Promise<Invoice>
   /** Group invoices that passed verification into a batch awaiting approval. */
   createBatch(invoiceIds: string[]): Promise<Batch>
   listBatches(): Promise<Batch[]>
@@ -34,4 +37,14 @@ export interface CountersignApi {
   ): () => void
   getPassport(id: string): Promise<Passport>
   passportCsvUrl(id: string): string | undefined
+}
+
+export function getPayoutKey(batchId: string): string {
+  const storageKey = `countersign.payout-key.${batchId}`
+  const saved = sessionStorage.getItem(storageKey)
+  if (saved) return saved
+
+  const key = crypto.randomUUID()
+  sessionStorage.setItem(storageKey, key)
+  return key
 }

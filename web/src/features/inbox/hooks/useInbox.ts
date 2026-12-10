@@ -3,18 +3,12 @@ import { useEffect, useState } from 'react'
 import type { CountersignApi } from '@/data/api'
 import type { Invoice } from '@/data/types'
 import { useApi } from '@/data/useApi'
-import { useApproveBatch } from '@/features/approve/hooks/useApproveBatch'
-import { formatMoney } from '@/lib/money'
+import { toBatchInvoice, useApproveBatch, type BatchInvoice } from '@/features/approve/hooks/useApproveBatch'
 import type { VopOutcome } from '@/lib/outcomes'
 
-export type InboxRow = {
-  id: string
-  invoiceNumber: string
-  supplier: string
-  amount: string
+export type InboxRow = BatchInvoice & {
   outcome: VopOutcome
   approvals: string
-  blocked: boolean
 }
 
 type InboxResult =
@@ -27,21 +21,21 @@ type RequestResult = { api: CountersignApi; attempt: number; inbox: InboxResult 
 function toInboxResult(invoices: Invoice[]): InboxResult {
   if (invoices.length === 0) return { status: 'empty' }
 
-  const rows = invoices.map(({ id, invoiceNumber, supplierName, amount, currency, vop }) => ({
-    id,
-    invoiceNumber,
-    supplier: supplierName,
-    amount: formatMoney(amount, currency),
+  const firstBlocked = invoices.find((invoice) => invoice.vop.blocked)
+  return { status: 'ready', rows: invoices.map(toInboxRow), defaultId: firstBlocked?.id ?? invoices[0].id }
+}
+
+function toInboxRow(invoice: Invoice): InboxRow {
+  const { vop } = invoice
+  return {
+    ...toBatchInvoice(invoice),
     outcome: vop.outcome,
-    blocked: vop.blocked,
     approvals: vop.blocked
       ? 'Blocked'
       : vop.requiredApprovals === 1
         ? '1 approval'
         : `${vop.requiredApprovals} approvals`,
-  }))
-  const firstBlocked = invoices.find((invoice) => invoice.vop.blocked)
-  return { status: 'ready', rows, defaultId: firstBlocked?.id ?? invoices[0].id }
+  }
 }
 
 function readInvoiceParam() {
@@ -53,6 +47,7 @@ export function useInbox() {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<RequestResult | null>(null)
   const [invoiceParam, setInvoiceParam] = useState(readInvoiceParam)
+  const [uploadedRows, setUploadedRows] = useState<InboxRow[]>([])
 
   useEffect(() => {
     let current = true
@@ -85,13 +80,21 @@ export function useInbox() {
     setInvoiceParam(id)
   }
 
-  if (result?.api !== api || result.attempt !== attempt) return { status: 'loading' } as const
-  const { inbox } = result
-  if (inbox.status === 'empty') return inbox
-  if (inbox.status === 'error') return { ...inbox, retry }
+  function addInvoice(invoice: Invoice) {
+    const row = toInboxRow(invoice)
+    setUploadedRows((rows) => [row, ...rows.filter(({ id }) => id !== row.id)])
+    selectInvoice(invoice.id)
+  }
 
-  const requested = inbox.rows.find((row) => row.id === invoiceParam)
-  return { status: 'ready', rows: inbox.rows, selectedId: requested?.id ?? inbox.defaultId, selectInvoice } as const
+  const inbox = result?.api === api && result.attempt === attempt ? result.inbox : { status: 'loading' } as const
+  if (inbox.status !== 'ready' && uploadedRows.length === 0) return { ...inbox, retry, addInvoice }
+
+  const serverRows = inbox.status === 'ready' ? inbox.rows : []
+  const rows = [...uploadedRows, ...serverRows.filter(({ id }) => !uploadedRows.some((row) => row.id === id))]
+
+  const requested = rows.find((row) => row.id === invoiceParam)
+  const defaultId = inbox.status === 'ready' ? inbox.defaultId : rows[0].id
+  return { status: 'ready', rows, selectedId: requested?.id ?? defaultId, selectInvoice, addInvoice } as const
 }
 
 export function useInboxBatch(rows: InboxRow[]) {

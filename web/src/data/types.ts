@@ -6,6 +6,8 @@ type Schemas = components['schemas']
 
 export type ApiMeta = Schemas['ApiMeta']
 export type Invoice = Schemas['Invoice']
+export type DuplicateWarning = Schemas['DuplicateWarning']
+export type InvoiceUpload = { file: File; supplierName?: string; invoiceNumber?: string }
 export type VopResult = Schemas['VopResult']
 export type VopOutcome = Schemas['VopOutcome']
 export type DiffSegment = Schemas['DiffSegment']

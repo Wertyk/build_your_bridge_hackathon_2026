@@ -1,15 +1,34 @@
 import { ApiResponseError, type CountersignApi } from './api'
+import { getOperatorToken, hasOperatorToken, setOperatorToken } from './operator'
 import type { PayoutEvent } from './types'
 
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getOperatorToken()
+  if (token && options?.method === 'POST') {
+    const headers = new Headers(options?.headers)
+    headers.set('Authorization', `Bearer ${token}`)
+    options = { ...options, headers }
+  }
   const response = await fetch(url, options)
   if (!response.ok) {
-    throw new ApiResponseError(response.status, `Request to ${url} failed with status ${response.status}`)
+    if (response.status === 401) {
+      // A late response from the previous operator must not sign out their replacement.
+      if (token && getOperatorToken() === token) setOperatorToken(null)
+      throw new ApiResponseError(401, 'Sign in again with a valid operator token.')
+    }
+
+    const body: { detail?: unknown } | null = await response.json().catch(() => null)
+    const detail = typeof body?.detail === 'string' ? body.detail : ''
+    const message = (token ? detail.replaceAll(token, '[redacted]') : detail)
+      || `Request to ${url} failed with status ${response.status}`
+    throw new ApiResponseError(response.status, message)
   }
   return response.json()
 }
 
 export const httpApi: CountersignApi = {
+  setOperatorToken,
+  hasOperatorToken,
   getMeta() {
     return requestJson('/api/meta')
   },
@@ -18,6 +37,13 @@ export const httpApi: CountersignApi = {
   },
   getInvoice(id) {
     return requestJson(`/api/invoices/${encodeURIComponent(id)}`)
+  },
+  uploadInvoice({ file, supplierName, invoiceNumber }) {
+    const body = new FormData()
+    body.set('file', file)
+    if (supplierName) body.set('supplierName', supplierName)
+    if (invoiceNumber) body.set('invoiceNumber', invoiceNumber)
+    return requestJson('/api/invoices', { method: 'POST', body })
   },
   createBatch(invoiceIds) {
     return requestJson('/api/batches', {

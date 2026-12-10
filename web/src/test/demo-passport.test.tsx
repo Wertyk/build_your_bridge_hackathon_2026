@@ -32,9 +32,8 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   expect(await screen.findByText(replayNotice)).toBeVisible()
   expect(screen.getByText('Live payouts need an operator.', { exact: false })).toBeVisible()
   expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeVisible()
-  const approve = screen.getByRole('button', { name: 'Approve batch' })
-  expect(approve).toBeDisabled()
-  expect(screen.getByText('Read-only replay — approvals need an operator in live mode.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Approve batch' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Operator sign-in' })).not.toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Batches' })).toHaveAttribute('href', '/app/batches')
   inbox.unmount()
 
@@ -54,7 +53,8 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   expect(dialog.getByText('10 Dec 2026, 18:31 UTC')).toHaveAttribute('datetime', recordedPassport.approvals[0].at)
   expect(dialog.getByText('1 of 1')).toBeVisible()
   expect(dialog.getByText(/Quote expired/)).toBeVisible()
-  expect(dialog.getByRole('button', { name: /^Approve$/ })).toBeDisabled()
+  expect(dialog.queryByRole('button', { name: /^Approve$/ })).not.toBeInTheDocument()
+  expect(dialog.queryByRole('button', { name: 'Start payout' })).not.toBeInTheDocument()
   expect(dialog.getByText('Read-only replay — approvals need an operator in live mode.')).toBeVisible()
   batches.unmount()
 

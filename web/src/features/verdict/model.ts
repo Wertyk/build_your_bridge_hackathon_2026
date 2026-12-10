@@ -1,4 +1,4 @@
-import type { DiffSegment, InjectedText, Invoice, VopOutcome } from '@/data/types'
+import type { DiffSegment, DuplicateWarning, InjectedText, Invoice, VopOutcome } from '@/data/types'
 import { formatMoney } from '@/lib/money'
 
 export interface AccountView {
@@ -23,6 +23,7 @@ export interface VerdictView {
   /** Accounts the registry holds for this supplier; empty when the supplier is new. */
   registeredAccounts: AccountView[]
   injectedText: InjectedText[]
+  duplicateWarning: DuplicateWarning | null
 }
 
 /** DESIGN.md: character-level marks only when names are close (similarity ≥ 80). */
@@ -86,5 +87,6 @@ export function toVerdictView(invoice: Invoice): VerdictView {
     qrAccount: { bankBin: invoice.qr.bankBin, account: invoice.qr.account },
     registeredAccounts: vop.registeredAccounts.map(({ bankBin, account }) => ({ bankBin, account })),
     injectedText: invoice.injectedText,
+    duplicateWarning: invoice.duplicateWarning,
   }
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 import type { CountersignApi } from '@/data/api'
 import { fixturesApi } from '@/data/fixtures'
+import { httpApi } from '@/data/http'
 import { ApiContext } from '@/data/useApi'
 
 function renderInbox(api: CountersignApi) {
@@ -13,6 +14,8 @@ function renderInbox(api: CountersignApi) {
 
 const liveApi: CountersignApi = {
   ...fixturesApi,
+  setOperatorToken: httpApi.setOperatorToken,
+  hasOperatorToken: httpApi.hasOperatorToken,
   async getMeta() {
     return { mode: 'live', network: 'testnet', recordedAt: null, recording: null }
   },
@@ -30,10 +33,12 @@ async function openBatch(api: CountersignApi) {
 }
 
 beforeEach(() => {
+  sessionStorage.setItem('countersign.operator-token', 'test-operator')
   window.history.replaceState(null, '', '/app/')
 })
 
 afterEach(() => {
+  sessionStorage.clear()
   vi.useRealTimers()
 })
 
@@ -230,13 +235,13 @@ describe('Batch approval at /app/', () => {
     expect(createBatch.mock.calls).toEqual([[['match']], [['match']]])
   })
 
-  it('labels replay and disables submission even after choosing an eligible invoice', async () => {
+  it('labels replay and hides operator and monetary controls even with a stored token', async () => {
     renderInbox(fixturesApi)
-    const user = userEvent.setup()
-    await user.click(await matchCheckbox())
-    expect(await screen.findByText('Read-only replay — approvals need an operator in live mode.')).toBeVisible()
-    expect(openButton()).toBeDisabled()
-    await user.click(openButton())
+    expect(await screen.findByText(/read-only\. Live payouts need an operator/)).toBeVisible()
+    expect(await matchCheckbox()).toBeDisabled()
+    for (const name of ['Approve batch', 'Operator sign-in', 'Upload invoice', 'Start payout']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

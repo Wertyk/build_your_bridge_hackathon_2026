@@ -1,24 +1,37 @@
 import { CircleAlert, Clock, FileText } from 'lucide-react'
+import { useState } from 'react'
 
 import { AppShell } from '@/components/app-shell/AppShell'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { RecordedBatchApproval } from '@/features/approve/RecordedBatchApproval'
+import { BatchPayoutAction } from '@/features/approve/BatchPayoutAction'
+import { ExistingBatchApproval } from '@/features/approve/ExistingBatchApproval'
+import { canStartBatchPayout } from '@/features/approve/hooks/useApproveBatch'
 import { BatchTable } from '@/features/batches/components/BatchTable'
 import { useBatches } from '@/features/batches/hooks/useBatches'
 import { useAppMode } from '@/features/demo/hooks/useAppMode'
+import { OperatorControls } from '@/features/operator/OperatorControls'
 
 export function BatchesPage({ paidOnly = false }: { paidOnly?: boolean }) {
+  const [revision, setRevision] = useState(0)
+  return <BatchesView key={revision} paidOnly={paidOnly} refresh={() => setRevision((value) => value + 1)} />
+}
+
+function BatchesView({ paidOnly, refresh }: { paidOnly: boolean; refresh: () => void }) {
   const batches = useBatches(paidOnly)
   const mode = useAppMode()
   const title = paidOnly ? 'Passports' : 'Batches'
-  const canReview = !paidOnly && mode.status === 'ready' && mode.meta.mode === 'replay'
+  const canReview = !paidOnly && mode.status === 'ready'
+  const replay = mode.status === 'ready' && mode.meta.mode === 'replay'
 
   return (
     <AppShell current={paidOnly ? 'passports' : 'batches'}>
       <div className="px-4 pt-6 pb-8 md:px-6 md:pt-8">
-        <h1 className="mb-4 text-2xl leading-[1.15] font-bold tracking-[-0.02em] [font-stretch:var(--headline-stretch)]">{title}</h1>
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <h1 className="text-2xl leading-[1.15] font-bold tracking-[-0.02em] [font-stretch:var(--headline-stretch)]">{title}</h1>
+          <OperatorControls />
+        </header>
         {batches.status === 'loading' && (
           <div role="status" className="space-y-3 border-y py-4 text-sm text-muted-foreground">
             <p className="flex items-center gap-2"><Clock aria-hidden className="size-4" />Loading {title.toLowerCase()}…</p>
@@ -44,7 +57,13 @@ export function BatchesPage({ paidOnly = false }: { paidOnly?: boolean }) {
           <BatchTable
             label={title}
             rows={batches.rows}
-            renderReview={canReview ? (row) => <RecordedBatchApproval batch={row.batch} invoices={row.approvalInvoices} /> : undefined}
+            renderReview={canReview ? ({ batch, approvalInvoices }) => {
+              if (!replay && canStartBatchPayout(batch)) return <BatchPayoutAction batchId={batch.id} />
+              if (replay || batch.status === 'awaiting_approval' || batch.status === 'approved') {
+                return <ExistingBatchApproval batch={batch} invoices={approvalInvoices} onBatchChanged={refresh} />
+              }
+              return null
+            } : undefined}
           />
         )}
       </div>

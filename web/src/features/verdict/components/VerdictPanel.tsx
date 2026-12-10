@@ -5,6 +5,7 @@ import { OutcomeBadge } from '@/components/outcome-badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { AccountView, VerdictView } from '../model'
+import { DuplicateWarning } from './DuplicateWarning'
 
 const display: CSSProperties = { fontFamily: 'var(--font-heading)' }
 const code: CSSProperties = { fontFamily: 'var(--font-mono)' }
@@ -97,6 +98,7 @@ export function VerdictPanel({ verdict }: { verdict: VerdictView }) {
       {verdict.blocked ? <BlockedField verdict={verdict} /> : <PassableHeader verdict={verdict} />}
 
       <div className="space-y-6 px-4 pt-4 pb-5">
+        {verdict.duplicateWarning && <DuplicateWarning {...verdict.duplicateWarning} />}
         <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
           <div className="space-y-1">
             <p className="text-xs font-medium text-muted-foreground">On the invoice</p>

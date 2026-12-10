@@ -13,8 +13,10 @@ import {
 } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
+import { DuplicateWarning } from '@/features/verdict/components/DuplicateWarning'
 
 import type { useApproveBatch } from '../hooks/useApproveBatch'
+import { StartPayoutButton, StartPayoutStatus } from './StartPayout'
 
 type Approval = ReturnType<typeof useApproveBatch>
 type Review = NonNullable<Approval['review']>
@@ -54,6 +56,11 @@ function BatchReview({ review, recorded }: { review: Review; recorded: boolean }
               </span>
               <span className="min-w-0 wrap-anywhere">{invoice.supplier}</span>
               <span className="max-w-36 text-right font-medium tabular-nums wrap-anywhere">{invoice.amount}</span>
+              {invoice.duplicateWarning && (
+                <div className="col-span-2 mt-1">
+                  <DuplicateWarning {...invoice.duplicateWarning} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -138,6 +145,12 @@ function BatchReview({ review, recorded }: { review: Review; recorded: boolean }
           <AlertTitle>This batch includes invoices that cannot be approved.</AlertTitle>
         </Alert>
       )}
+      {review.multiInvoice && (
+        <p className="flex items-start gap-2 text-muted-foreground">
+          <Info aria-hidden className="size-4 shrink-0" />
+          Payouts are available for single-invoice batches.
+        </p>
+      )}
     </>
   )
 }
@@ -146,18 +159,18 @@ export function BatchApproval({ approval }: { approval: Approval }) {
   const { step, review } = approval
   const failed = step === 'create-error' || step === 'approve-error'
   const canRetry = failed && !approval.readOnly
-  const showApprove = review && (step !== 'signed' || review.aboveCeiling)
-  const recordedReview = approval.recordedReview
+  const showApprove = !approval.readOnly && review && (review.awaitingApproval || review.aboveCeiling)
+  const { existingReview, recordedReview, payout } = approval
+  if (approval.readOnly && !existingReview) return null
 
   return (
-    <Dialog open={approval.open} onOpenChange={approval.setOpen} disablePointerDismissal={approval.pending}>
-      {recordedReview ? (
+    <Dialog open={approval.open && !approval.suspended} onOpenChange={approval.setOpen} disablePointerDismissal={approval.pending}>
+      {existingReview ? (
         <DialogTrigger render={<Button variant="outline" className={`${dialogButton} border-input`} />} disabled={!approval.canOpen}>
           Review approvals
         </DialogTrigger>
       ) : (
         <div className="mb-3 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-          {approval.readOnly && <p className="text-xs text-muted-foreground">{replayReason}</p>}
           <DialogTrigger render={<Button className={dialogButton} />} disabled={!approval.canOpen}>
             Approve batch
           </DialogTrigger>
@@ -202,14 +215,20 @@ export function BatchApproval({ approval }: { approval: Approval }) {
             {review.approvalConfirmation}
           </p>
         )}
+        {payout && <StartPayoutStatus payout={payout} />}
 
-        <div className="flex justify-end gap-2 border-t pt-3">
+        <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
           <DialogClose
             render={<Button variant="ghost" className={dialogButton} />}
             disabled={approval.pending}
           >
             {recordedReview || step === 'signed' ? 'Close' : 'Cancel'}
           </DialogClose>
+          {approval.switchOperator && (
+            <Button type="button" variant="outline" className={`${dialogButton} border-input`} onClick={approval.switchOperator}>
+              Switch operator
+            </Button>
+          )}
           {canRetry ? (
             <Button className={dialogButton} onClick={approval.retry}>Try again</Button>
           ) : showApprove && (
@@ -217,6 +236,7 @@ export function BatchApproval({ approval }: { approval: Approval }) {
               Approve
             </Button>
           )}
+          {payout && <StartPayoutButton payout={payout} />}
         </div>
       </DialogContent>
     </Dialog>

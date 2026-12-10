@@ -2,6 +2,12 @@ import { ApiResponseError, type CountersignApi } from './api'
 import { fixtureData } from './fixture-data'
 
 export const fixturesApi: CountersignApi = {
+  setOperatorToken() {
+    throw new Error('The fixtures data source is read-only')
+  },
+  hasOperatorToken() {
+    return false
+  },
   async getMeta() {
     return fixtureData.meta
   },
@@ -12,6 +18,9 @@ export const fixturesApi: CountersignApi = {
     const invoice = fixtureData.invoices.find((invoice) => invoice.id === id)
     if (!invoice) throw new Error(`Invoice fixture ${id} was not found`)
     return invoice
+  },
+  async uploadInvoice() {
+    throw new Error('The fixtures data source is read-only')
   },
   async createBatch(invoiceIds) {
     // Read-only: only the recorded batch exists, so creating returns it when the invoice set matches.
