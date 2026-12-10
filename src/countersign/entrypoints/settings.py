@@ -3,18 +3,22 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_ignore_empty=True, hide_input_in_errors=True)
 
+    countersign_mode: Literal["live", "replay"] = "live"
+    replay_speedup: float = Field(default=8, gt=0, allow_inf_nan=False)
     gaian_api_key: SecretStr | None = None
     gaian_secret: SecretStr | None = None
+    gaian_webhook_secret: SecretStr | None = None
     gaian_user_id: str | None = None
     fystack_api_key: SecretStr | None = None
     fystack_api_secret: SecretStr | None = None
+    fystack_webhook_public_key: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
     fystack_workspace_id: str | None = None
     fystack_wallet_id: str | None = None
     stellar_network: Literal["testnet"] = "testnet"

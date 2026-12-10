@@ -22,6 +22,11 @@ class SQLiteBatchRepository:
             row = conn.execute("SELECT payload FROM batches WHERE id = ?", (batch_id,)).fetchone()
         return _BATCH.validate_json(row[0]) if row is not None else None
 
+    def list(self) -> list[Batch]:
+        with closing(sqlite3.connect(self._path)) as conn:
+            rows = conn.execute("SELECT payload FROM batches ORDER BY rowid DESC").fetchall()
+        return [_BATCH.validate_json(payload) for (payload,) in rows]
+
     def add(self, batch: Batch) -> bool:
         with closing(sqlite3.connect(self._path)) as conn, conn:
             result = conn.execute(

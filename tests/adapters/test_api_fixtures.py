@@ -25,6 +25,7 @@ TRANSCRIPT = "api/live/e2e-cli-transcript.txt"
 GAIAN_STATUS = "gaian/live/e2e-order-status.json"
 FYSTACK_STATUS = "fystack/live/e2e-withdrawal-status.json"
 TRANSACTIONS = "stellar/live/e2e-transactions.json"
+REFLECTOR = "reflector/live/simulate.json"
 
 
 def _read_record(path):
@@ -135,12 +136,16 @@ def test_batch_and_passport_use_the_matching_invoice_and_recorded_payment_terms(
         "expires_at": datetime.fromisoformat(payout["quote"]["expires_at"]),
     }
 
-    assert passport.payout_id == payout["id"]
+    assert passport.payout_id == payout["id"] == passport.invoice_hash
     assert passport.invoice_hash == match.invoice_hash == sha256(payout["qr"].encode()).hexdigest()
     assert passport.vop == match.vop
     assert passport.approvals == batch.approvals
     assert passport.treasury_to_vault_tx == horizon["treasury_to_vault"]["hash"]
     assert passport.vault_to_gaian_tx == horizon["vault_to_gaian"]["hash"]
+    assert passport.memo == payout["order"]["memo"] == horizon["vault_to_gaian"]["memo"]
+    explorer = "https://stellar.expert/explorer/testnet/tx"
+    assert passport.treasury_to_vault_url == f"{explorer}/{passport.treasury_to_vault_tx}"
+    assert passport.vault_to_gaian_url == f"{explorer}/{passport.vault_to_gaian_tx}"
     assert passport.order_id == gaian["orderId"] == payout["order"]["id"]
     assert passport.fiat_amount == payout["fiat_amount"] == f"{gaian['fiatAmount']:.7f}"
     assert passport.fiat_currency == gaian["fiatCurrency"] == match.currency
@@ -187,7 +192,14 @@ def test_payout_events_follow_recorded_sequence_and_clocks():
 
     expected = [
         ("withdrawal_requested", "none", "none", payout["withdrawal_started_at"], None, None),
-        ("vault_funded", "none", "none", horizon["treasury_to_vault"]["created_at"], None, None),
+        (
+            "vault_funded",
+            "none",
+            "none",
+            horizon["treasury_to_vault"]["created_at"],
+            None,
+            horizon["treasury_to_vault"]["hash"],
+        ),
         ("quoted", "none", "none", gaian["createdAt"], None, None),
         ("ordered", "none", "awaiting_deposit", gaian["createdAt"], order_id, None),
         ("xdr_verified", "none", "awaiting_deposit", payment_at, order_id, None),
@@ -202,7 +214,7 @@ def test_payout_events_follow_recorded_sequence_and_clocks():
             "completed",
             horizon["remainder"]["created_at"],
             order_id,
-            tx_hash,
+            horizon["remainder"]["hash"],
         ),
     ]
     assert [
@@ -253,6 +265,7 @@ def test_all_api_fixtures_are_current(tmp_path):
     names = {
         "invoices.json",
         "batch.json",
+        "batches.json",
         "batch-awaiting-approval.json",
         "payout-events.json",
         "passport.json",
@@ -273,7 +286,14 @@ def copied_recordings(tmp_path):
         RECORDING,
         *(
             FIXTURES / name
-            for name in (PAYOUT_RECORD, TRANSCRIPT, GAIAN_STATUS, FYSTACK_STATUS, TRANSACTIONS)
+            for name in (
+                PAYOUT_RECORD,
+                TRANSCRIPT,
+                GAIAN_STATUS,
+                FYSTACK_STATUS,
+                TRANSACTIONS,
+                REFLECTOR,
+            )
         ),
     ):
         copied = tmp_path / path.relative_to(PROJECT)

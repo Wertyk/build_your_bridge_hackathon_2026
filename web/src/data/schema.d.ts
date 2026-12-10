@@ -11,7 +11,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Batches
+         * @description List batches in creation order, newest first.
+         */
+        get: operations["list_batches_api_batches_get"];
         put?: never;
         /** Create Batch */
         post: operations["create_batch_api_batches_post"];
@@ -107,6 +111,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Meta */
+        get: operations["get_meta_api_meta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/passports/{id}": {
         parameters: {
             query?: never;
@@ -162,6 +183,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApiMeta */
+        ApiMeta: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "live" | "replay";
+            /**
+             * Network
+             * @constant
+             */
+            network: "testnet";
+            /** Recordedat */
+            recordedAt: string | null;
+            /** Recording */
+            recording: string | null;
+        };
         /** Approval */
         Approval: {
             /** Approver */
@@ -446,6 +484,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_batches_api_batches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Batch"][];
+                };
+            };
+        };
+    };
     create_batch_api_batches_post: {
         parameters: {
             query?: never;
@@ -472,6 +530,15 @@ export interface operations {
             401: {
                 headers: {
                     "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode. */
+            403: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -595,6 +662,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description The batch or invoice is unknown. */
             404: {
                 headers: {
@@ -641,6 +717,15 @@ export interface operations {
             401: {
                 headers: {
                     "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode. */
+            403: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -751,6 +836,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description The invoice upload exceeds 10 MiB. */
             413: {
                 headers: {
@@ -816,6 +910,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_meta_api_meta_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiMeta"];
                 };
             };
         };
@@ -912,7 +1026,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A stream of default SSE messages with one JSON PayoutEvent per data field. */
+            /** @description A stream of default SSE messages with one JSON PayoutEvent per data field. A completed stream sends a named `end` event with data `{}` before closing. */
             200: {
                 headers: {
                     "Cache-Control"?: string;

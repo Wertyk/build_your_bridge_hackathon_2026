@@ -247,9 +247,51 @@ def _events(response):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.headers["cache-control"] == "no-cache"
-    return [
-        json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
-    ]
+    frames = response.text.removesuffix("\n\n").split("\n\n")
+    assert frames.pop() == "event: end\ndata: {}"
+    return [json.loads(frame[6:]) for frame in frames if frame.startswith("data: ")]
+
+
+def test_list_batches_is_public_and_empty_in_live_mode(scenario):
+    settings, _ = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            response = await client.get("/api/batches")
+            assert response.status_code == 200
+            assert response.headers["X-Countersign-Mode"] == "live"
+            assert response.json() == []
+
+    asyncio.run(workflow())
+
+
+def test_list_batches_shows_newest_first_after_approval(scenario):
+    settings, _ = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            batches = []
+            for account in ("00123456", "00123457"):
+                invoice = await _upload(client, account=account)
+                assert invoice.status_code == 201, invoice.text
+                created = await _create_batch(client, [invoice.json()["id"]])
+                assert created.status_code == 201, created.text
+                batches.append(created.json())
+
+                response = await client.get("/api/batches")
+                assert response.status_code == 200
+                assert response.json() == batches[::-1]
+
+            older, newer = batches
+            approved = await _approve_batch(client, older["id"], ALICE)
+            assert approved.status_code == 200
+            response = await client.get("/api/batches")
+            assert response.status_code == 200
+            assert response.json() == [newer, approved.json()]
+
+    asyncio.run(workflow())
 
 
 def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
@@ -347,6 +389,7 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
             assert snapshot["step"] == "remainder_returned"
             assert snapshot["stellarStatus"] == "confirmed"
             assert snapshot["gaianStatus"] == "completed"
+            assert snapshot["txHash"] == "remainder-hash"
 
     with respx.mock(assert_all_called=True) as mock:
         oracle = mock.post("https://reflector.test").mock(return_value=httpx.Response(502))
@@ -473,7 +516,9 @@ def test_sse_stream_replays_in_order_and_delivers_live_events_after_keep_alive()
         )
         await stream.aclose()
         journal.publish(payout.id, complete)
-        replay = [json.loads(frame[6:]) async for frame in journal.stream(payout.id, initial)]
+        frames = [frame async for frame in journal.stream(payout.id, initial)]
+        assert frames.pop() == "event: end\ndata: {}\n\n"
+        replay = [json.loads(frame[6:]) for frame in frames]
         assert [event["step"] for event in replay] == [
             "vault_funded",
             "submitted",

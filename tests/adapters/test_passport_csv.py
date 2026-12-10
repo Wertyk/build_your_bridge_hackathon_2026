@@ -18,7 +18,14 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 def test_passport_csv_exports_every_wire_field_and_quotes_special_characters():
     wire = json.loads((FIXTURES / "api/passport.json").read_bytes())
     passport = Passport.model_validate(wire)
-    second = passport.model_copy(update={"reference_line": 'order, "two"\r\nnext line'})
+    second = passport.model_copy(
+        update={
+            "reference_line": 'order, "two"\r\nnext line',
+            "memo": None,
+            "treasury_to_vault_url": None,
+            "vault_to_gaian_url": None,
+        }
+    )
 
     exported = export_passports_csv([passport, second])
     first, quoted = csv.DictReader(io.StringIO(exported, newline=""))
@@ -47,9 +54,9 @@ def test_passport_csv_exports_every_wire_field_and_quotes_special_characters():
         "treasuryToVaultTx": wire["treasuryToVaultTx"],
         "vaultToGaianTx": wire["vaultToGaianTx"],
         "orderId": wire["orderId"],
-        "memo": "",
-        "treasuryToVaultUrl": "",
-        "vaultToGaianUrl": "",
+        "memo": wire["memo"],
+        "treasuryToVaultUrl": wire["treasuryToVaultUrl"],
+        "vaultToGaianUrl": wire["vaultToGaianUrl"],
         "fiatAmount": wire["fiatAmount"],
         "fiatCurrency": wire["fiatCurrency"],
         "usdcAmount": wire["usdcAmount"],
@@ -62,13 +69,20 @@ def test_passport_csv_exports_every_wire_field_and_quotes_special_characters():
         "statusSources.gaian": wire["statusSources"]["gaian"],
         "referenceLine": wire["referenceLine"],
     }
-    assert quoted == {**first, "referenceLine": second.reference_line}
+    assert quoted == {
+        **first,
+        "referenceLine": second.reference_line,
+        "memo": "",
+        "treasuryToVaultUrl": "",
+        "vaultToGaianUrl": "",
+    }
     assert '"order, ""two""\r\nnext line"\r\n' in exported
     assert export_passports_csv([]) == exported.splitlines()[0] + "\r\n"
 
 
 def test_map_payment_passport_matches_the_existing_wire_contract():
     expected = Passport.model_validate_json((FIXTURES / "api/passport.json").read_bytes())
+    assert expected.memo is not None
     bank = BankDetails("970407", "0000018")
     vop = verify_payee(
         invoice_name=expected.vop.invoice_name,
@@ -94,16 +108,10 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
         fx=FxComparison.compare(gaian_rate, None),
         stellar_source=expected.status_sources.stellar,
         gaian_source=expected.status_sources.gaian,
-        memo="memo",
+        memo=expected.memo,
         network_passphrase="Test SDF Network ; September 2015",
     )
-    assert map_payment_passport(passport, expected.reference_line) == expected.model_copy(
-        update={
-            "memo": "memo",
-            "treasury_to_vault_url": f"https://stellar.expert/explorer/testnet/tx/{expected.treasury_to_vault_tx}",
-            "vault_to_gaian_url": f"https://stellar.expert/explorer/testnet/tx/{expected.vault_to_gaian_tx}",
-        }
-    )
+    assert map_payment_passport(passport, expected.reference_line) == expected
 
     at = datetime.fromisoformat("2026-12-10T18:45:00+00:00")
     fx = FxComparison.compare(Decimal("62.8"), OracleRate(Decimal("0.016"), at))

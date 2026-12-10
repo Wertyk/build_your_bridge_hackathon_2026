@@ -109,6 +109,10 @@ def test_round_trips_the_persisted_provider_references(repository):
     )
     restored = repository.get("payout")
     assert restored == loaded
+    assert repository.find_by_withdrawal_id("ref") == restored
+    assert repository.find_by_order_id("order") == restored
+    assert repository.find_by_withdrawal_id("unknown") is None
+    assert repository.find_by_order_id("unknown") is None
     assert restored.recipient == restored.quote.recipient == RECIPIENT
     assert str(restored.quote.usdc_amount) == "9.0000001"
     assert restored.quote.expires_at.tzinfo == UTC

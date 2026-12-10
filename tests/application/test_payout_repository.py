@@ -16,6 +16,18 @@ class MemoryPayoutRepository:
     def get_by_idempotency_key(self, idempotency_key):
         return next((p for p in self.items.values() if p.idempotency_key == idempotency_key), None)
 
+    def find_by_withdrawal_id(self, withdrawal_id):
+        payouts = [
+            p
+            for p in self.items.values()
+            if p.withdrawal_ref and p.withdrawal_ref.id == withdrawal_id
+        ]
+        return payouts[0] if len(payouts) == 1 else None
+
+    def find_by_order_id(self, order_id):
+        payouts = [p for p in self.items.values() if p.order and p.order.id == order_id]
+        return payouts[0] if len(payouts) == 1 else None
+
     def list(self):
         return list(self.items.values())
 

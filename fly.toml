@@ -1,0 +1,40 @@
+# fly.toml app configuration file generated for countersign-demo on 2026-12-10T22:59:49+03:00
+# (fly launch --no-deploy); app renamed to countersign-vop, env, volume and health check added.
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+# Keys and tokens go only through `fly secrets set`, never into this file.
+
+app = 'countersign-vop'
+primary_region = 'fra'
+
+[build]
+
+[env]
+  # Judges get a read-only replay of the recorded testnet run; live payouts need operator mode.
+  COUNTERSIGN_MODE = 'replay'
+  DB_PATH = '/data/countersign.sqlite3'
+  REGISTRY_PATH = 'demo/registry.json'
+
+[[mounts]]
+  source = 'countersign_data'
+  destination = '/data'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ['app']
+
+  [[http_service.checks]]
+    grace_period = '20s'
+    interval = '30s'
+    method = 'GET'
+    path = '/healthz'
+    timeout = '5s'
+
+[[vm]]
+  memory = '1gb'
+  cpu_kind = 'shared'
+  cpus = 1

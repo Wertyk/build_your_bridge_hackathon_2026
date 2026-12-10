@@ -117,6 +117,20 @@ class SQLitePayoutRepository:
             rows = conn.execute("SELECT payload, revision FROM payouts ORDER BY id").fetchall()
         return [_decode_snapshot(*row) for row in rows]
 
+    def find_by_withdrawal_id(self, withdrawal_id: str) -> Payout | None:
+        return self._find_by_provider_id("$.withdrawal_ref.id", withdrawal_id)
+
+    def find_by_order_id(self, order_id: str) -> Payout | None:
+        return self._find_by_provider_id("$.order.id", order_id)
+
+    def _find_by_provider_id(self, json_path: str, provider_id: str) -> Payout | None:
+        with closing(sqlite3.connect(self._path)) as conn:
+            rows = conn.execute(
+                "SELECT payload, revision FROM payouts WHERE json_extract(payload, ?) = ? LIMIT 2",
+                (json_path, provider_id),
+            ).fetchall()
+        return _decode_snapshot(*rows[0]) if len(rows) == 1 else None
+
     def save(self, payout: Payout) -> Payout:
         saved = replace(payout, revision=payout.revision + 1)
         fields = asdict(saved)
