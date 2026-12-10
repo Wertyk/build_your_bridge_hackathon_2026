@@ -475,16 +475,35 @@ def test_bank_failure_refunds_only_unspent_usdc(scenario, gaian, outcome):
     assert gateways.balance == D(2)
 
 
-def test_stellar_confirmed_can_wait_for_bank_processing(scenario):
+@pytest.mark.parametrize("status", ["processing", "verified"])
+def test_stellar_confirmed_can_wait_for_gaian(scenario, status):
     execute, _, gateways, _, events = scenario
     gateways.balance = D(10)
-    gateways.payout_status = GaianStatus.PROCESSING
+    gateways.payout_status = GaianStatus(status)
     payout = execute.run("payout")
     assert payout.state == S.GAIAN_VERIFIED
+    assert payout.outcome is None
     assert payout.stellar_status == StellarStatus.CONFIRMED
-    assert events[-1].gaian_status == GaianStatus.PROCESSING
+    assert payout.gaian_status == events[-1].gaian_status == gateways.payout_status
+    assert "prepare_remainder" not in gateways.logs
     gateways.status = replace(gateways.status, status=GaianStatus.COMPLETED)
     assert execute.run("payout").outcome == S.COMPLETED
+    assert gateways.logs.count("verify") == 1
+
+
+def test_verified_order_with_matching_hash_needs_no_second_verify(scenario):
+    execute, _, gateways, _, _ = scenario
+    gateways.balance = D(10)
+    for _ in range(7):
+        payout = execute.step("payout")
+    assert payout.state == S.SUBMITTED
+    gateways.status = OrderStatus(GaianStatus.VERIFIED, "payment-hash")
+
+    payout = execute.run("payout")
+
+    assert payout.state == S.GAIAN_VERIFIED
+    assert payout.gaian_status == GaianStatus.VERIFIED
+    assert "verify" not in gateways.logs
 
 
 def test_order_expires_before_signing(scenario):

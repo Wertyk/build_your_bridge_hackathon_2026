@@ -16,6 +16,9 @@ dependencies = [
     "uvicorn>=0.56.0",
 ]
 
+[project.scripts]
+countersign = "countersign.entrypoints.cli:app"
+
 [dependency-groups]
 dev = [
     "import-linter>=2.17",

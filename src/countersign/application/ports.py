@@ -15,7 +15,18 @@ from countersign.domain.payout import (
     Withdrawal,
     WithdrawalRef,
 )
+from countersign.domain.vop import BankDetails, Supplier
 from countersign.domain.xdr_guard import ExpectedPayment, GuardResult
+
+
+class PayeeLookup(Protocol):
+    def parse_qr(self, qr: str) -> tuple[str | None, BankDetails]:
+        """Return the beneficiary name and bank coordinates resolved by the provider."""
+        ...
+
+
+class SupplierRegistry(Protocol):
+    def list_suppliers(self) -> tuple[Supplier, ...]: ...
 
 
 class CustodyGateway(Protocol):

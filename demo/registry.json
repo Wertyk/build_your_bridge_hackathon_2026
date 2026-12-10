@@ -1,0 +1,17 @@
+{
+  "synthetic": true,
+  "suppliers": [
+    {
+      "name": "Maviren Portafeli",
+      "accounts": [{ "bank_bin": "970407", "account_number": "00123456" }]
+    },
+    {
+      "name": "Orvella Nuvant",
+      "accounts": [{ "bank_bin": "970422", "account_number": "00004567" }]
+    },
+    {
+      "name": "Talorin Vexala",
+      "accounts": [{ "bank_bin": "970436", "account_number": "00006789" }]
+    }
+  ]
+}

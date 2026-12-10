@@ -1,0 +1,14 @@
+{
+  "orderId": "2be1a99c-742e-472c-843b-fc6c093e946e",
+  "status": 1,
+  "statusLabel": "awaiting_deposit",
+  "chainId": 148,
+  "depositAddress": "GCE3JK7N6WXBDEHGL3NCNPWAW7CWKFTZRIBQG4BFPHXAS6WIST2PWRUD",
+  "tokenAddress": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+  "settlementAmount": "2.1313699",
+  "settlementAmountBaseUnits": "21313699",
+  "settlementCurrency": "USDC",
+  "encodedTransaction": "AAAAAgAAAAAafC0zYPwtS2XrFn3PjD99S/XAMklKXYfpVbViRD1tbgAAAGQAXfkwAAAAAgAAAAEAAAAAAAAAAAAAAABrGue4AAAAAQAAAAxmYzZjMDkzZTk0NmUAAAABAAAAAAAAAAEAAAAAibSr7fWuEZDmXtomvsC3xWUWeYoDA3Alee4JesiU9PsAAAABVVNEQwAAAABCPn0F8uyvv+wZKyFaPxvpau242OcCVKvjQT4CB95WsgAAAAABRTijAAAAAAAAAAA=",
+  "expiresAt": "2026-12-10T17:56:08.564Z",
+  "memo": "fc6c093e946e"
+}
