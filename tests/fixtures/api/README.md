@@ -12,7 +12,10 @@ The live Gaian sandbox lookups returned the same holder name, `TRAN MINH QUANG`,
 
 | API fields | Source |
 | --- | --- |
-| `vop.bankName`, `qr.bankBin`, `qr.account` | Recorded Gaian `beneficiaryName`, `bankBin`, and `accountNumber`. The HTTP mapping masks the BIN and account. |
+| `vop.bankName` | Recorded Gaian `beneficiaryName`. |
+| `qr.bankBin` | Public six-digit BIN from the QR and the recorded Gaian response. `VerifyPayee` checks that the two sources agree. |
+| `qr.account` | Account from the recorded Gaian response, checked against the QR and masked by the HTTP mapping. |
+| `vop.registeredAccounts` | Accounts for the matching supplier name in the synthetic demo registry, in registry order. Each entry shows the public BIN and a masked account. |
 | `amount`, `currency` | Countersign parses the saved `qrString`. The HTTP mapping formats the amount as a string with seven fractional digits. |
 | `vop.outcome`, `vop.requiredApprovals`, `vop.blocked`, `vop.similarity`, `vop.nameDiff` | Computed by `VerifyPayee` from the recorded lookup, the synthetic invoice name, and the synthetic registry. |
 | `invoiceHash` | Computed from the recorded QR as SHA-256 of its UTF-8 bytes, using the same input as the CLI. |

@@ -27,6 +27,19 @@ def test_generated_openapi_is_current():
     ), "OpenAPI is stale. Regenerate with python scripts/export_openapi.py"
 
 
+def test_openapi_documents_registered_accounts_and_public_bank_bin():
+    schemas = create_contract_app().openapi()["components"]["schemas"]
+    qr_fields = schemas["QrDetails"]["properties"]
+    assert qr_fields["bankBin"]["pattern"] == r"^[0-9]{6}$"
+    assert qr_fields["account"]["pattern"] == r"^••••( [!-~]{4})?$"
+
+    vop = schemas["VopResult"]
+    assert "registeredAccounts" in vop["required"]
+    registered_accounts = vop["properties"]["registeredAccounts"]
+    assert registered_accounts["type"] == "array"
+    assert registered_accounts["items"] == {"$ref": "#/components/schemas/QrDetails"}
+
+
 async def _request(method, path, headers=None):
     transport = httpx.ASGITransport(app=create_contract_app())
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

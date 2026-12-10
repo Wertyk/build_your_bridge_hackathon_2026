@@ -14,8 +14,12 @@ def _money(value: Decimal) -> str:
     return format(payout.amount(value), "f")
 
 
-def _mask_identifier(value: str) -> str:
-    return f"•••• {value[-4:]}" if len(value) > 4 else "••••"
+def _map_qr_details(details: domain_vop.BankDetails) -> dto.QrDetails:
+    account = details.account_number
+    return dto.QrDetails(
+        bank_bin=details.bank_bin,
+        account=f"•••• {account[-4:]}" if len(account) > 4 else "••••",
+    )
 
 
 def map_vop(result: domain_vop.VopResult) -> dto.VopResult:
@@ -26,6 +30,7 @@ def map_vop(result: domain_vop.VopResult) -> dto.VopResult:
         similarity=result.similarity,
         invoice_name=result.invoice_name,
         bank_name=result.bank_name,
+        registered_accounts=[_map_qr_details(details) for details in result.registered_accounts],
         name_diff=dto.NameDiff(
             invoice=[
                 dto.DiffSegment(kind=segment.kind, text=segment.text)
@@ -59,10 +64,7 @@ def map_invoice(
         currency=currency,
         amount=_money(amount),
         received_at=received_at,
-        qr=dto.QrDetails(
-            bank_bin=_mask_identifier(vop.bank_details.bank_bin),
-            account=_mask_identifier(vop.bank_details.account_number),
-        ),
+        qr=_map_qr_details(vop.bank_details),
         vop=map_vop(vop),
         injected_text=list(injected_text),
     )

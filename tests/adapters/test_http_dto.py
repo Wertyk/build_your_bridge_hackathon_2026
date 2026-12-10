@@ -54,6 +54,11 @@ def _verify(**overrides: object) -> vop.VopResult:
 def test_vop_maps_every_outcome(overrides, outcome, approvals, blocked):
     domain_result = _verify(**overrides)
     wire = map_vop(domain_result).model_dump(mode="json", by_alias=True)
+    registered_accounts = (
+        []
+        if outcome in {"NEW_PAYEE", "DUPLICATE_INVOICE"}
+        else [{"bankBin": "123456", "account": "•••• 9876"}]
+    )
 
     assert wire == {
         "outcome": outcome,
@@ -62,6 +67,7 @@ def test_vop_maps_every_outcome(overrides, outcome, approvals, blocked):
         "similarity": domain_result.similarity,
         "invoiceName": domain_result.invoice_name,
         "bankName": domain_result.bank_name,
+        "registeredAccounts": registered_accounts,
         "nameDiff": {
             side: [{"kind": segment.kind, "text": segment.text} for segment in segments]
             for side, segments in (
@@ -72,7 +78,7 @@ def test_vop_maps_every_outcome(overrides, outcome, approvals, blocked):
     }
 
 
-def test_invoice_uses_aliases_and_masks_qr_details():
+def test_invoice_uses_aliases_and_masks_qr_account():
     invoice = map_invoice(
         invoice_id="invoice-id",
         invoice_hash="invoice-hash",
@@ -93,7 +99,7 @@ def test_invoice_uses_aliases_and_masks_qr_details():
         "supplierName": "Example A",
         "currency": "VND",
         "amount": "1250.0000000",
-        "qr": {"bankBin": "•••• 3456", "account": "•••• 9876"},
+        "qr": {"bankBin": "123456", "account": "•••• 9876"},
         "receivedAt": "2026-12-10T12:00:00Z",
         "vop": map_vop(_verify()).model_dump(mode="json", by_alias=True),
         "injectedText": [{"page": 1, "text": "Unit test excerpt", "ignored": True}],
@@ -102,6 +108,17 @@ def test_invoice_uses_aliases_and_masks_qr_details():
         QrDetails(bank_bin="123456", account="9876")
     with pytest.raises(ValidationError):
         InjectedText(page=1, text="Unit test excerpt", ignored=False)
+
+
+def test_qr_details_preserve_leading_zero_in_bank_bin():
+    details = QrDetails(bank_bin="012345", account="•••• 9876")
+    assert details.model_dump(by_alias=True)["bankBin"] == "012345"
+
+
+@pytest.mark.parametrize("bank_bin", ["•••• 3456", "12345", "0123456", "1234ab", 123456])
+def test_qr_details_reject_invalid_bank_bin(bank_bin):
+    with pytest.raises(ValidationError, match="bank_bin"):
+        QrDetails(bank_bin=bank_bin, account="•••• 9876")
 
 
 def test_quote_maps_exact_decimal_amounts():

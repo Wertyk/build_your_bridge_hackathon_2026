@@ -65,6 +65,7 @@ class VopResult:
     invoice_name: str
     bank_name: str | None
     bank_details: BankDetails
+    registered_accounts: tuple[BankDetails, ...]
     outcome: VopOutcome
     required_approvals: int
     blocked: bool
@@ -91,30 +92,32 @@ def _assess(
     suppliers: Iterable[Supplier],
     invoice_hash: str,
     seen_invoice_hashes: AbstractSet[str],
-) -> tuple[VopOutcome, float | None]:
+) -> tuple[VopOutcome, float | None, tuple[BankDetails, ...]]:
     if invoice_hash in seen_invoice_hashes:
-        return VopOutcome.DUPLICATE_INVOICE, None
+        return VopOutcome.DUPLICATE_INVOICE, None, ()
 
     if not invoice:
-        return VopOutcome.NO_MATCH, None
+        return VopOutcome.NO_MATCH, None, ()
     registered = [supplier for supplier in suppliers if normalize_name(supplier.name) == invoice]
     if not registered:
         if not bank:
-            return VopOutcome.NO_MATCH, None
+            return VopOutcome.NO_MATCH, None, ()
         similarity = token_set_ratio(invoice, bank)
         if similarity >= _CLOSE_THRESHOLD:
-            return VopOutcome.NEW_PAYEE, similarity
-        return VopOutcome.NO_MATCH, similarity
-    if not any(bank_details in supplier.accounts for supplier in registered):
-        return VopOutcome.DETAILS_CHANGED, None
+            return VopOutcome.NEW_PAYEE, similarity, ()
+        return VopOutcome.NO_MATCH, similarity, ()
+
+    registered_accounts = tuple(account for supplier in registered for account in supplier.accounts)
+    if bank_details not in registered_accounts:
+        return VopOutcome.DETAILS_CHANGED, None, registered_accounts
 
     # The normalized invoice name here is also the normalized registry name.
     similarity = token_set_ratio(invoice, bank)
     if similarity >= _MATCH_THRESHOLD:
-        return VopOutcome.MATCH, similarity
+        return VopOutcome.MATCH, similarity, registered_accounts
     if similarity >= _CLOSE_THRESHOLD:
-        return VopOutcome.CLOSE, similarity
-    return VopOutcome.NO_MATCH, similarity
+        return VopOutcome.CLOSE, similarity, registered_accounts
+    return VopOutcome.NO_MATCH, similarity, registered_accounts
 
 
 def verify_payee(
@@ -135,7 +138,7 @@ def verify_payee(
     """
     invoice = normalize_name(invoice_name)
     bank = normalize_name(bank_name or "")
-    outcome, similarity = _assess(
+    outcome, similarity, registered_accounts = _assess(
         invoice, bank, bank_details, suppliers, invoice_hash, seen_invoice_hashes
     )
     approvals = _APPROVALS[outcome]
@@ -144,6 +147,7 @@ def verify_payee(
         invoice_name=invoice_name,
         bank_name=bank_name,
         bank_details=bank_details,
+        registered_accounts=registered_accounts,
         outcome=outcome,
         required_approvals=approvals,
         blocked=approvals == 0,
