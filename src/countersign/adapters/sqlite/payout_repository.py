@@ -1,0 +1,153 @@
+"""Persist immutable payout snapshots with unique intents and atomic revisions."""
+
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import asdict, replace
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from countersign.application.ports import PayoutConflict, VaultBusy
+from countersign.domain.payout import (
+    GaianStatus,
+    Order,
+    Payout,
+    PayoutRail,
+    PayoutState,
+    Quote,
+    SignedTransaction,
+    StellarStatus,
+    WithdrawalRef,
+)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS payouts (
+    id TEXT PRIMARY KEY,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    active_vault TEXT UNIQUE,
+    revision INTEGER NOT NULL,
+    payload TEXT NOT NULL
+)
+"""
+_INSERT = """
+INSERT INTO payouts (id, idempotency_key, active_vault, revision, payload)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(id) DO NOTHING
+ON CONFLICT(idempotency_key) DO NOTHING
+"""
+_UPDATE = """
+UPDATE payouts SET active_vault = ?, revision = ?, payload = ?
+WHERE id = ? AND idempotency_key = ? AND revision = ?
+"""
+
+
+def _encode_value(value: object) -> str:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    raise TypeError(f"Cannot persist {type(value).__name__}")
+
+
+def _decode_snapshot(payload: str, revision: int) -> Payout:
+    fields: dict[str, Any] = json.loads(payload)
+    started_at = fields.get("withdrawal_started_at")
+    if started_at is not None:
+        fields["withdrawal_started_at"] = datetime.fromisoformat(started_at)
+    if fields["rail"] is not None:
+        fields["rail"] = PayoutRail(**fields["rail"])
+    if fields["withdrawal_ref"] is not None:
+        fields["withdrawal_ref"] = WithdrawalRef(**fields["withdrawal_ref"])
+    if (quote := fields["quote"]) is not None:
+        quote["usdc_amount"] = Decimal(quote["usdc_amount"])
+        quote["fiat_amount"] = Decimal(quote["fiat_amount"])
+        quote["expires_at"] = datetime.fromisoformat(quote["expires_at"])
+        fields["quote"] = Quote(**quote)
+    if (order := fields["order"]) is not None:
+        order["settlement_amount"] = Decimal(order["settlement_amount"])
+        order["expires_at"] = datetime.fromisoformat(order["expires_at"])
+        order["status"] = GaianStatus(order["status"])
+        fields["order"] = Order(**order)
+    for name in ("payment", "remainder"):
+        if (signed := fields[name]) is not None:
+            if signed["expires_at"] is not None:
+                signed["expires_at"] = datetime.fromisoformat(signed["expires_at"])
+            fields[name] = SignedTransaction(**signed)
+    fields["fiat_amount"] = Decimal(fields["fiat_amount"])
+    fields["approved_ceiling"] = Decimal(fields["approved_ceiling"])
+    fields["state"] = PayoutState(fields["state"])
+    fields["stellar_status"] = StellarStatus(fields["stellar_status"])
+    fields["gaian_status"] = GaianStatus(fields["gaian_status"])
+    if fields["outcome"] is not None:
+        fields["outcome"] = PayoutState(fields["outcome"])
+    return Payout(**fields, revision=revision)
+
+
+class SQLitePayoutRepository:
+    """File-backed repository. Each operation has its own SQLite connection."""
+
+    def __init__(self, path: str | Path) -> None:
+        self._path = path
+        with closing(sqlite3.connect(self._path)) as conn:
+            conn.execute(_SCHEMA)
+
+    def get(self, payout_id: str) -> Payout | None:
+        with closing(sqlite3.connect(self._path)) as conn:
+            row = conn.execute(
+                "SELECT payload, revision FROM payouts WHERE id = ?", (payout_id,)
+            ).fetchone()
+        return _decode_snapshot(*row) if row is not None else None
+
+    def get_by_idempotency_key(self, idempotency_key: str) -> Payout | None:
+        with closing(sqlite3.connect(self._path)) as conn:
+            row = conn.execute(
+                "SELECT payload, revision FROM payouts WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+        return _decode_snapshot(*row) if row is not None else None
+
+    def list(self) -> list[Payout]:
+        with closing(sqlite3.connect(self._path)) as conn:
+            rows = conn.execute("SELECT payload, revision FROM payouts ORDER BY id").fetchall()
+        return [_decode_snapshot(*row) for row in rows]
+
+    def save(self, payout: Payout) -> Payout:
+        saved = replace(payout, revision=payout.revision + 1)
+        fields = asdict(saved)
+        del fields["revision"]
+        payload = json.dumps(fields, default=_encode_value, separators=(",", ":"))
+        try:
+            with closing(sqlite3.connect(self._path)) as conn, conn:
+                if payout.revision == 0:
+                    cursor = conn.execute(
+                        _INSERT,
+                        (
+                            saved.id,
+                            saved.idempotency_key,
+                            saved.active_vault,
+                            saved.revision,
+                            payload,
+                        ),
+                    )
+                else:
+                    cursor = conn.execute(
+                        _UPDATE,
+                        (
+                            saved.active_vault,
+                            saved.revision,
+                            payload,
+                            saved.id,
+                            saved.idempotency_key,
+                            payout.revision,
+                        ),
+                    )
+                if cursor.rowcount != 1:
+                    raise PayoutConflict(payout.id)
+        except sqlite3.IntegrityError as error:
+            # The INSERT handles ID/key conflicts explicitly; UPDATE leaves both columns intact.
+            if error.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
+                raise VaultBusy(saved.active_vault) from error
+            raise
+        return saved
