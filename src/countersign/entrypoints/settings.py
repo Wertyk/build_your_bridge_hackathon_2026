@@ -14,9 +14,11 @@ class Settings(BaseSettings):
     replay_speedup: float = Field(default=8, gt=0, allow_inf_nan=False)
     gaian_api_key: SecretStr | None = None
     gaian_secret: SecretStr | None = None
+    gaian_webhook_secret: SecretStr | None = None
     gaian_user_id: str | None = None
     fystack_api_key: SecretStr | None = None
     fystack_api_secret: SecretStr | None = None
+    fystack_webhook_public_key: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
     fystack_workspace_id: str | None = None
     fystack_wallet_id: str | None = None
     stellar_network: Literal["testnet"] = "testnet"

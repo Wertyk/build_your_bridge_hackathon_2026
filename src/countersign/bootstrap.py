@@ -31,6 +31,8 @@ from countersign.adapters.http.dto import ApiMeta, InjectedText
 from countersign.adapters.http.health import router as health_router
 from countersign.adapters.http.routes import ApiServices
 from countersign.adapters.http.sse import PayoutEventJournal, stops_polling
+from countersign.adapters.http.webhooks import WebhookServices
+from countersign.adapters.http.webhooks import router as webhook_router
 from countersign.adapters.llm.factory import build_invoice_field_extractor
 from countersign.adapters.qr import PdfImageQrDecoder
 from countersign.adapters.reflector import ReflectorFxOracle, ReflectorRpcError
@@ -48,8 +50,10 @@ from countersign.adapters.replay.recording import ReplayRecording
 from countersign.adapters.sqlite.batch_repository import SQLiteBatchRepository
 from countersign.adapters.sqlite.invoice_repository import SQLiteInvoiceRepository
 from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
+from countersign.adapters.sqlite.provider_event_store import SQLiteProviderEventStore
 from countersign.adapters.stellar import StellarClient
 from countersign.adapters.stellar.gateway import StellarLedgerGateway
+from countersign.application.apply_provider_event import ApplyProviderEvent
 from countersign.application.approve_batch import ApproveBatch
 from countersign.application.build_passport import BuildPaymentPassport
 from countersign.application.create_batch import CreateBatch
@@ -238,11 +242,17 @@ class PayoutPoller:
         self._execute = execute
         self._interval = interval
         self._stopping = asyncio.Event()
-        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._tasks: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
 
     def schedule(self, payout_id: str) -> None:
-        if not self._stopping.is_set() and payout_id not in self._tasks:
-            self._tasks[payout_id] = asyncio.create_task(self._poll(payout_id))
+        if self._stopping.is_set():
+            return
+        if scheduled := self._tasks.get(payout_id):
+            _, wake = scheduled
+            wake.set()
+            return
+        wake = asyncio.Event()
+        self._tasks[payout_id] = (asyncio.create_task(self._poll(payout_id, wake)), wake)
 
     async def resume(self, batches: BatchRepository) -> None:
         for payout in await run_in_threadpool(self._payouts.list):
@@ -251,12 +261,17 @@ class PayoutPoller:
 
     async def close(self) -> None:
         self._stopping.set()
-        await asyncio.gather(*self._tasks.values())
+        tasks = []
+        for task, wake in self._tasks.values():
+            wake.set()
+            tasks.append(task)
+        await asyncio.gather(*tasks)
 
-    async def _poll(self, payout_id: str) -> None:
+    async def _poll(self, payout_id: str, wake: asyncio.Event) -> None:
         delay = self._interval
         try:
             while not self._stopping.is_set():
+                wake.clear()
                 try:
                     snapshot = await run_in_threadpool(self._payouts.get, payout_id)
                     if snapshot is None or stops_polling(snapshot.state):
@@ -272,7 +287,7 @@ class PayoutPoller:
                     delay = min(delay * 2, 30 * 60)
 
                 try:
-                    await asyncio.wait_for(self._stopping.wait(), timeout=delay)
+                    await asyncio.wait_for(wake.wait(), timeout=delay)
                 except TimeoutError:
                     pass
         finally:
@@ -490,6 +505,23 @@ def build_app(settings: Settings | None = None) -> FastAPI:
                 create_batch=create_batch,
                 schedule_payout=poller.schedule if poller else None,
             )
+            app.state.webhook_services = None
+            if poller is not None and (
+                settings.gaian_webhook_secret or settings.fystack_webhook_public_key
+            ):
+                loop = asyncio.get_running_loop()
+                schedule = poller.schedule
+
+                def schedule_from_worker(payout_id: str) -> None:
+                    loop.call_soon_threadsafe(schedule, payout_id)
+
+                event_store = SQLiteProviderEventStore(settings.db_path)
+                app.state.webhook_services = WebhookServices(
+                    ApplyProviderEvent(payouts, event_store, schedule_from_worker),
+                    clock,
+                    settings.gaian_webhook_secret,
+                    settings.fystack_webhook_public_key,
+                )
             try:
                 if poller is not None:
                     await poller.resume(batches)
@@ -497,6 +529,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
             finally:
                 if poller is not None:
                     await poller.close()
+                del app.state.webhook_services
                 del app.state.api_services
 
     app = create_contract_app(
@@ -511,5 +544,6 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     if recording is None and (tokens := settings.operator_tokens):
         app.state.operator_tokens = OperatorTokens(tokens.get_secret_value())
     app.include_router(health_router)
+    app.include_router(webhook_router)
     mount_web_app(app)
     return app
