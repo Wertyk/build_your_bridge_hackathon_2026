@@ -1,0 +1,233 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import App from '@/App'
+import type { CountersignApi } from '@/data/api'
+import { fixturesApi } from '@/data/fixtures'
+import type { PayoutEvent } from '@/data/types'
+import { ApiContext } from '@/data/useApi'
+import { createPayoutTimeFormatter } from '@/features/payout/model'
+
+const recordedId = '1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47'
+const recorded: PayoutEvent[] = []
+fixturesApi.subscribePayout(recordedId, (event) => recorded.push(event))()
+
+function renderPayout(api: CountersignApi = fixturesApi, id = recordedId) {
+  window.history.replaceState(null, '', `/app/payouts/${encodeURIComponent(id)}`)
+  return render(<ApiContext.Provider value={api}><App /></ApiContext.Provider>)
+}
+
+function stageRows() {
+  return within(screen.getByRole('list', { name: 'Payout stages' })).getAllByRole('listitem')
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/app/')
+})
+
+describe('Payout timeline at /app/payouts/:id', () => {
+  it('formats timestamps in English with a 24-hour clock and the selected time zone', () => {
+    const at = new Date(recorded[0].at)
+    const utc = createPayoutTimeFormatter('UTC')
+    expect(utc.format(at)).toBe('Dec 10, 18:31:07 UTC')
+    expect(createPayoutTimeFormatter('Europe/Moscow').format(at)).toBe('Dec 10, 21:31:07 GMT+3')
+    expect(utc.format(new Date('2026-01-03T00:02:03Z'))).toBe('Jan 3, 00:02:03 UTC')
+  })
+
+  it('marks Batches as the current navigation item on a payout', () => {
+    renderPayout()
+    const navigation = within(screen.getByRole('navigation', { name: 'Main navigation' }))
+
+    const batches = navigation.getByRole('link', { name: 'Batches' })
+    expect(batches).toHaveAttribute('aria-current', 'page')
+    expect(batches).toHaveAttribute('data-active')
+    for (const name of ['Inbox', 'Passports']) {
+      expect(navigation.getByRole('link', { name })).not.toHaveAttribute('aria-current')
+      expect(navigation.getByRole('link', { name })).not.toHaveAttribute('data-active')
+    }
+  })
+
+  it('renders all 11 recorded events in arrival order, with separate settlement statuses', () => {
+    renderPayout()
+
+    expect(screen.getByRole('heading', { name: 'Payout timeline', level: 1 })).toBeVisible()
+    expect(screen.getByText('Recorded payout · read-only')).toBeVisible()
+    const stages = stageRows()
+    expect(stages.map((stage) => within(stage).getByRole('heading').textContent)).toEqual([
+      'Treasury withdrawal requested (Fystack)',
+      'Payout vault funded',
+      'Gaian quote',
+      'Gaian order created',
+      'XDR checked',
+      'Signed by the vault',
+      'Sent to Stellar',
+      'Confirmed on Stellar',
+      'Gaian verified the deposit',
+      'Paid to the bank account',
+      'Unused USDC returned to the treasury',
+    ])
+    expect(screen.queryByText('Confirmed by Stellar')).not.toBeInTheDocument()
+    expect(stages.map((stage) => stage.querySelector('time')?.dateTime)).toEqual(recorded.map(({ at }) => at))
+    expect(stages.at(-1)).toHaveAttribute('aria-current', 'step')
+    const statuses = within(screen.getByRole('region', { name: 'Settlement statuses' }))
+    expect(statuses.getByText('Stellar')).toBeVisible()
+    expect(statuses.getByText('Confirmed')).toBeVisible()
+    expect(statuses.getByText('Gaian payout')).toBeVisible()
+    expect(statuses.getByText('Completed')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open payment passport' })).toHaveAttribute('href', `/app/passports/${recordedId}`)
+  })
+
+  it('shows recorded hashes and order IDs, and keeps check values behind Details', () => {
+    renderPayout()
+
+    const stages = stageRows()
+    for (const [index, { txHash, orderId }] of recorded.entries()) {
+      const stage = within(stages[index])
+      if (txHash) {
+        const tx = stage.getByRole('link', { name: /view transaction/i })
+        expect(tx).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/tx/${txHash}`)
+        expect(tx).toHaveAttribute('target', '_blank')
+        expect(tx).toHaveAttribute('rel', 'noreferrer')
+        expect(tx).not.toHaveTextContent(txHash)
+      }
+      if (orderId) expect(stage.getByText(orderId)).toBeVisible()
+    }
+
+    const xdr = within(stages[4])
+    const checks = recorded[4].xdrChecks!
+    expect(xdr.getAllByText('passed')).toHaveLength(10)
+    expect(xdr.getAllByRole('term').map((term) => term.textContent)).toEqual([
+      'Network is the expected Stellar network',
+      'Exactly one operation',
+      'Operation is a payment',
+      'Paid from the payout vault',
+      'Paid to the Gaian deposit address from the order',
+      'Asset is USDC from the expected issuer',
+      'Amount equals the order amount',
+      'Memo is text',
+      'Memo equals the order memo',
+      'Expires no later than the order',
+    ])
+    for (const { name } of checks) expect(xdr.queryByText(name)).not.toBeInTheDocument()
+    const destination = checks.find(({ name }) => name === 'destination')!
+    expect(xdr.queryByText(String(destination.actual))).not.toBeInTheDocument()
+
+    const details = xdr.getByRole('button', { name: 'Details' })
+    fireEvent.click(details)
+    expect(details).toHaveAttribute('aria-expanded', 'true')
+    for (const { name } of checks) expect(xdr.getByText(name)).toHaveClass('font-mono')
+    expect(xdr.getAllByText(String(destination.actual))).toHaveLength(2)
+    expect(xdr.getAllByText('Expected')).toHaveLength(10)
+    expect(xdr.getAllByText('Actual')).toHaveLength(10)
+    fireEvent.click(details)
+    expect(details).toHaveAttribute('aria-expanded', 'false')
+    expect(xdr.queryByText(String(destination.actual))).not.toBeInTheDocument()
+  })
+
+  it('falls back to the source name for an unknown XDR check', () => {
+    const event = recorded[4]
+    renderPayout({
+      ...fixturesApi,
+      subscribePayout(_id, onEvent) {
+        onEvent({ ...event, xdrChecks: [{ ...event.xdrChecks![0], name: 'future_check' }] })
+        return () => {}
+      },
+    })
+
+    const checks = within(screen.getByRole('region', { name: 'XDR guard checklist' }))
+    expect(checks.getByRole('term')).toHaveTextContent('future_check')
+    expect(checks.getByText('passed')).toBeVisible()
+  })
+
+  it('updates Stellar and Gaian independently and links the passport on completion', () => {
+    let send!: (event: PayoutEvent) => void
+    renderPayout({
+      ...fixturesApi,
+      subscribePayout(_id, onEvent) {
+        send = onEvent
+        return () => {}
+      },
+    })
+
+    act(() => send(recorded[7]))
+    const statuses = within(screen.getByRole('region', { name: 'Settlement statuses' }))
+    expect(statuses.getByText('Confirmed')).toBeVisible()
+    expect(statuses.getByText('Awaiting deposit')).toBeVisible()
+    expect(stageRows().slice(1).every((stage) => stage.querySelector('time') === null)).toBe(true)
+    expect(screen.queryByRole('link', { name: 'Open payment passport' })).not.toBeInTheDocument()
+
+    act(() => send(recorded[9]))
+    expect(statuses.getByText('Confirmed')).toBeVisible()
+    expect(statuses.getByText('Completed')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open payment passport' })).toBeVisible()
+  })
+
+  it('keeps events through a subscription retry, deduplicates replay and unsubscribes', async () => {
+    const unsubscribe = vi.fn()
+    let firstEvent!: (event: PayoutEvent) => void
+    const subscribePayout = vi.fn<CountersignApi['subscribePayout']>()
+      .mockImplementationOnce((_id, onEvent) => {
+        firstEvent = onEvent
+        return unsubscribe
+      })
+      .mockImplementationOnce(() => { throw new Error('test transport error') })
+      .mockImplementation((_id, onEvent) => {
+        for (const event of recorded) onEvent(event)
+        return unsubscribe
+      })
+    const { unmount } = renderPayout({ ...fixturesApi, subscribePayout })
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for payout events')
+    expect(stageRows().every((row) => row.querySelector('time') === null)).toBe(true)
+
+    act(() => {
+      firstEvent(recorded[1])
+      firstEvent(recorded[0])
+    })
+    expect(stageRows()[0].querySelector('time')).toHaveAttribute('datetime', recorded[1].at)
+    expect(stageRows()[1]).toHaveAttribute('aria-current', 'step')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not connect to payout updates')
+    expect(stageRows()[1]).toHaveAttribute('aria-current', 'step')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(stageRows().map((row) => row.querySelector('time')?.dateTime)).toEqual([
+      recorded[1].at, recorded[0].at, ...recorded.slice(2).map(({ at }) => at),
+    ])
+    expect(subscribePayout.mock.calls.map(([id]) => id)).toEqual([recordedId, recordedId, recordedId])
+
+    act(() => firstEvent({ ...recorded[0], step: 'failed', message: 'Late event from closed connection' }))
+    expect(screen.queryByText('Late event from closed connection')).not.toBeInTheDocument()
+    unmount()
+    expect(unsubscribe).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['failed', 'expired'] as const)('shows a %s event with its message and stops the pending path', (step) => {
+    const failed: PayoutEvent = {
+      ...recorded[3], step, gaianStatus: step, message: 'Test fixture: Gaian order did not settle',
+    }
+    renderPayout({
+      ...fixturesApi,
+      subscribePayout(_id, onEvent) {
+        onEvent(recorded[3])
+        onEvent(failed)
+        return () => {}
+      },
+    })
+
+    const [order, stopped] = stageRows()
+    expect(order).toHaveTextContent('Gaian order created')
+    expect(stopped).toHaveAttribute('aria-current', 'step')
+    expect(stopped).toHaveTextContent(failed.message!)
+    expect(stopped).toHaveTextContent('Gaian order created')
+    expect(stageRows()).toHaveLength(2)
+    expect(screen.queryByRole('link', { name: 'Open payment passport' })).not.toBeInTheDocument()
+  })
+
+  it('shows the empty state when the recorded adapter has no events for the payout', async () => {
+    renderPayout(fixturesApi, 'unknown/payout')
+    expect(await screen.findByText('No payout events were recorded for this payout.')).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('list', { name: 'Payout stages' })).not.toBeInTheDocument()
+  })
+})

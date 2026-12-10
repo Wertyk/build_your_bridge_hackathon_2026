@@ -3,7 +3,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { BatchApproval } from '@/features/approve/components/BatchApproval'
-import { useInboxBatch, type InboxRow } from '../hooks/useInbox'
+import type { InboxRow, useInboxBatch } from '../hooks/useInbox'
 
 const tableLayout = 'max-md:block md:table-fixed md:[&_td]:py-0'
 const rowLayout = 'max-md:grid max-md:grid-cols-[1.25rem_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-1.5 max-md:px-3 max-md:py-3 md:h-10'
@@ -34,8 +34,7 @@ type InboxTableProps = {
   onSelect: (id: string) => void
 }
 
-export function InboxTable(props: InboxTableProps) {
-  const batch = useInboxBatch(props.rows)
+export function InboxTable({ batch, ...props }: InboxTableProps & { batch: ReturnType<typeof useInboxBatch> }) {
   return (
     <div className="min-w-0">
       <BatchApproval approval={batch.approval} />

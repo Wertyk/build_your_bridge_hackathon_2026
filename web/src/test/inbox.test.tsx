@@ -61,6 +61,14 @@ describe('useInbox', () => {
 })
 
 describe('Inbox at /app/', () => {
+  it('keeps Inbox current on the standalone invoice page', async () => {
+    window.history.replaceState(null, '', '/app/invoices/details_changed')
+    renderInbox()
+
+    expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page')
+  })
+
   it('shows recorded amounts, check badges and approval requirements', async () => {
     renderInbox()
 

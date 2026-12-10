@@ -30,6 +30,22 @@ afterEach(() => {
 })
 
 describe('Batch approval at /app/', () => {
+  it('marks Batches as current only while batch approval is open', async () => {
+    const user = userEvent.setup()
+    renderInbox(fixturesApi)
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' })
+    const active = () => nav.querySelector('[aria-current="page"]')
+    expect(active()).toHaveTextContent('Inbox')
+
+    await user.click(await matchCheckbox())
+    await user.click(openButton())
+    const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
+    expect(active()).toHaveTextContent('Batches')
+
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(active()).toHaveTextContent('Inbox')
+  })
+
   it('only submits selected eligible invoices and keeps verdict selection independent', async () => {
     const createBatch = vi.fn(fixturesApi.createBatch)
     const user = userEvent.setup()
