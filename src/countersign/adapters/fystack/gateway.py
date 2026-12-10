@@ -2,6 +2,8 @@
 
 import re
 from decimal import Decimal
+from typing import cast
+from uuid import UUID
 
 from countersign.domain.payout import PolicyDenied, Withdrawal, WithdrawalRef, WithdrawalStatus
 
@@ -31,6 +33,10 @@ class FystackCustodyGateway:
         if destination != self._vault_address:
             raise PolicyDenied("Treasury withdrawals must go to the payout vault")
         try:
+            UUID(idempotency_key)
+        except ValueError:
+            raise ValueError("Fystack withdrawal idempotency key must be a UUID") from None
+        try:
             response = self._client.request_withdrawal(
                 self._wallet_id,
                 asset_id=_STELLAR_TESTNET_USDC,
@@ -42,18 +48,28 @@ class FystackCustodyGateway:
             if error.status == 403:
                 raise PolicyDenied("Fystack policy denied the withdrawal") from None
             raise
-        self._check_scope(response)
-        return WithdrawalRef(response["id"])
+        withdrawal_data = response.get("withdrawal", response)
+        if not isinstance(withdrawal_data, dict):
+            raise TypeError("Fystack returned an invalid withdrawal response")
+        withdrawal = cast(ProviderWithdrawal, withdrawal_data)
+        self._check_scope(withdrawal)
+        return WithdrawalRef(withdrawal["id"])
 
     def withdrawal_status(self, ref: WithdrawalRef) -> Withdrawal:
         response = self._client.get_withdrawal_status(self._wallet_id, ref.id)
         self._check_scope(response)
         if response["id"] != ref.id:
             raise ValueError("Fystack returned a different withdrawal ID")
+        raw_status = response.get("status")
+        try:
+            status = WithdrawalStatus(raw_status)
+        except ValueError:
+            name = repr(raw_status) if isinstance(raw_status, str) else "<missing or invalid>"
+            raise ValueError(f"Fystack returned an unknown withdrawal status {name}") from None
         tx = response.get("transaction")
         tx_hash = tx.get("tx_hash") if tx else None
         if tx_hash:
             tx_hash = tx_hash.lower().removeprefix("0x")
             if re.fullmatch(r"[0-9a-f]{64}", tx_hash) is None:
                 raise ValueError("Fystack returned an invalid Stellar transaction hash")
-        return Withdrawal(status=WithdrawalStatus(response["status"]), tx_hash=tx_hash)
+        return Withdrawal(status=status, tx_hash=tx_hash)

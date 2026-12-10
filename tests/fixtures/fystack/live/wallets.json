@@ -1,0 +1,14 @@
+[
+  {
+    "id": "0ee555d8-80f4-4b5d-9bdc-042358fde672",
+    "name": "Countersign treasury",
+    "role": "proposer",
+    "wallet_type": "mpc",
+    "is_cosign": false,
+    "has_mobile_cosigner": false,
+    "value_usd": "0",
+    "top_assets": [],
+    "wallet_purpose": "general",
+    "disabled": false
+  }
+]
