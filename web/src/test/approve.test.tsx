@@ -1,0 +1,225 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import App from '@/App'
+import type { CountersignApi } from '@/data/api'
+import { fixturesApi } from '@/data/fixtures'
+import { ApiContext } from '@/data/useApi'
+
+function renderInbox(api: CountersignApi) {
+  return render(<ApiContext.Provider value={api}><App /></ApiContext.Provider>)
+}
+
+const openButton = () => screen.getByRole('button', { name: 'Approve batch' })
+const matchCheckbox = () => screen.findByRole('checkbox', { name: 'Include INV-2026-0412 in batch' })
+
+async function openBatch(api: CountersignApi) {
+  renderInbox(api)
+  fireEvent.click(await matchCheckbox())
+  fireEvent.click(openButton())
+  return within(await screen.findByRole('dialog', { name: 'Approve batch' }))
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/app/')
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('Batch approval at /app/', () => {
+  it('only submits selected eligible invoices and keeps verdict selection independent', async () => {
+    const createBatch = vi.fn(fixturesApi.createBatch)
+    const user = userEvent.setup()
+    renderInbox({ ...fixturesApi, createBatch })
+
+    const checkbox = await matchCheckbox()
+    const blockedRow = screen.getByRole('row', { name: /Details changed/ })
+    const blocked = within(blockedRow).getByRole('checkbox')
+    expect(openButton()).toBeDisabled()
+    expect(blocked).toBeDisabled()
+    await user.click(blocked)
+    expect(openButton()).toBeDisabled()
+
+    await user.click(checkbox)
+    expect(checkbox).toBeChecked()
+    expect(within(blockedRow).getByRole('button')).toHaveAttribute('aria-current', 'true')
+    await user.click(openButton())
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
+    expect(createBatch).toHaveBeenCalledExactlyOnceWith(['match'])
+    expect(await dialog.findByText('INV-2026-0412')).toBeInTheDocument()
+    expect(dialog.getByText('Tran Minh Quang')).toBeInTheDocument()
+    expect(dialog.getAllByText('2,450,000 VND')).toHaveLength(2)
+    expect(dialog.getByText('0 of 1')).toBeInTheDocument()
+    expect(dialog.getByText('100.00 USDC')).toBeInTheDocument()
+    expect(dialog.getByText('95.84 USDC')).toBeInTheDocument()
+  })
+
+  it('counts down from the recorded deadline and explains an expired quote', async () => {
+    const batch = await fixturesApi.getBatch('batch-match')
+    const expiresAt = Date.parse(batch.quote!.expiresAt)
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(expiresAt - 120_000)
+
+    renderInbox({ ...fixturesApi })
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include INV-2026-0412 in batch' }))
+    await act(async () => fireEvent.click(openButton()))
+    const dialog = within(screen.getByRole('dialog'))
+
+    expect(dialog.getByText('2:00')).toBeInTheDocument()
+    expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '120')
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(dialog.getByText('1:59')).toBeInTheDocument()
+    act(() => vi.advanceTimersByTime(119_000))
+    expect(dialog.getByText(/Quote expired.*fresh quote is taken after the vault is funded/)).toBeInTheDocument()
+    expect(dialog.queryByRole('alert')).toBeNull()
+    expect(dialog.getByRole('button', { name: 'Approve' })).toBeEnabled()
+  })
+
+  it('requires reapproval if a refreshed quote exceeds the exact USDC ceiling', async () => {
+    const batch = await fixturesApi.getBatch('batch-match')
+    const approveBatch = vi.fn<CountersignApi['approveBatch']>().mockResolvedValue({
+      ...batch,
+      quote: { ...batch.quote!, usdcAmount: '100.0000001' },
+    })
+    const dialog = await openBatch({ ...fixturesApi, approveBatch })
+
+    await userEvent.click(await dialog.findByRole('button', { name: 'Approve' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'The quote is above the approved ceiling. The batch goes back for approval.',
+    )
+    expect(dialog.getByText('100.0000000 USDC')).toBeInTheDocument()
+    expect(dialog.getByText('100.0000001 USDC')).toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(approveBatch).toHaveBeenCalledOnce()
+  })
+
+  it('blocks approval when the batch opens above the ceiling', async () => {
+    const batch = await fixturesApi.getBatch('batch-match')
+    const createBatch = vi.fn<CountersignApi['createBatch']>().mockResolvedValue({
+      ...batch,
+      quote: { ...batch.quote!, usdcAmount: '101.0000000' },
+    })
+    const approveBatch = vi.fn(fixturesApi.approveBatch)
+    const dialog = await openBatch({ ...fixturesApi, createBatch, approveBatch })
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('goes back for approval')
+    const approve = dialog.getByRole('button', { name: 'Approve' })
+    expect(approve).toBeDisabled()
+    fireEvent.click(approve)
+    expect(approveBatch).not.toHaveBeenCalled()
+  })
+
+  it('ignores repeated submits while pending and renders the returned countersignature', async () => {
+    const batch = await fixturesApi.getBatch('batch-match')
+    const at = batch.quote!.expiresAt
+    let finish!: (value: typeof batch) => void
+    const approveBatch = vi.fn<CountersignApi['approveBatch']>(
+      () => new Promise((resolve) => { finish = resolve }),
+    )
+    const dialog = await openBatch({ ...fixturesApi, approveBatch })
+
+    const approve = await dialog.findByRole('button', { name: 'Approve' })
+    act(() => {
+      approve.click()
+      approve.click()
+    })
+    expect(approveBatch).toHaveBeenCalledExactlyOnceWith(batch.id)
+    expect(dialog.getByRole('status')).toHaveTextContent('Recording approval')
+    expect(approve).toBeDisabled()
+
+    await act(async () => finish({ ...batch, status: 'approved', approvals: [{ approver: 'Treasurer', at }] }))
+    expect(dialog.getByText('1 of 1')).toBeInTheDocument()
+    expect(dialog.getByText('Treasurer')).toBeInTheDocument()
+    expect(dialog.getByText(/UTC/)).toHaveAttribute('datetime', at)
+    expect(dialog.getByRole('status')).toHaveTextContent('Batch approved')
+  })
+
+  it('shows a friendly approval error and lets the user retry the same batch', async () => {
+    const batch = await fixturesApi.getBatch('batch-match')
+    const approveBatch = vi.fn<CountersignApi['approveBatch']>()
+      .mockRejectedValueOnce(new Error('raw response body'))
+      .mockResolvedValueOnce({
+        ...batch,
+        status: 'approved',
+        approvals: [{ approver: 'Treasurer', at: batch.quote!.expiresAt }],
+      })
+    const dialog = await openBatch({ ...fixturesApi, approveBatch })
+    const user = userEvent.setup()
+    await user.click(await dialog.findByRole('button', { name: 'Approve' }))
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('We could not record your approval.')
+    expect(dialog.queryByText('raw response body')).toBeNull()
+    await user.click(dialog.getByRole('button', { name: 'Try again' }))
+    expect(await dialog.findByText('1 of 1')).toBeInTheDocument()
+    expect(approveBatch.mock.calls).toEqual([[batch.id], [batch.id]])
+  })
+
+  it.each(['CLOSE', 'NEW_PAYEE'] as const)(
+    'uses the returned two-person quorum for %s and waits for the second signature',
+    async (outcome) => {
+      const batch = await fixturesApi.getBatch('batch-match')
+      const at = batch.quote!.expiresAt
+      const multi = { ...batch, requiredApprovals: 2, invoiceIds: ['match', 'new_payee'] }
+      const listInvoices = async () => (await fixturesApi.listInvoices()).map((invoice) => (
+        invoice.id === 'new_payee' ? { ...invoice, vop: { ...invoice.vop, outcome } } : invoice
+      ))
+      const createBatch = vi.fn<CountersignApi['createBatch']>().mockResolvedValue(multi)
+      const approveBatch = vi.fn<CountersignApi['approveBatch']>().mockResolvedValue({
+        ...multi, approvals: [{ approver: 'Treasurer', at }],
+      })
+      renderInbox({ ...fixturesApi, listInvoices, createBatch, approveBatch })
+      const user = userEvent.setup()
+      await user.click(await matchCheckbox())
+      await user.click(await screen.findByRole('checkbox', { name: 'Include INV-2026-0418 in batch' }))
+      await user.click(openButton())
+
+      expect(createBatch).toHaveBeenCalledExactlyOnceWith(['match', 'new_payee'])
+      const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
+      expect(await dialog.findByText('0 of 2')).toBeInTheDocument()
+      expect(dialog.getByText('INV-2026-0412')).toBeInTheDocument()
+      expect(dialog.getByText('INV-2026-0418')).toBeInTheDocument()
+      await user.click(dialog.getByRole('button', { name: 'Approve' }))
+      expect(await dialog.findByText('1 of 2')).toBeInTheDocument()
+      expect(dialog.getByRole('status')).toHaveTextContent('Waiting for another approver')
+      expect(approveBatch).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('shows named loading and allows recovery from a creation error', async () => {
+    const batch = await fixturesApi.getBatch('batch-match')
+    let fail!: (error: Error) => void
+    const createBatch = vi.fn<CountersignApi['createBatch']>()
+      .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+      .mockResolvedValueOnce(batch)
+    const dialog = await openBatch({ ...fixturesApi, createBatch })
+
+    expect(dialog.getByRole('status')).toHaveTextContent('Preparing batch')
+    await act(async () => fail(new Error('raw response body')))
+    expect(dialog.getByRole('alert')).toHaveTextContent('We could not create the batch.')
+    await userEvent.click(dialog.getByRole('button', { name: 'Try again' }))
+    expect(await dialog.findByText('0 of 1')).toBeInTheDocument()
+    expect(createBatch.mock.calls).toEqual([[['match']], [['match']]])
+  })
+
+  it('labels recorded data and offers a way back when no recorded batch matches', async () => {
+    renderInbox(fixturesApi)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Include INV-2026-0418 in batch' }))
+    await user.click(openButton())
+    const dialog = within(await screen.findByRole('dialog'))
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('No recorded batch matches these invoices.')
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Include INV-2026-0418 in batch' }))
+    await user.click(await matchCheckbox())
+    await user.click(openButton())
+    const recorded = within(await screen.findByRole('dialog'))
+    expect(await recorded.findByText('Recorded batch · read-only')).toBeInTheDocument()
+    expect(recorded.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  })
+})

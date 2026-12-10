@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { CountersignApi } from '@/data/api'
 import type { Invoice } from '@/data/types'
 import { useApi } from '@/data/useApi'
+import { useApproveBatch } from '@/features/approve/hooks/useApproveBatch'
 import { formatMoney } from '@/lib/money'
 import type { VopOutcome } from '@/lib/outcomes'
 
@@ -13,6 +14,7 @@ export type InboxRow = {
   amount: string
   outcome: VopOutcome
   approvals: string
+  blocked: boolean
 }
 
 type InboxResult =
@@ -31,6 +33,7 @@ function toInboxResult(invoices: Invoice[]): InboxResult {
     supplier: supplierName,
     amount: formatMoney(amount, currency),
     outcome: vop.outcome,
+    blocked: vop.blocked,
     approvals: vop.blocked
       ? 'Blocked'
       : vop.requiredApprovals === 1
@@ -89,4 +92,24 @@ export function useInbox() {
 
   const requested = inbox.rows.find((row) => row.id === invoiceParam)
   return { status: 'ready', rows: inbox.rows, selectedId: requested?.id ?? inbox.defaultId, selectInvoice } as const
+}
+
+export function useInboxBatch(rows: InboxRow[]) {
+  const [checked, setChecked] = useState<Set<string>>(() => new Set())
+  const eligible = rows.filter((row) => !row.blocked)
+  const selectedIds = eligible.filter(({ id }) => checked.has(id)).map(({ id }) => id)
+  const approval = useApproveBatch(rows, selectedIds)
+
+  function setIncluded(id: string, included: boolean) {
+    if (!eligible.some((row) => row.id === id)) return
+
+    setChecked((previous) => {
+      const next = new Set(previous)
+      if (included) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  return { selectedIds, setIncluded, approval }
 }
