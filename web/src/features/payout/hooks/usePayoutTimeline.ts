@@ -5,52 +5,65 @@ import type { PayoutEvent } from '@/data/types'
 import { useApi } from '@/data/useApi'
 import { payoutEventKey, presentTimeline } from '../model'
 
+export type PayoutConnection = 'loading' | 'receiving' | 'retrying' | 'ended' | 'empty' | 'error'
+
 export function usePayoutTimeline(payoutId: string) {
   const api = useApi()
+  // Label only; the replay mode from /api/meta replaces this check in TASK-34.
   const recorded = api === fixturesApi
   const [events, setEvents] = useState<PayoutEvent[]>([])
   const [attempt, setAttempt] = useState(0)
-  const [connection, setConnection] = useState<'loading' | 'receiving' | 'empty' | 'error'>('loading')
+  const [connection, setConnection] = useState<PayoutConnection>('loading')
 
   useEffect(() => {
     let active = true
     let received = false
-    let outcome: 'empty' | 'error' | undefined
+    let failed = false
     let unsubscribe: (() => void) | undefined
-    try {
-      unsubscribe = api.subscribePayout(payoutId, (event) => {
-        if (!active || outcome === 'error' || event.payoutId !== payoutId) return
-
-        received = true
-        setConnection('receiving')
-        setEvents((current) => {
-          const key = payoutEventKey(event)
-          return current.some((previous) => payoutEventKey(previous) === key) ? current : [...current, event]
-        })
-      })
-      // The recorded adapter emits its entire replay synchronously.
-      if (recorded && !received) outcome = 'empty'
-    } catch {
-      outcome = 'error'
-    }
-    if (outcome) {
-      const state = outcome
+    // Adapters may signal while subscribing; the end and error states land after the effect.
+    const settle = (state: PayoutConnection) => {
       queueMicrotask(() => {
         if (active) setConnection(state)
       })
+    }
+    try {
+      unsubscribe = api.subscribePayout(
+        payoutId,
+        (event) => {
+          if (!active || failed || event.payoutId !== payoutId) return
+
+          received = true
+          setConnection('receiving')
+          setEvents((current) => {
+            const key = payoutEventKey(event)
+            return current.some((previous) => payoutEventKey(previous) === key) ? current : [...current, event]
+          })
+        },
+        {
+          onEnd: () => settle(received ? 'ended' : 'empty'),
+          onError: ({ retrying }) => settle(retrying ? 'retrying' : 'error'),
+        },
+      )
+    } catch {
+      failed = true
+      settle('error')
     }
     return () => {
       active = false
       unsubscribe?.()
     }
-  }, [api, payoutId, attempt, recorded])
+  }, [api, payoutId, attempt])
 
   const timeline = presentTimeline(events)
+  const finished = connection === 'ended' || connection === 'empty'
   return {
     ...timeline,
     recorded,
     connection,
-    canReconnect: connection === 'error' || (!recorded && !timeline.stopped && !timeline.hasPassport),
+    canReconnect:
+      connection === 'error' ||
+      connection === 'retrying' ||
+      (!finished && !timeline.stopped && !timeline.hasPassport),
     reconnect() {
       setConnection('loading')
       setAttempt((previous) => previous + 1)

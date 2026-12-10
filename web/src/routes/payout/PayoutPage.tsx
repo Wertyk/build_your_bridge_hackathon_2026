@@ -45,6 +45,12 @@ export function PayoutPage({ payoutId }: { payoutId: string }) {
             No payout events were recorded for this payout.
           </p>
         )}
+        {connection === 'retrying' && (
+          <p role="status" className="mt-4 flex items-center gap-2 text-sm text-warning">
+            <RotateCw aria-hidden className="size-4 shrink-0" />
+            Connection to payout updates lost. Reconnecting.
+          </p>
+        )}
         {connection === 'error' && (
           <p role="alert" className="mt-4 flex items-center gap-2 text-sm text-danger">
             <CircleAlert aria-hidden className="size-4 shrink-0" />

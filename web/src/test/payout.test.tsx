@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '@/App'
@@ -229,5 +229,41 @@ describe('Payout timeline at /app/payouts/:id', () => {
     renderPayout(fixturesApi, 'unknown/payout')
     expect(await screen.findByText('No payout events were recorded for this payout.')).toHaveAttribute('role', 'status')
     expect(screen.queryByRole('list', { name: 'Payout stages' })).not.toBeInTheDocument()
+  })
+
+  it('reports a transport retry, then a fatal error, from the stream signals', async () => {
+    let signals!: Parameters<CountersignApi['subscribePayout']>[2]
+    renderPayout({
+      ...fixturesApi,
+      subscribePayout(_id, onEvent, handlers) {
+        signals = handlers
+        onEvent(recorded[0])
+        return () => {}
+      },
+    })
+
+    act(() => signals?.onError?.({ retrying: true }))
+    expect(await screen.findByText('Connection to payout updates lost. Reconnecting.')).toHaveAttribute('role', 'status')
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeVisible()
+    expect(stageRows()[0].querySelector('time')).toHaveAttribute('datetime', recorded[0].at)
+
+    act(() => signals?.onError?.({ retrying: false }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not connect to payout updates')
+    expect(screen.queryByText('Connection to payout updates lost. Reconnecting.')).not.toBeInTheDocument()
+  })
+
+  it('offers no reconnect once a live stream has ended', async () => {
+    renderPayout({
+      ...fixturesApi,
+      subscribePayout(_id, onEvent, handlers) {
+        onEvent(recorded[3])
+        handlers?.onEnd?.()
+        return () => {}
+      },
+    })
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(stageRows()[0]).toHaveTextContent('Gaian order created')
   })
 })
