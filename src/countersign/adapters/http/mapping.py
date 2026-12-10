@@ -1,0 +1,169 @@
+"""Translate domain data into public HTTP responses."""
+
+from collections.abc import Sequence
+from datetime import datetime
+from decimal import Decimal
+
+from countersign.domain import payout, xdr_guard
+from countersign.domain import vop as domain_vop
+
+from . import dto
+
+
+def _money(value: Decimal) -> str:
+    return format(payout.amount(value), "f")
+
+
+def _mask_identifier(value: str) -> str:
+    return f"•••• {value[-4:]}" if len(value) > 4 else "••••"
+
+
+def map_vop(result: domain_vop.VopResult) -> dto.VopResult:
+    return dto.VopResult(
+        outcome=dto.VopOutcome[result.outcome.name],
+        required_approvals=result.required_approvals,
+        blocked=result.blocked,
+        similarity=result.similarity,
+        invoice_name=result.invoice_name,
+        bank_name=result.bank_name,
+        name_diff=dto.NameDiff(
+            invoice=[
+                dto.DiffSegment(kind=segment.kind, text=segment.text)
+                for segment in result.name_diff.invoice
+            ],
+            bank=[
+                dto.DiffSegment(kind=segment.kind, text=segment.text)
+                for segment in result.name_diff.bank
+            ],
+        ),
+    )
+
+
+def map_invoice(
+    *,
+    invoice_id: str,
+    invoice_hash: str,
+    invoice_number: str,
+    supplier_name: str,
+    currency: str,
+    amount: Decimal,
+    received_at: datetime,
+    vop: domain_vop.VopResult,
+    injected_text: Sequence[dto.InjectedText] = (),
+) -> dto.Invoice:
+    return dto.Invoice(
+        id=invoice_id,
+        invoice_hash=invoice_hash,
+        invoice_number=invoice_number,
+        supplier_name=supplier_name,
+        currency=currency,
+        amount=_money(amount),
+        received_at=received_at,
+        qr=dto.QrDetails(
+            bank_bin=_mask_identifier(vop.bank_details.bank_bin),
+            account=_mask_identifier(vop.bank_details.account_number),
+        ),
+        vop=map_vop(vop),
+        injected_text=list(injected_text),
+    )
+
+
+def map_quote(quote: payout.Quote) -> dto.Quote:
+    return dto.Quote(
+        id=quote.id,
+        usdc_amount=_money(quote.usdc_amount),
+        fiat_amount=_money(quote.fiat_amount),
+        fiat_currency=quote.fiat_currency,
+        expires_at=quote.expires_at,
+    )
+
+
+def map_payout(transfer: payout.Payout) -> dto.PayoutStarted:
+    return dto.PayoutStarted(id=transfer.id)
+
+
+def _check_value(value: object) -> dto.XdrCheckValue:
+    if isinstance(value, Decimal):
+        try:
+            return _money(value)
+        except ValueError:
+            # The guard can reject negative, nonfinite or overprecise amounts.
+            return format(value, "f")
+    if isinstance(value, xdr_guard.TimeBounds):
+        return dto.XdrTimeBounds(min_time=value.min_time, max_time=value.max_time)
+    if isinstance(value, (str, int, tuple)) or value is None:
+        return value
+    raise TypeError(f"Unsupported XDR check value type: {type(value).__name__}")
+
+
+def map_guard_result(result: xdr_guard.GuardResult) -> list[dto.XdrCheck]:
+    return [
+        dto.XdrCheck(
+            name=check.name,
+            ok=check.ok,
+            expected=_check_value(check.expected),
+            actual=_check_value(check.actual),
+        )
+        for check in result.checks
+    ]
+
+
+def map_payout_event(
+    payout_id: str,
+    event: payout.PayoutEvent,
+    *,
+    ledger_status: payout.LedgerStatus | None = None,
+    guard_result: xdr_guard.GuardResult | None = None,
+) -> dto.PayoutEvent:
+    """Keep ledger status independent from payout and off-ramp outcomes."""
+    stellar_status = (
+        dto.StellarStatus.FAILED
+        if ledger_status == payout.LedgerStatus.FAILED
+        else dto.StellarStatus(event.stellar_status.value)
+    )
+    return dto.PayoutEvent(
+        payout_id=payout_id,
+        step=event.step,
+        at=event.at,
+        stellar_status=stellar_status,
+        gaian_status=event.gaian_status,
+        tx_hash=event.tx_hash,
+        order_id=event.order_id,
+        message=event.failure_reason,
+        xdr_checks=map_guard_result(guard_result) if guard_result is not None else None,
+    )
+
+
+def map_passport(
+    *,
+    payout_id: str,
+    invoice_hash: str,
+    vop: domain_vop.VopResult,
+    approvals: Sequence[tuple[str, datetime]],
+    treasury_to_vault_tx: str,
+    vault_to_gaian_tx: str,
+    order_id: str,
+    fiat_amount: Decimal,
+    fiat_currency: str,
+    usdc_amount: Decimal,
+    fx: dto.Fx,
+    stellar_source: str,
+    gaian_source: str,
+    reference_line: str,
+) -> dto.Passport:
+    """Assemble a passport from its recorded fields until it has a domain model."""
+    return dto.Passport(
+        payout_id=payout_id,
+        invoice_hash=invoice_hash,
+        vop=map_vop(vop),
+        approvals=[dto.Approval(approver=approver, at=at) for approver, at in approvals],
+        treasury_to_vault_tx=treasury_to_vault_tx,
+        vault_to_gaian_tx=vault_to_gaian_tx,
+        order_id=order_id,
+        fiat_amount=_money(fiat_amount),
+        fiat_currency=fiat_currency,
+        usdc_amount=_money(usdc_amount),
+        fx=fx,
+        status_sources=dto.StatusSources(stellar=stellar_source, gaian=gaian_source),
+        reference_line=reference_line,
+    )

@@ -1,0 +1,166 @@
+"""Wire models for the Countersign UI."""
+
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
+from pydantic.alias_generators import to_camel
+
+from countersign.domain.payout import GaianStatus, PayoutState
+
+Money = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9][0-9]*)\.[0-9]{7}$")]
+Rate = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")]
+MaskedIdentifier = Annotated[str, StringConstraints(strict=True, pattern=r"^••••( [!-~]{4})?$")]
+
+
+class WireModel(BaseModel):
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        validate_by_name=True,
+        serialize_by_alias=True,
+        json_schema_serialization_defaults_required=True,
+        extra="forbid",
+    )
+
+
+class VopOutcome(StrEnum):
+    MATCH = "MATCH"
+    CLOSE = "CLOSE"
+    NO_MATCH = "NO_MATCH"
+    NEW_PAYEE = "NEW_PAYEE"
+    DETAILS_CHANGED = "DETAILS_CHANGED"
+    DUPLICATE_INVOICE = "DUPLICATE_INVOICE"
+
+
+class DiffSegment(WireModel):
+    kind: Literal["equal", "insert", "delete", "replace"]
+    text: str
+
+
+class NameDiff(WireModel):
+    invoice: list[DiffSegment]
+    bank: list[DiffSegment]
+
+
+class VopResult(WireModel):
+    outcome: VopOutcome
+    required_approvals: int = Field(ge=0)
+    blocked: bool
+    similarity: float | None = Field(ge=0, le=100)
+    invoice_name: str
+    bank_name: str | None
+    name_diff: NameDiff
+
+
+class InjectedText(WireModel):
+    page: int = Field(ge=1)
+    text: str
+    ignored: Literal[True] = True
+
+
+class QrDetails(WireModel):
+    bank_bin: MaskedIdentifier
+    account: MaskedIdentifier
+
+
+class Invoice(WireModel):
+    id: str
+    invoice_hash: str
+    invoice_number: str
+    supplier_name: str
+    currency: str
+    amount: Money
+    qr: QrDetails
+    received_at: AwareDatetime
+    vop: VopResult
+    injected_text: list[InjectedText]
+
+
+class Approval(WireModel):
+    approver: str
+    at: AwareDatetime
+
+
+class Quote(WireModel):
+    id: str
+    usdc_amount: Money
+    fiat_amount: Money
+    fiat_currency: str
+    expires_at: AwareDatetime
+
+
+class Batch(WireModel):
+    id: str
+    invoice_ids: list[str]
+    ceiling_usdc: Money
+    approvals: list[Approval]
+    required_approvals: int = Field(ge=0)
+    status: str
+    quote: Quote | None = None
+
+
+class PayoutStarted(WireModel):
+    id: str
+
+
+class StellarStatus(StrEnum):
+    NONE = "none"
+    SUBMITTED = "submitted"
+    CONFIRMED = "confirmed"
+    FAILED = "failed"
+
+
+class XdrTimeBounds(WireModel):
+    min_time: int
+    max_time: int
+
+
+type XdrCheckValue = str | int | tuple[str | None, str | None] | XdrTimeBounds | None
+
+
+class XdrCheck(WireModel):
+    name: str
+    ok: bool
+    expected: XdrCheckValue
+    actual: XdrCheckValue
+
+
+class PayoutEvent(WireModel):
+    payout_id: str
+    step: PayoutState
+    at: AwareDatetime
+    stellar_status: StellarStatus
+    gaian_status: GaianStatus
+    tx_hash: str | None
+    order_id: str | None
+    message: str | None
+    xdr_checks: list[XdrCheck] | None = None
+
+
+class Fx(WireModel):
+    source: Literal["reflector", "none"]
+    rate: Rate | None
+    gaian_rate: Rate | None
+    spread_bps: FiniteFloat | None
+    at: AwareDatetime | None
+
+
+class StatusSources(WireModel):
+    stellar: str
+    gaian: str
+
+
+class Passport(WireModel):
+    payout_id: str
+    invoice_hash: str
+    vop: VopResult
+    approvals: list[Approval]
+    treasury_to_vault_tx: str
+    vault_to_gaian_tx: str
+    order_id: str
+    fiat_amount: Money
+    fiat_currency: str
+    usdc_amount: Money
+    fx: Fx
+    status_sources: StatusSources
+    reference_line: str
