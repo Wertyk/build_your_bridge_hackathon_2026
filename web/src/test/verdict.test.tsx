@@ -47,8 +47,10 @@ describe('verdict model on recorded invoices', () => {
     expect(marks.invoice.some((segment) => segment.kind === 'equal')).toBe(true)
   })
 
-  it('states a match as confirmation', () => {
+  it('states a match as confirmation, with the names as written', () => {
     const view = toVerdictView(recorded('match'))
+    expect(view.invoiceSegments).toEqual([{ kind: 'equal', text: 'Tran Minh Quang' }])
+    expect(view.bankSegments).toEqual([{ kind: 'equal', text: 'TRAN MINH QUANG' }])
     expect(view.blocked).toBe(false)
     expect(view.sentence).toBe('The bank confirms this account belongs to TRAN MINH QUANG.')
   })

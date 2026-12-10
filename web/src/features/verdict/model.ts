@@ -38,6 +38,12 @@ function joined(segments: DiffSegment[]): string {
  */
 export function markNames(invoice: Invoice): { invoice: DiffSegment[]; bank: DiffSegment[] } {
   const { nameDiff, similarity, bankName, invoiceName } = invoice.vop
+  const identical = [...nameDiff.invoice, ...nameDiff.bank].every((segment) => segment.kind === 'equal')
+  if (identical) {
+    // Nothing to mark: show the names as written on the invoice and as returned by the bank.
+    const plain = (text: string): DiffSegment[] => (text ? [{ kind: 'equal', text }] : [])
+    return { invoice: plain(invoiceName), bank: plain(bankName ?? '') }
+  }
   if (similarity !== null && similarity >= CLOSE_SIMILARITY && joined(nameDiff.invoice)) {
     return { invoice: nameDiff.invoice, bank: nameDiff.bank }
   }
