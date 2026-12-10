@@ -16,6 +16,10 @@ class QrError(ValueError):
     """Malformed payment QR or invalid fields for VietQR generation."""
 
 
+class QrFormatError(QrError):
+    """The payload does not conform to the EMVCo or VietQR format."""
+
+
 @dataclass(frozen=True)
 class ParsedQr:
     """Payment fields and the original top-level TLV values, including unknown tags."""
@@ -40,16 +44,16 @@ def _read_tlv(payload: str, template: str) -> dict[str, str]:
     while offset < len(payload):
         header = payload[offset : offset + 4]
         if not re.fullmatch(r"[0-9]{4}", header):
-            raise QrError(f"Invalid TLV header at offset {offset} in {template}")
+            raise QrFormatError(f"Invalid TLV header at offset {offset} in {template}")
         tag = header[:2]
         length = int(header[2:])
         if length == 0:
-            raise QrError(f"Zero-length value for tag {tag} in {template}")
+            raise QrFormatError(f"Zero-length value for tag {tag} in {template}")
         end = offset + 4 + length
         if end > len(payload):
-            raise QrError(f"Truncated value for tag {tag} in {template}")
+            raise QrFormatError(f"Truncated value for tag {tag} in {template}")
         if tag in tags:
-            raise QrError(f"Duplicate tag {tag} in {template}")
+            raise QrFormatError(f"Duplicate tag {tag} in {template}")
         tags[tag] = payload[offset + 4 : end]
         offset = end
     return tags
@@ -70,7 +74,7 @@ def _checksum(prefix: str) -> str:
     try:
         encoded = prefix.encode("utf-8")
     except UnicodeEncodeError as exc:
-        raise QrError("QR payload must be valid UTF-8") from exc
+        raise QrFormatError("QR payload must be valid UTF-8") from exc
     return f"{crc_hqx(encoded, 0xFFFF):04X}"
 
 
@@ -81,18 +85,18 @@ def _write_qr(tags: dict[str, str]) -> str:
 
 def _parse_amount(value: str) -> Decimal:
     if len(value) > _MAX_AMOUNT_LENGTH or not re.fullmatch(r"[0-9]+(?:\.[0-9]*)?", value):
-        raise QrError("Amount (tag 54) must be a decimal of up to 13 characters")
+        raise QrFormatError("Amount (tag 54) must be a decimal of up to 13 characters")
     amount = Decimal(value)
     if amount <= 0:
-        raise QrError("Amount (tag 54) must be positive")
+        raise QrFormatError("Amount (tag 54) must be positive")
     return amount
 
 
 def _validate_destination(bank_bin: str, account_number: str) -> None:
     if not re.fullmatch(r"[0-9]{6}", bank_bin):
-        raise QrError("VietQR bank BIN (tag 38.01.00) must contain six digits")
+        raise QrFormatError("VietQR bank BIN (tag 38.01.00) must contain six digits")
     if not re.fullmatch(r"[!-~]+", account_number):
-        raise QrError("VietQR account (tag 38.01.01) must be a nonempty ASCII identifier")
+        raise QrFormatError("VietQR account (tag 38.01.01) must be a nonempty ASCII identifier")
 
 
 def parse_qr(payload: str | bytes) -> ParsedQr:
@@ -100,30 +104,30 @@ def parse_qr(payload: str | bytes) -> ParsedQr:
     try:
         raw = payload.decode("utf-8") if isinstance(payload, bytes) else payload
     except UnicodeDecodeError as exc:
-        raise QrError("QR payload must be valid UTF-8") from exc
+        raise QrFormatError("QR payload must be valid UTF-8") from exc
     tags = _read_tlv(raw, "root")
     if next(reversed(tags), None) != "63":
-        raise QrError("CRC must be the final tag (63)")
+        raise QrFormatError("CRC must be the final tag (63)")
     crc = tags["63"]
     if not re.fullmatch(r"[0-9A-F]{4}", crc):
-        raise QrError("CRC (tag 63) must contain four uppercase hexadecimal digits")
+        raise QrFormatError("CRC (tag 63) must contain four uppercase hexadecimal digits")
     if _checksum(raw[:-4]) != crc:
-        raise QrError("CRC mismatch (tag 63)")
+        raise QrFormatError("CRC mismatch (tag 63)")
 
     if not raw.startswith("000201"):
-        raise QrError("Payload format indicator (tag 00) must be 01 and come first")
+        raise QrFormatError("Payload format indicator (tag 00) must be 01 and come first")
     if "01" in tags and tags["01"] not in {"11", "12"}:
-        raise QrError("Point of initiation method (tag 01) must be 11 or 12")
+        raise QrFormatError("Point of initiation method (tag 01) must be 11 or 12")
     currency = tags.get("53", "")
     if not re.fullmatch(r"[0-9]{3}", currency):
-        raise QrError("Currency (tag 53) must contain a three-digit ISO 4217 code")
+        raise QrFormatError("Currency (tag 53) must contain a three-digit ISO 4217 code")
     country = tags.get("58", "")
     if not re.fullmatch(r"[A-Z]{2}", country):
-        raise QrError("Country (tag 58) must contain a two-letter uppercase code")
+        raise QrFormatError("Country (tag 58) must contain a two-letter uppercase code")
     amount = _parse_amount(tags["54"]) if "54" in tags else None
     merchant_name = tags.get("59")
     if merchant_name is not None and len(merchant_name) > 25:
-        raise QrError("Merchant name (tag 59) must contain at most 25 characters")
+        raise QrFormatError("Merchant name (tag 59) must contain at most 25 characters")
     additional_data = _read_tlv(tags["62"], "62") if "62" in tags else {}
 
     merchant_account = _read_tlv(tags["38"], "38") if "38" in tags else {}
@@ -136,7 +140,7 @@ def parse_qr(payload: str | bytes) -> ParsedQr:
         service = merchant_account.get("02")
         _validate_destination(bank_bin, account_number)
         if service not in _VIETQR_SERVICES:
-            raise QrError("VietQR service (tag 38.02) must be QRIBFTTA or QRIBFTTC")
+            raise QrFormatError("VietQR service (tag 38.02) must be QRIBFTTA or QRIBFTTC")
 
     return ParsedQr(
         format="vietqr" if is_vietqr else "emvco",

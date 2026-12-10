@@ -27,6 +27,7 @@ from countersign.application.start_payout import StartPayout
 from countersign.domain.batch import Batch, BatchConflict, BatchNotFound, InvoiceRecord
 from countersign.domain.invoice import ExtractedFields, FieldValue
 from countersign.domain.payout import TERMINAL_OUTCOMES, PayoutEvent, PayoutState, amount
+from countersign.domain.qr import QrFormatError
 from countersign.domain.vop import BankDetails, verify_payee
 
 from . import dto, mapping
@@ -236,7 +237,10 @@ def _store_invoice(
     except (GaianError, httpx.HTTPError):
         raise HTTPException(502, "The provider could not verify the invoice QR") from None
     except ValueError as error:
-        raise HTTPException(400, str(error)) from None
+        detail = str(error)
+        if isinstance(error, QrFormatError):
+            detail = f"This QR code is not a VietQR payment code ({detail})."
+        raise HTTPException(400, detail) from None
 
     supplier = ingested.fields.supplier_name
     number = (manual.invoice_number if manual else None) or ingested.fields.invoice_number

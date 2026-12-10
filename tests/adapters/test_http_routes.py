@@ -452,16 +452,30 @@ def test_upload_errors_and_invalid_write_parameters(scenario):
             amount=Decimal(125),
             currency_numeric="608",
         )
+        qr_without_amount = generate_vietqr(bank_bin="970407", account_number="00123456")
         async with app.router.lifespan_context(app), _client(app) as client:
             for pixels, detail in (
-                (np.full_like(left, 255), "No QR"),
-                (np.column_stack([left, separator, right]), "different QR codes"),
-                (_qr_pixels("not a payment QR"), "QR"),
-                (_qr_pixels(foreign_currency_qr), "VietQR in VND"),
+                (np.full_like(left, 255), "No QR code could be read from the invoice"),
+                (
+                    np.column_stack([left, separator, right]),
+                    "The invoice contains different QR codes. Use one payment QR.",
+                ),
+                (
+                    _qr_pixels("not a payment QR"),
+                    (
+                        "This QR code is not a VietQR payment code "
+                        "(Invalid TLV header at offset 0 in root)."
+                    ),
+                ),
+                (_qr_pixels(foreign_currency_qr), "A Vietnamese VietQR in VND is required"),
+                (
+                    _qr_pixels(qr_without_amount),
+                    "The VietQR must include the payment amount (tag 54)",
+                ),
             ):
                 response = await _upload(client, png=_png(pixels))
                 assert response.status_code == 400
-                assert detail.lower() in response.json()["detail"].lower()
+                assert response.json()["detail"] == detail
 
             for body in ({}, {"invoiceIds": []}, {"invoiceIds": ["a", "a"]}, {"invoiceIds": [1]}):
                 response = await client.post("/api/batches", json=body, headers=ALICE)
