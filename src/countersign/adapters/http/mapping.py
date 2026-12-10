@@ -57,6 +57,7 @@ def map_invoice(
     vop: domain_vop.VopResult,
     injected_text: Sequence[dto.InjectedText] = (),
 ) -> dto.Invoice:
+    warning = vop.duplicate_warning
     return dto.Invoice(
         id=invoice_id,
         invoice_hash=invoice_hash,
@@ -68,6 +69,11 @@ def map_invoice(
         qr=_map_qr_details(vop.bank_details),
         vop=map_vop(vop),
         injected_text=list(injected_text),
+        duplicate_warning=dto.DuplicateWarning(
+            reason=warning.reason, invoice_url=f"/api/invoices/{warning.invoice_id}"
+        )
+        if warning is not None
+        else None,
     )
 
 

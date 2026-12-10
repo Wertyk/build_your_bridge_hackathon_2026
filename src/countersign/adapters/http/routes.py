@@ -1,7 +1,7 @@
 """Resolve the UI's invoice, approval, payout and passport requests."""
 
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from decimal import Decimal
 from email import policy
 from email.parser import BytesParser
@@ -227,7 +227,7 @@ def _store_invoice(
             manual_fields=manual
             if manual and manual.supplier_name and manual.supplier_name.value
             else None,
-            seen_invoice_hashes=services.invoices.seen_hashes(),
+            seen_invoices=services.invoices.seen_keys(),
         )
         qr = ingested.qr
         assert qr.bank_bin and qr.account_number and qr.amount is not None
@@ -250,7 +250,6 @@ def _store_invoice(
         bank_details=BankDetails(qr.bank_bin, qr.account_number),
         suppliers=(),
         invoice_hash=ingested.invoice_hash,
-        seen_invoice_hashes=frozenset(),
     )
     invoice = InvoiceRecord(
         id=str(uuid4()),
@@ -263,18 +262,7 @@ def _store_invoice(
         received_at=services.clock.now(),
         vop=vop,
     )
-    if not services.invoices.add(invoice):
-        duplicate = verify_payee(
-            invoice_name=vop.invoice_name,
-            bank_name=vop.bank_name,
-            bank_details=vop.bank_details,
-            suppliers=(),
-            invoice_hash=invoice.invoice_hash,
-            seen_invoice_hashes={invoice.invoice_hash},
-        )
-        invoice = replace(invoice, vop=duplicate)
-        services.invoices.add(invoice)
-    return _invoice_dto(invoice)
+    return _invoice_dto(services.invoices.add_checked(invoice))
 
 
 @router.post(

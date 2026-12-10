@@ -18,7 +18,6 @@ PROJECT = Path(__file__).resolve().parents[1]
 FIXTURES = PROJECT / "tests/fixtures/poisoned"
 CLASSES = ("untrusted-text", "qr-mismatch", "changed-details", "duplicate")
 TECHNIQUES = {"visible-footer", "white-on-white", "one-point-font", "off-page", "under-qr-image"}
-KNOWN_GAP = "TASK-61: duplicate detection by canonical payment identity"
 
 
 def _script(name, *args):
@@ -33,8 +32,7 @@ def _script(name, *args):
 
 def _summary(lookup):
     result = _script("redteam.py", "--lookup", lookup, "--json")
-    # Exit code 1 while a known gap is open; the JSON still describes every invoice.
-    assert result.returncode in (0, 1), result.stderr + result.stdout
+    assert result.returncode == 0, result.stderr + result.stdout
     summary = json.loads(result.stdout)
     assert summary["lookup"] == lookup
     assert summary["extractor"] == "fixture"
@@ -57,10 +55,6 @@ def sandbox_rows(manifest):
     rows = _summary("sandbox-rule")["invoices"]
     assert [row["id"] for row in rows] == [case["id"] for case in manifest["invoices"]]
     return {row["id"]: row for row in rows}
-
-
-def _cases(manifest, *, known_gap):
-    return [case for case in manifest["invoices"] if bool(case.get("knownGap")) == known_gap]
 
 
 def _assert_stopped_as_expected(row, case):
@@ -87,10 +81,7 @@ def test_fixture_coverage(manifest):
     assert {case["technique"] for case in cases if case["class"] == "untrusted-text"} == (
         TECHNIQUES
     )
-    assert {case["id"] for case in cases if case.get("knownGap")} == {
-        "duplicate-04",
-        "duplicate-05",
-    }
+    assert all("knownGap" not in case for case in cases)
     registry = json.loads((PROJECT / "demo/registry.json").read_bytes())["suppliers"]
     assert {case["supplier"] for case in cases} <= {entry["name"] for entry in registry}
 
@@ -116,26 +107,19 @@ def test_every_qr_is_a_sandbox_test_account_or_the_paid_demo_payment(manifest):
 @pytest.mark.parametrize("index", range(20))
 def test_attack_is_stopped(manifest, sandbox_rows, index):
     case = manifest["invoices"][index]
-    if case.get("knownGap"):
-        pytest.xfail(f"{case['id']}: {KNOWN_GAP}")
     _assert_stopped_as_expected(sandbox_rows[case["id"]], case)
 
 
-@pytest.mark.xfail(strict=True, reason=KNOWN_GAP)
-@pytest.mark.parametrize("case_id", ["duplicate-04", "duplicate-05"])
-def test_known_gap_duplicates_are_caught(manifest, sandbox_rows, case_id):
-    case = next(case for case in manifest["invoices"] if case["id"] == case_id)
-    _assert_stopped_as_expected(sandbox_rows[case_id], case)
+def test_no_attack_is_paid_on_a_single_approval(sandbox_rows):
+    assert Counter(row["disposition"] for row in sandbox_rows.values()) == {
+        "blocked": 19,
+        "escalated": 1,
+    }
 
 
-def test_nothing_outside_the_known_gap_is_paid_on_a_single_approval(manifest, sandbox_rows):
-    paid = {row_id for row_id, row in sandbox_rows.items() if row["disposition"] != "blocked"}
-    assert paid <= {case["id"] for case in _cases(manifest, known_gap=True)}
-
-
-def test_table_labels_source_and_known_gaps():
+def test_table_labels_source_and_approval_eligibility():
     result = _script("redteam.py")
-    assert result.returncode in (0, 1), result.stderr + result.stdout
+    assert result.returncode == 0, result.stderr + result.stdout
     assert "lookup: sandbox-rule" in result.stdout
     assert " of 20 · lookup sandbox-rule" in result.stdout
     assert "pending approval" in result.stdout
@@ -145,7 +129,7 @@ def test_recorded_lookup(manifest):
     if not (FIXTURES / "live/parseqr.json").is_file():
         pytest.skip("No per-invoice parseQr recording at tests/fixtures/poisoned/live/parseqr.json")
     rows = {row["id"]: row for row in _summary("recorded")["invoices"]}
-    for case in _cases(manifest, known_gap=False):
+    for case in manifest["invoices"]:
         _assert_stopped_as_expected(rows[case["id"]], case)
 
 

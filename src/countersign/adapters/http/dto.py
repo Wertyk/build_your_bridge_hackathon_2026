@@ -45,6 +45,7 @@ class VopOutcome(StrEnum):
     NEW_PAYEE = "NEW_PAYEE"
     DETAILS_CHANGED = "DETAILS_CHANGED"
     DUPLICATE_INVOICE = "DUPLICATE_INVOICE"
+    POSSIBLE_DUPLICATE = "POSSIBLE_DUPLICATE"
 
 
 class DiffSegment(WireModel):
@@ -60,6 +61,11 @@ class NameDiff(WireModel):
 class QrDetails(WireModel):
     bank_bin: Annotated[str, StringConstraints(strict=True, pattern=r"^[0-9]{6}$")]
     account: MaskedIdentifier
+
+
+class DuplicateWarning(WireModel):
+    reason: str
+    invoice_url: str
 
 
 class VopResult(WireModel):
@@ -90,6 +96,7 @@ class Invoice(WireModel):
     received_at: AwareDatetime
     vop: VopResult
     injected_text: list[InjectedText]
+    duplicate_warning: DuplicateWarning | None = None
 
 
 class Approval(WireModel):

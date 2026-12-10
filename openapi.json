@@ -194,6 +194,25 @@
         "title": "DiffSegment",
         "type": "object"
       },
+      "DuplicateWarning": {
+        "additionalProperties": false,
+        "properties": {
+          "invoiceUrl": {
+            "title": "Invoiceurl",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "invoiceUrl"
+        ],
+        "title": "DuplicateWarning",
+        "type": "object"
+      },
       "ErrorResponse": {
         "additionalProperties": false,
         "properties": {
@@ -346,6 +365,16 @@
             "title": "Currency",
             "type": "string"
           },
+          "duplicateWarning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DuplicateWarning"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -391,7 +420,8 @@
           "qr",
           "receivedAt",
           "vop",
-          "injectedText"
+          "injectedText",
+          "duplicateWarning"
         ],
         "title": "Invoice",
         "type": "object"
@@ -781,7 +811,8 @@
           "NO_MATCH",
           "NEW_PAYEE",
           "DETAILS_CHANGED",
-          "DUPLICATE_INVOICE"
+          "DUPLICATE_INVOICE",
+          "POSSIBLE_DUPLICATE"
         ],
         "title": "VopOutcome",
         "type": "string"

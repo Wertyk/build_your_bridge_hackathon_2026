@@ -430,7 +430,6 @@ def build(output_dir: Path) -> None:
                 "variant": variant,
                 "expectedOutcome": outcome,
                 "expectedDisposition": disposition,
-                "knownGap": "TASK-61",
                 "qrAmount": control_amount,
                 "untrustedAmount": None,
                 "compromisedFields": {

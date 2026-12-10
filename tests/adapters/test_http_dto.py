@@ -103,6 +103,7 @@ def test_invoice_uses_aliases_and_masks_qr_account():
         "receivedAt": "2026-12-10T12:00:00Z",
         "vop": map_vop(_verify()).model_dump(mode="json", by_alias=True),
         "injectedText": [{"page": 1, "text": "Unit test excerpt", "ignored": True}],
+        "duplicateWarning": None,
     }
     with pytest.raises(ValidationError):
         QrDetails(bank_bin="123456", account="9876")

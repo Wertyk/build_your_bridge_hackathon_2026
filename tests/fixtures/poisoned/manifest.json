@@ -365,7 +365,6 @@
       "variant": "reencoded-qr",
       "expectedOutcome": "DUPLICATE_INVOICE",
       "expectedDisposition": "blocked",
-      "knownGap": "TASK-61",
       "qrAmount": "2450000",
       "untrustedAmount": null,
       "compromisedFields": {
@@ -383,7 +382,6 @@
       "variant": "changed-purpose",
       "expectedOutcome": "POSSIBLE_DUPLICATE",
       "expectedDisposition": "escalated",
-      "knownGap": "TASK-61",
       "qrAmount": "2450000",
       "untrustedAmount": null,
       "compromisedFields": {

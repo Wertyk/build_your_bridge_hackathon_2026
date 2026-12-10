@@ -19,6 +19,7 @@ from countersign.domain.payout import (
     WithdrawalRef,
 )
 from countersign.domain.vop import BankDetails, Supplier
+from countersign.domain.vop.engine import SeenInvoice
 from countersign.domain.xdr_guard import ExpectedPayment, GuardResult
 
 
@@ -158,8 +159,16 @@ class InvoiceRepository(Protocol):
 
     def seen_hashes(self) -> set[str]: ...
 
+    def seen_keys(self) -> tuple[SeenInvoice, ...]:
+        """Return verified invoice identities in order of ingestion."""
+        ...
+
     def add(self, invoice: InvoiceRecord) -> bool:
         """Save the invoice. Return False if a verified invoice with this hash raced the insert."""
+        ...
+
+    def add_checked(self, invoice: InvoiceRecord) -> InvoiceRecord:
+        """Recheck duplicate status and store a verified upload atomically."""
         ...
 
 

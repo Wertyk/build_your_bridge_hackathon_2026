@@ -2,12 +2,15 @@
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 from pydantic import TypeAdapter
 
 from countersign.domain.batch import InvoiceRecord
+from countersign.domain.qr import parse_qr
 from countersign.domain.vop import VopOutcome
+from countersign.domain.vop.engine import SeenInvoice, check_invoice_duplicates, payment_keys
 
 _INVOICE = TypeAdapter(InvoiceRecord)
 
@@ -46,15 +49,52 @@ class SQLiteInvoiceRepository:
             ).fetchall()
         return {row[0] for row in rows}
 
-    def add(self, invoice: InvoiceRecord) -> bool:
+    @staticmethod
+    def _seen_keys(conn: sqlite3.Connection) -> tuple[SeenInvoice, ...]:
+        rows = conn.execute(
+            """SELECT id, verified_hash, json_extract(CAST(payload AS TEXT), '$.qr') FROM invoices
+               WHERE verified_hash IS NOT NULL ORDER BY rowid"""
+        )
+        return tuple(
+            SeenInvoice(invoice_id, invoice_hash, payment_keys(parse_qr(qr)))
+            for invoice_id, invoice_hash, qr in rows
+        )
+
+    def seen_keys(self) -> tuple[SeenInvoice, ...]:
+        with closing(sqlite3.connect(self._path)) as conn:
+            return self._seen_keys(conn)
+
+    @staticmethod
+    def _insert(conn: sqlite3.Connection, invoice: InvoiceRecord) -> bool:
         original = invoice.supplier_name and invoice.vop.outcome != VopOutcome.DUPLICATE_INVOICE
+        result = conn.execute(
+            "INSERT INTO invoices VALUES (?, ?, ?) ON CONFLICT(verified_hash) DO NOTHING",
+            (
+                invoice.id,
+                invoice.invoice_hash if original else None,
+                _INVOICE.dump_json(invoice),
+            ),
+        )
+        return result.rowcount == 1
+
+    def add(self, invoice: InvoiceRecord) -> bool:
         with closing(sqlite3.connect(self._path)) as conn, conn:
-            result = conn.execute(
-                "INSERT INTO invoices VALUES (?, ?, ?) ON CONFLICT(verified_hash) DO NOTHING",
-                (
-                    invoice.id,
-                    invoice.invoice_hash if original else None,
-                    _INVOICE.dump_json(invoice),
-                ),
-            )
-            return result.rowcount == 1
+            return self._insert(conn, invoice)
+
+    def add_checked(self, invoice: InvoiceRecord) -> InvoiceRecord:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            # A second upload may have verified its QR before this one reached SQLite.
+            conn.execute("BEGIN IMMEDIATE")
+            if invoice.supplier_name and invoice.vop.outcome != VopOutcome.DUPLICATE_INVOICE:
+                vop = check_invoice_duplicates(
+                    invoice.vop,
+                    invoice_hash=invoice.invoice_hash,
+                    keys=payment_keys(parse_qr(invoice.qr)),
+                    seen_invoices=self._seen_keys(conn),
+                )
+                invoice = replace(invoice, vop=vop)
+            if not self._insert(conn, invoice):
+                raise sqlite3.IntegrityError(
+                    "Verified invoice hash conflicts after duplicate check"
+                )
+        return invoice
