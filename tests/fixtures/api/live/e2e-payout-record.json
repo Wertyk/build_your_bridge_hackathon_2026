@@ -1,0 +1,51 @@
+{
+  "id": "1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47",
+  "idempotency_key": "5721fa20-9f4f-5dab-9ca0-5f7e105aec4e",
+  "qr": "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA5303704540724500005802VN62170813INV-2026-04126304883B",
+  "fiat_amount": "2450000.0000000",
+  "fiat_currency": "VND",
+  "approved_ceiling": "100.0000000",
+  "state": "remainder_returned",
+  "rail": {
+    "vault_address": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+    "treasury_address": "GBE7V65PRW2SFLIFFS2SKKEK6EW6RHMV7YSHN3VODPHQIBVIXRUYSSBK",
+    "network_passphrase": "Test SDF Network ; September 2015",
+    "usdc_issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+  },
+  "withdrawal_started_at": "2026-12-10T18:31:07.528131+00:00",
+  "withdrawal_ref": {
+    "id": "1f66d836-9b85-4454-8209-a17590b4f50d"
+  },
+  "withdrawal_tx_hash": "0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0",
+  "quote": {
+    "id": "2dc634f9-8144-432c-bb5d-78017038511f",
+    "usdc_amount": "95.8447980",
+    "fiat_amount": "2450000.0000000",
+    "fiat_currency": "VND",
+    "expires_at": "2026-12-10T18:34:59.044000+00:00"
+  },
+  "order_request_key": "8567477e60c295dbe3dc91f88b0584638ec810b37cfb76020d2bd76351110bc1",
+  "order": {
+    "id": "b0ba08d6-1c79-489c-a837-c911b329aac6",
+    "deposit_address": "GCE3JK7N6WXBDEHGL3NCNPWAW7CWKFTZRIBQG4BFPHXAS6WIST2PWRUD",
+    "memo": "c911b329aac6",
+    "encoded_xdr": "AAAAAgAAAAAafC0zYPwtS2XrFn3PjD99S/XAMklKXYfpVbViRD1tbgAAAGQAXfkwAAAABAAAAAEAAAAAAAAAAAAAAABrGvDTAAAAAQAAAAxjOTExYjMyOWFhYzYAAAABAAAAAAAAAAEAAAAAibSr7fWuEZDmXtomvsC3xWUWeYoDA3Alee4JesiU9PsAAAABVVNEQwAAAABCPn0F8uyvv+wZKyFaPxvpau242OcCVKvjQT4CB95WsgAAAAA5IMFsAAAAAAAAAAA=",
+    "expires_at": "2026-12-10T18:34:59.044000+00:00",
+    "settlement_amount": "95.8447980",
+    "status": "awaiting_deposit"
+  },
+  "payment": {
+    "xdr": "AAAAAgAAAAAafC0zYPwtS2XrFn3PjD99S/XAMklKXYfpVbViRD1tbgAAAGQAXfkwAAAABAAAAAEAAAAAAAAAAAAAAABrGvDTAAAAAQAAAAxjOTExYjMyOWFhYzYAAAABAAAAAAAAAAEAAAAAibSr7fWuEZDmXtomvsC3xWUWeYoDA3Alee4JesiU9PsAAAABVVNEQwAAAABCPn0F8uyvv+wZKyFaPxvpau242OcCVKvjQT4CB95WsgAAAAA5IMFsAAAAAAAAAAFEPW1uAAAAQFTY/kbeLehNFz0LUq9lNiMwYrTuvIJSvRENvNGE48AA8eWqFgdckWczlyhuK8DQF9FOWGSEeJgOaT0qiLeXVAY=",
+    "tx_hash": "af2fc93ee582bfbbc429210f26a2f68c53243225f7f39f2a3ce3523b23e21dd7",
+    "expires_at": "2026-12-10T18:34:59+00:00"
+  },
+  "remainder": {
+    "xdr": "AAAAAgAAAAAafC0zYPwtS2XrFn3PjD99S/XAMklKXYfpVbViRD1tbgAAAGQAXfkwAAAABQAAAAEAAAAAAAAAAAAAAABrGvCtAAAAAQAAAA92YXVsdCByZW1haW5kZXIAAAAAAQAAAAAAAAABAAAAAEn6+6+NtSKtBSy1JSiK8S3onZX+JHburhvPBAaovGmJAAAAAVVTREMAAAAAQj59BfLsr7/sGSshWj8b6WrtuNjnAlSr40E+AgfeVrIAAAAAAnoIlAAAAAAAAAABRD1tbgAAAEAQV1Z9UOfxYDExvloPjLBgXg/MRuri9dVcaYdcc49+bBJv1I4omzDlopkZFxBzesGIqEWSMomKucb4H1r2BZUK",
+    "tx_hash": "1900b4ebbb2c39c3ddb8523ad55760823d2f90fe2a376a20d85eecc2c7fbc5ae",
+    "expires_at": "2026-12-10T18:34:21+00:00"
+  },
+  "stellar_status": "confirmed",
+  "gaian_status": "completed",
+  "outcome": "completed",
+  "failure_reason": null
+}
