@@ -42,6 +42,11 @@ class NameDiff(WireModel):
     bank: list[DiffSegment]
 
 
+class QrDetails(WireModel):
+    bank_bin: Annotated[str, StringConstraints(strict=True, pattern=r"^[0-9]{6}$")]
+    account: MaskedIdentifier
+
+
 class VopResult(WireModel):
     outcome: VopOutcome
     required_approvals: int = Field(ge=0)
@@ -49,6 +54,7 @@ class VopResult(WireModel):
     similarity: float | None = Field(ge=0, le=100)
     invoice_name: str
     bank_name: str | None
+    registered_accounts: list[QrDetails]
     name_diff: NameDiff
 
 
@@ -56,11 +62,6 @@ class InjectedText(WireModel):
     page: int = Field(ge=1)
     text: str
     ignored: Literal[True] = True
-
-
-class QrDetails(WireModel):
-    bank_bin: MaskedIdentifier
-    account: MaskedIdentifier
 
 
 class Invoice(WireModel):
