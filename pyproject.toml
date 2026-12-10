@@ -6,10 +6,13 @@ requires-python = ">=3.12,<3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
+    "anthropic>=1",
     "fastapi>=0.166.0",
     "httpx>=0.29.0",
+    "opencv-python-headless>=4.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "pypdfium2>=4.30",
     "rapidfuzz>=3.14.7",
     "stellar-sdk>=17.0.2",
     "typer>=0.29.3",
