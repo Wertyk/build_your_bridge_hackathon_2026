@@ -17,8 +17,8 @@ export const fixturesApi: CountersignApi = {
     throw new Error('The fixtures data source is read-only')
   },
   subscribePayout(id, onEvent) {
-    for (const step of fixtureData.payoutSteps.get(id) ?? []) {
-      onEvent(step)
+    for (const event of fixtureData.payoutEvents.get(id) ?? []) {
+      onEvent(event)
     }
     return () => {}
   },

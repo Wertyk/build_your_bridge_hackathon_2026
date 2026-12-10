@@ -9,7 +9,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint -c .oxlintrc.json",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "gen:types": "npx -y -p typescript@5.9 -p openapi-typescript@7.13.0 openapi-typescript ../openapi.json -o src/data/schema.d.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

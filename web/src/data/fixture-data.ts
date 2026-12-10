@@ -1,12 +1,12 @@
-import type { Invoice, Passport, PayoutStep } from './types'
+import type { Invoice, Passport, PayoutEvent } from './types'
 
-// TASK-14 will supply recorded responses.
+// TASK-14 will supply responses built from recorded sandbox and testnet runs.
 export const fixtureData: {
   invoices: readonly Invoice[]
-  payoutSteps: ReadonlyMap<string, readonly PayoutStep[]>
+  payoutEvents: ReadonlyMap<string, readonly PayoutEvent[]>
   passports: ReadonlyMap<string, { passport: Passport; csvUrl?: string }>
 } = {
   invoices: [],
-  payoutSteps: new Map(),
+  payoutEvents: new Map(),
   passports: new Map(),
 }

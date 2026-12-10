@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { httpApi } from '@/data/http'
-import type { PayoutStep } from '@/data/types'
+import type { PayoutEvent } from '@/data/types'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -60,18 +60,23 @@ describe('httpApi', () => {
     })
     vi.stubGlobal('EventSource', eventSource)
     const onEvent = vi.fn()
-    const step: PayoutStep = {
-      step: 'verify',
-      status: 'pending',
-      stellarStatus: 'confirmed',
-      gaianStatus: 'pending',
+    // Shape check only: transport test values, not recorded data.
+    const payoutEvent: PayoutEvent = {
+      payoutId: 'p/1',
+      step: 'submitted',
       at: '2026-12-10T12:00:00Z',
+      stellarStatus: 'confirmed',
+      gaianStatus: 'awaiting_deposit',
+      txHash: null,
+      orderId: null,
+      message: null,
+      xdrChecks: null,
     }
 
     const unsubscribe = httpApi.subscribePayout('p/1', onEvent)
     expect(eventSource).toHaveBeenCalledWith('/api/payouts/p%2F1/events')
-    stream.onmessage?.(new MessageEvent('message', { data: JSON.stringify(step) }))
-    expect(onEvent).toHaveBeenCalledExactlyOnceWith(step)
+    stream.onmessage?.(new MessageEvent('message', { data: JSON.stringify(payoutEvent) }))
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith(payoutEvent)
 
     unsubscribe()
     expect(stream.close).toHaveBeenCalledOnce()

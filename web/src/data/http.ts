@@ -1,5 +1,5 @@
 import type { CountersignApi } from './api'
-import type { PayoutStep } from './types'
+import type { PayoutEvent } from './types'
 
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options)
@@ -28,8 +28,8 @@ export const httpApi: CountersignApi = {
   subscribePayout(id, onEvent) {
     const stream = new EventSource(`/api/payouts/${encodeURIComponent(id)}/events`)
     stream.onmessage = (event: MessageEvent<string>) => {
-      const step: PayoutStep = JSON.parse(event.data)
-      onEvent(step)
+      const payoutEvent: PayoutEvent = JSON.parse(event.data)
+      onEvent(payoutEvent)
     }
     return () => {
       stream.onmessage = null
