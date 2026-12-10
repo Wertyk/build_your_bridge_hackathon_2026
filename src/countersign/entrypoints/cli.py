@@ -144,7 +144,15 @@ def pay(
     key = str(uuid5(NAMESPACE_URL, f"urn:countersign:payout:{payout_id}"))
     try:
         outcome = services.run_payout(
-            Payout(payout_id, key, payload, parsed.amount, parsed.currency_alpha, ceiling),
+            Payout(
+                id=payout_id,
+                idempotency_key=key,
+                qr=payload,
+                fiat_amount=parsed.amount,
+                fiat_currency=parsed.currency_alpha,
+                approved_ceiling=ceiling,
+                recipient=result.bank_details,
+            ),
             _ConsoleEvents(),
         )
     except CliConfigurationError as error:

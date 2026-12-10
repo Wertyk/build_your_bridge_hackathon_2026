@@ -127,6 +127,29 @@ def test_recorded_withdrawal_request_checks_nested_scope(
         recorded_gateway.request_withdrawal(Decimal(5), RECORDED_VAULT, KEY)
 
 
+@pytest.mark.parametrize(("field", "scope"), [("wallet_id", "wallet"), ("asset_id", "asset")])
+def test_incomplete_creation_requires_complete_status_scope(
+    recorded_gateway, respx_mock, field, scope
+):
+    created = _recorded_response("withdrawal-request")
+    del created["data"]["withdrawal"][field]
+    respx_mock.post(f"{RECORDED_URL}/request-withdrawal").respond(json=created)
+    complete = _recorded_response("withdrawal-status")
+    incomplete = _recorded_response("withdrawal-status")
+    del incomplete["data"][field]
+    route = respx_mock.get(f"{RECORDED_URL}/withdrawals/{RECORDED_REF.id}").respond(json=incomplete)
+
+    ref = recorded_gateway.request_withdrawal(Decimal(5), RECORDED_VAULT, KEY)
+    assert ref == RECORDED_REF
+    with pytest.raises(ValueError, match=f"withdrawal {scope}"):
+        recorded_gateway.withdrawal_status(ref)
+
+    route.respond(json=complete)
+    status = recorded_gateway.withdrawal_status(ref)
+    assert status.status == WithdrawalStatus.SUCCESS
+    assert status.tx_hash == complete["data"]["transaction"]["tx_hash"]
+
+
 def test_withdrawal_rejects_invalid_nested_response(recorded_gateway, respx_mock):
     response = _recorded_response("withdrawal-request")
     response["data"] = {**response["data"]["withdrawal"], "withdrawal": None}

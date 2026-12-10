@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Context, Decimal, InvalidOperation
 from enum import StrEnum
 
+from countersign.domain.vop import BankDetails
 from countersign.domain.xdr_guard import ExpectedPayment, GuardResult
 
 _AMOUNT_PRECISION = Decimal("0.0000001")
@@ -82,6 +83,7 @@ class StellarStatus(StrEnum):
     NONE = "none"
     SUBMITTED = "submitted"
     CONFIRMED = "confirmed"
+    FAILED = "failed"
 
 
 class LedgerStatus(StrEnum):
@@ -101,6 +103,27 @@ class PolicyDenied(ValueError):
 
 class QuoteExpired(ValueError):
     """The provider confirms that this quote expired without creating an order."""
+
+
+class OrderRejected(ValueError):
+    """The provider definitively refused to create the order."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(f"Gaian rejected the order: {code}")
+
+
+class VerifyPending(ValueError):
+    """The provider has not verified the payment yet."""
+
+
+class VerifyRejected(ValueError):
+    """The provider found the payment and rejected verification."""
+
+    def __init__(self, reason_code: str | None) -> None:
+        self.reason_code = reason_code
+        reason = "Gaian rejected payment verification"
+        super().__init__(f"{reason}: {reason_code}" if reason_code else reason)
 
 
 class XdrRejected(ValueError):
@@ -146,6 +169,7 @@ class Quote:
     fiat_amount: Decimal
     fiat_currency: str
     expires_at: datetime
+    recipient: BankDetails | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "usdc_amount", _positive_amount(self.usdc_amount))
@@ -232,6 +256,7 @@ class Payout:
     fiat_amount: Decimal
     fiat_currency: str
     approved_ceiling: Decimal
+    recipient: BankDetails
     state: PayoutState = PayoutState.APPROVED
     rail: PayoutRail | None = None
     withdrawal_started_at: datetime | None = None
@@ -244,6 +269,7 @@ class Payout:
     remainder: SignedTransaction | None = None
     stellar_status: StellarStatus = StellarStatus.NONE
     gaian_status: GaianStatus = GaianStatus.NONE
+    verify_pending: bool = False
     outcome: PayoutState | None = None
     failure_reason: str | None = None
     revision: int = 0
@@ -266,7 +292,7 @@ class Payout:
         if target not in _TRANSITIONS[self.state]:
             raise InvalidTransition(f"{self.state} → {target}")
         outcome = target if target in TERMINAL_OUTCOMES else self.outcome
-        return replace(self, state=target, outcome=outcome, **changes)
+        return replace(self, state=target, outcome=outcome, verify_pending=False, **changes)
 
     def accepts_price(self, quote: Quote) -> bool:
         return quote.usdc_amount <= self.approved_ceiling

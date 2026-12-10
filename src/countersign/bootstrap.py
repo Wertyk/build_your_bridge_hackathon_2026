@@ -173,12 +173,14 @@ def build_payout_runner(
                 saved.fiat_amount,
                 saved.fiat_currency,
                 saved.approved_ceiling,
+                saved.recipient,
             ) != (
                 payout.idempotency_key,
                 payout.qr,
                 payout.fiat_amount,
                 payout.fiat_currency,
                 payout.approved_ceiling,
+                payout.recipient,
             ):
                 raise
 

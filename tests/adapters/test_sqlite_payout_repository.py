@@ -20,10 +20,12 @@ from countersign.domain.payout import (
     StellarStatus,
     WithdrawalRef,
 )
+from countersign.domain.vop import BankDetails
 
 D = Decimal
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 RAIL = PayoutRail("vault", "treasury", "test network", "issuer")
+RECIPIENT = BankDetails("970407", "00123456")
 
 
 @pytest.fixture(params=["memory", "sqlite"])
@@ -38,7 +40,7 @@ def repository(request, tmp_path, monkeypatch):
 
 
 def payout(payout_id="payout", key="key"):
-    return Payout(payout_id, key, "qr", D("150.1234567"), "VND", D("10.1234567"))
+    return Payout(payout_id, key, "qr", D("150.1234567"), "VND", D("10.1234567"), RECIPIENT)
 
 
 def test_get_list_and_update(repository):
@@ -83,7 +85,7 @@ def test_serializes_active_payouts_using_same_vault(repository):
 
 
 def test_round_trips_the_persisted_provider_references(repository):
-    quote = Quote("quote", D("9.0000001"), D("150.1234567"), "VND", NOW)
+    quote = Quote("quote", D("9.0000001"), D("150.1234567"), "VND", NOW, recipient=RECIPIENT)
     order = Order("order", "gaian", "memo", "unsigned", NOW, quote.usdc_amount)
     payment = SignedTransaction("signed", "payment-hash")
     remainder = SignedTransaction("signed-return", "refund-hash", NOW)
@@ -107,6 +109,7 @@ def test_round_trips_the_persisted_provider_references(repository):
     )
     restored = repository.get("payout")
     assert restored == loaded
+    assert restored.recipient == restored.quote.recipient == RECIPIENT
     assert str(restored.quote.usdc_amount) == "9.0000001"
     assert restored.quote.expires_at.tzinfo == UTC
     assert restored.stellar_status is StellarStatus.CONFIRMED

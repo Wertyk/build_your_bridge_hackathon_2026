@@ -169,7 +169,15 @@ def test_quote_rejects_noncanonical_money(amount):
 
 
 def test_payout_start_returns_only_public_id():
-    transfer = payout.Payout("payout-id", "retry-key", "raw-qr", Decimal(1250), "VND", Decimal(1))
+    transfer = payout.Payout(
+        "payout-id",
+        "retry-key",
+        "raw-qr",
+        Decimal(1250),
+        "VND",
+        Decimal(1),
+        recipient=vop.BankDetails("970407", "00123456"),
+    )
 
     assert map_payout(transfer).model_dump(mode="json", by_alias=True) == {"id": "payout-id"}
 
