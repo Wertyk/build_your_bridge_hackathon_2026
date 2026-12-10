@@ -1,13 +1,17 @@
 """Pure VoP decision and name-diff generation."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import StrEnum
+from hashlib import sha256
+from json import dumps
 from typing import Literal
 
 from rapidfuzz.fuzz import token_set_ratio
+
+from countersign.domain.qr import ParsedQr
 
 from .normalization import normalize_name
 
@@ -24,6 +28,35 @@ class Supplier:
     accounts: tuple[BankDetails, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class PaymentKeys:
+    payment_identity: str
+    payee_amount_identity: str
+
+
+def payment_keys(qr: ParsedQr) -> PaymentKeys | None:
+    """Hash the payment coordinates when the QR specifies a recipient and amount."""
+    if qr.bank_bin is None or qr.account_number is None or qr.amount is None:
+        return None
+
+    amount = format(qr.amount, "f")
+    if "." in amount:
+        amount = amount.rstrip("0").rstrip(".")
+    payee_amount = (qr.bank_bin, qr.account_number, amount, qr.currency_numeric)
+    purpose = " ".join((qr.purpose or "").upper().split())
+    return PaymentKeys(
+        payment_identity=sha256(dumps((*payee_amount, purpose)).encode()).hexdigest(),
+        payee_amount_identity=sha256(dumps(payee_amount).encode()).hexdigest(),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SeenInvoice:
+    invoice_id: str
+    invoice_hash: str
+    payment_keys: PaymentKeys | None
+
+
 class VopOutcome(StrEnum):
     MATCH = "Match"
     CLOSE = "Close"
@@ -31,6 +64,7 @@ class VopOutcome(StrEnum):
     NEW_PAYEE = "New payee"
     DETAILS_CHANGED = "Details changed"
     DUPLICATE_INVOICE = "Duplicate invoice"
+    POSSIBLE_DUPLICATE = "Possible duplicate"
 
 
 _MATCH_THRESHOLD = 92
@@ -43,6 +77,7 @@ _APPROVALS = {
     VopOutcome.NEW_PAYEE: 2,
     VopOutcome.DETAILS_CHANGED: 0,
     VopOutcome.DUPLICATE_INVOICE: 0,
+    VopOutcome.POSSIBLE_DUPLICATE: 2,
 }
 
 
@@ -61,6 +96,12 @@ class NameDiff:
 
 
 @dataclass(frozen=True, slots=True)
+class DuplicateWarning:
+    invoice_id: str
+    reason: str = "Same bank account and amount as an earlier invoice"
+
+
+@dataclass(frozen=True, slots=True)
 class VopResult:
     invoice_name: str
     bank_name: str | None
@@ -71,6 +112,63 @@ class VopResult:
     blocked: bool
     similarity: float | None
     name_diff: NameDiff
+    duplicate_warning: DuplicateWarning | None = None
+
+
+def _find_duplicate(
+    *,
+    invoice_hash: str,
+    keys: PaymentKeys | None,
+    seen_invoices: Sequence[SeenInvoice],
+) -> tuple[VopOutcome | None, DuplicateWarning | None]:
+    possible_duplicate = None
+    for previous in seen_invoices:
+        if invoice_hash == previous.invoice_hash:
+            return VopOutcome.DUPLICATE_INVOICE, None
+        if keys is None or previous.payment_keys is None:
+            continue
+        if keys.payment_identity == previous.payment_keys.payment_identity:
+            return VopOutcome.DUPLICATE_INVOICE, None
+        if (
+            possible_duplicate is None
+            and keys.payee_amount_identity == previous.payment_keys.payee_amount_identity
+        ):
+            possible_duplicate = previous.invoice_id
+
+    if possible_duplicate is not None:
+        return VopOutcome.POSSIBLE_DUPLICATE, DuplicateWarning(possible_duplicate)
+    return None, None
+
+
+def check_invoice_duplicates(
+    result: VopResult,
+    *,
+    invoice_hash: str,
+    keys: PaymentKeys | None,
+    seen_invoices: Sequence[SeenInvoice],
+) -> VopResult:
+    """Recheck a VoP decision against the invoices visible at write time."""
+    duplicate, warning = _find_duplicate(
+        invoice_hash=invoice_hash, keys=keys, seen_invoices=seen_invoices
+    )
+    if duplicate == VopOutcome.DUPLICATE_INVOICE:
+        return replace(
+            result,
+            outcome=duplicate,
+            required_approvals=_APPROVALS[duplicate],
+            blocked=True,
+            similarity=None,
+            registered_accounts=(),
+            duplicate_warning=None,
+        )
+    if duplicate == VopOutcome.POSSIBLE_DUPLICATE and not result.blocked:
+        return replace(
+            result,
+            outcome=duplicate,
+            required_approvals=_APPROVALS[duplicate],
+            duplicate_warning=warning,
+        )
+    return result
 
 
 def _diff_names(invoice: str, bank: str) -> NameDiff:
@@ -90,12 +188,7 @@ def _assess(
     bank: str,
     bank_details: BankDetails,
     suppliers: Iterable[Supplier],
-    invoice_hash: str,
-    seen_invoice_hashes: AbstractSet[str],
 ) -> tuple[VopOutcome, float | None, tuple[BankDetails, ...]]:
-    if invoice_hash in seen_invoice_hashes:
-        return VopOutcome.DUPLICATE_INVOICE, None, ()
-
     if not invoice:
         return VopOutcome.NO_MATCH, None, ()
     registered = [supplier for supplier in suppliers if normalize_name(supplier.name) == invoice]
@@ -127,9 +220,11 @@ def verify_payee(
     bank_details: BankDetails,
     suppliers: Iterable[Supplier],
     invoice_hash: str,
-    seen_invoice_hashes: AbstractSet[str],
+    seen_invoice_hashes: AbstractSet[str] = frozenset(),
+    keys: PaymentKeys | None = None,
+    seen_invoices: Sequence[SeenInvoice] = (),
 ) -> VopResult:
-    """Check duplicates, then new payees, then changed details, then registered names.
+    """Verify bank details and names, with full duplicates taking precedence.
 
     A supplier is looked up by exact normalized invoice name. A new payee must
     have two nonempty normalized names that meet the Close threshold.
@@ -138,9 +233,18 @@ def verify_payee(
     """
     invoice = normalize_name(invoice_name)
     bank = normalize_name(bank_name or "")
-    outcome, similarity, registered_accounts = _assess(
-        invoice, bank, bank_details, suppliers, invoice_hash, seen_invoice_hashes
-    )
+    if invoice_hash in seen_invoice_hashes:
+        duplicate, warning = VopOutcome.DUPLICATE_INVOICE, None
+    else:
+        duplicate, warning = _find_duplicate(
+            invoice_hash=invoice_hash, keys=keys, seen_invoices=seen_invoices
+        )
+    if duplicate == VopOutcome.DUPLICATE_INVOICE:
+        outcome, similarity, registered_accounts = duplicate, None, ()
+    else:
+        outcome, similarity, registered_accounts = _assess(invoice, bank, bank_details, suppliers)
+        if duplicate == VopOutcome.POSSIBLE_DUPLICATE and _APPROVALS[outcome] > 0:
+            outcome = duplicate
     approvals = _APPROVALS[outcome]
 
     return VopResult(
@@ -153,4 +257,5 @@ def verify_payee(
         blocked=approvals == 0,
         similarity=similarity,
         name_diff=_diff_names(invoice, bank),
+        duplicate_warning=warning if outcome == VopOutcome.POSSIBLE_DUPLICATE else None,
     )

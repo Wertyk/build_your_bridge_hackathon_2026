@@ -1,11 +1,13 @@
 """Check a QR beneficiary against the supplier registry."""
 
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from hashlib import sha256
 
 from countersign.application.ports import PayeeLookup, SupplierRegistry
 from countersign.domain.qr import ParsedQr, parse_qr
 from countersign.domain.vop import BankDetails, VopResult, verify_payee
+from countersign.domain.vop.engine import SeenInvoice, payment_keys
 
 
 class VerifyPayee:
@@ -14,7 +16,12 @@ class VerifyPayee:
         self._registry = registry
 
     def __call__(
-        self, qr: str, supplier_name: str, *, seen_invoice_hashes: AbstractSet[str] = frozenset()
+        self,
+        qr: str,
+        supplier_name: str,
+        *,
+        seen_invoice_hashes: AbstractSet[str] = frozenset(),
+        seen_invoices: Sequence[SeenInvoice] = (),
     ) -> tuple[ParsedQr, VopResult]:
         parsed = parse_qr(qr)
         if (parsed.country, parsed.currency_alpha) != ("VN", "VND"):
@@ -32,5 +39,7 @@ class VerifyPayee:
             suppliers=self._registry.list_suppliers(),
             invoice_hash=sha256(parsed.raw.encode()).hexdigest(),
             seen_invoice_hashes=seen_invoice_hashes,
+            keys=payment_keys(parsed),
+            seen_invoices=seen_invoices,
         )
         return parsed, result

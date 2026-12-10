@@ -577,6 +577,46 @@
       "expected_outcome": "Duplicate invoice",
       "expected_approvals": 0,
       "seen_before": true
+    },
+    {
+      "id": "duplicate-reencoded",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "sea-primary",
+      "previous_payment": {"amount": "125000", "purpose": "INV 001"},
+      "payment": {"amount": "125000.00", "purpose": " inv  001 "},
+      "expected_outcome": "Duplicate invoice",
+      "expected_approvals": 0
+    },
+    {
+      "id": "possible-duplicate-changed-purpose",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "sea-primary",
+      "previous_payment": {"amount": "125000", "purpose": "INV 001"},
+      "payment": {"amount": "125000", "purpose": "INV 002"},
+      "expected_outcome": "Possible duplicate",
+      "expected_approvals": 2
+    },
+    {
+      "id": "possible-duplicate-name-mismatch",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "NOREL",
+      "account": "sea-primary",
+      "previous_payment": {"amount": "125000", "purpose": "INV 001"},
+      "payment": {"amount": "125000", "purpose": "INV 002"},
+      "expected_outcome": "No match",
+      "expected_approvals": 0
+    },
+    {
+      "id": "possible-duplicate-changed-details",
+      "invoice_name": "Sao Biển Đỏ",
+      "bank_name": "SAO BIEN DO",
+      "account": "foreign",
+      "previous_payment": {"amount": "125000", "purpose": "INV 001"},
+      "payment": {"amount": "125000", "purpose": "INV 002"},
+      "expected_outcome": "Details changed",
+      "expected_approvals": 0
     }
   ]
 }

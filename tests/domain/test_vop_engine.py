@@ -1,9 +1,35 @@
+from decimal import Decimal, localcontext
+
 import pytest
 
+from countersign.domain.qr import generate_vietqr, parse_qr
 from countersign.domain.vop import BankDetails, Supplier, VopOutcome, engine, verify_payee
 
 DETAILS = BankDetails(bank_bin="990001", account_number="0000000101")
 SUPPLIER = Supplier(name="Taven Co., Ltd.", accounts=(DETAILS,))
+
+
+def test_payment_keys_canonicalize_amount_and_purpose_without_rounding():
+    def keys(**overrides):
+        fields = {
+            "bank_bin": DETAILS.bank_bin,
+            "account_number": DETAILS.account_number,
+            "amount": Decimal("123.456"),
+            "purpose": "Invoice 001",
+        }
+        return engine.payment_keys(parse_qr(generate_vietqr(**(fields | overrides))))
+
+    original = keys()
+    assert original is not None
+    with localcontext(prec=3):
+        assert keys(amount=Decimal("123.45600"), purpose=" invoice  001 ") == original
+        assert keys(amount=Decimal("123.457")) != original
+    different_purpose = keys(purpose="Invoice 002")
+    assert different_purpose.payment_identity != original.payment_identity
+    assert different_purpose.payee_amount_identity == original.payee_amount_identity
+    for changed in (keys(currency_numeric="608"), keys(account_number="101")):
+        assert changed.payee_amount_identity != original.payee_amount_identity
+    assert keys(amount=None) is None
 
 
 @pytest.mark.parametrize(

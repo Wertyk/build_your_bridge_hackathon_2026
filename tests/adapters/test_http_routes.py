@@ -2,10 +2,13 @@ import asyncio
 import csv
 import io
 import json
+from binascii import crc_hqx
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -438,6 +441,89 @@ def test_blocked_duplicate_and_multi_invoice_batches(scenario):
     asyncio.run(workflow())
 
 
+def test_possible_duplicate_links_to_original_and_requires_distinct_approvals(scenario):
+    settings, _ = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        changed_purpose = generate_vietqr(
+            bank_bin="970407",
+            account_number="00123456",
+            amount=Decimal("125000.00"),
+            purpose="Second reference",
+        )
+        async with app.router.lifespan_context(app), _client(app) as client:
+            original = (await _upload(client)).json()
+            assert original["vop"]["outcome"] == "NEW_PAYEE"
+            response = await _upload(client, png=_png(_qr_pixels(changed_purpose)))
+            assert response.status_code == 201, response.text
+            invoice = response.json()
+            assert invoice["invoiceHash"] == sha256(changed_purpose.encode()).hexdigest()
+            vop = invoice["vop"]
+            assert vop["outcome"] == "POSSIBLE_DUPLICATE"
+            assert vop["blocked"] is False
+            assert vop["requiredApprovals"] == 2
+            warning = invoice["duplicateWarning"]
+            assert warning["reason"] == "Same bank account and amount as an earlier invoice"
+            assert (await client.get(warning["invoiceUrl"])).json() == original
+            assert (await client.get(f"/api/invoices/{invoice['id']}")).json() == invoice
+
+            created = await _create_batch(client, [invoice["id"]])
+            assert created.status_code == 201, created.text
+            batch_id = created.json()["id"]
+            assert created.json()["requiredApprovals"] == 2
+            assert (await _approve_batch(client, batch_id, ALICE)).json()["status"] == (
+                "awaiting_approval"
+            )
+            repeat = (await _approve_batch(client, batch_id, ALICE)).json()
+            assert repeat["status"] == "awaiting_approval"
+            assert len(repeat["approvals"]) == 1
+            assert (await _request_payout(client, batch_id)).status_code == 409
+            approved = (await _approve_batch(client, batch_id, BOB)).json()
+            assert approved["status"] == "approved"
+            assert {item["approver"] for item in approved["approvals"]} == {"Alice", "Bob"}
+
+    asyncio.run(workflow())
+
+
+def test_parallel_uploads_of_reencoded_payment_have_only_one_payable_invoice(scenario, monkeypatch):
+    settings, gateway = scenario
+    at_lookup = Barrier(2, timeout=5)
+    parse = gateway.parse_qr
+
+    def synchronized_lookup(qr):
+        at_lookup.wait()
+        return parse(qr)
+
+    monkeypatch.setattr(gateway, "parse_qr", synchronized_lookup)
+    original = _qr()
+    tags = parse_qr(original).tags
+    payload = (
+        "".join(
+            f"{tag}{len(value):02d}{value}"
+            for tag, value in [("00", tags["00"]), *reversed(list(tags.items())[1:-1])]
+        )
+        + "6304"
+    )
+    reencoded = f"{payload}{crc_hqx(payload.encode(), 0xFFFF):04X}"
+    assert reencoded != original
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            responses = await asyncio.gather(
+                _upload(client, png=_png(_qr_pixels(original))),
+                _upload(client, png=_png(_qr_pixels(reencoded))),
+            )
+            assert all(response.status_code == 201 for response in responses)
+            assert {response.json()["vop"]["outcome"] for response in responses} == {
+                "NEW_PAYEE",
+                "DUPLICATE_INVOICE",
+            }
+
+    asyncio.run(workflow())
+
+
 def test_upload_errors_and_invalid_write_parameters(scenario):
     settings, _ = scenario
 
@@ -452,16 +538,30 @@ def test_upload_errors_and_invalid_write_parameters(scenario):
             amount=Decimal(125),
             currency_numeric="608",
         )
+        qr_without_amount = generate_vietqr(bank_bin="970407", account_number="00123456")
         async with app.router.lifespan_context(app), _client(app) as client:
             for pixels, detail in (
-                (np.full_like(left, 255), "No QR"),
-                (np.column_stack([left, separator, right]), "different QR codes"),
-                (_qr_pixels("not a payment QR"), "QR"),
-                (_qr_pixels(foreign_currency_qr), "VietQR in VND"),
+                (np.full_like(left, 255), "No QR code could be read from the invoice"),
+                (
+                    np.column_stack([left, separator, right]),
+                    "The invoice contains different QR codes. Use one payment QR.",
+                ),
+                (
+                    _qr_pixels("not a payment QR"),
+                    (
+                        "This QR code is not a VietQR payment code "
+                        "(Invalid TLV header at offset 0 in root)."
+                    ),
+                ),
+                (_qr_pixels(foreign_currency_qr), "A Vietnamese VietQR in VND is required"),
+                (
+                    _qr_pixels(qr_without_amount),
+                    "The VietQR must include the payment amount (tag 54)",
+                ),
             ):
                 response = await _upload(client, png=_png(pixels))
                 assert response.status_code == 400
-                assert detail.lower() in response.json()["detail"].lower()
+                assert response.json()["detail"] == detail
 
             for body in ({}, {"invoiceIds": []}, {"invoiceIds": ["a", "a"]}, {"invoiceIds": [1]}):
                 response = await client.post("/api/batches", json=body, headers=ALICE)

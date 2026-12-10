@@ -3,6 +3,7 @@ import {
   CircleDot,
   CircleX,
   Copy,
+  Files,
   ShieldAlert,
   UserPlus,
   type LucideIcon,
@@ -19,4 +20,6 @@ export const outcomeMeta: Record<VopOutcome, { label: string; icon: LucideIcon; 
   NEW_PAYEE: { label: 'New payee', icon: UserPlus, tone: 'var(--info)' },
   DETAILS_CHANGED: { label: 'Details changed', icon: ShieldAlert, tone: 'var(--danger)' },
   DUPLICATE_INVOICE: { label: 'Duplicate', icon: Copy, tone: 'var(--danger)' },
+  // Not blocked: same account and amount as an earlier invoice, so two approvers must agree.
+  POSSIBLE_DUPLICATE: { label: 'Possible duplicate', icon: Files, tone: 'var(--warning)' },
 }

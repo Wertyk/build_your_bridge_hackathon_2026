@@ -247,6 +247,13 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** DuplicateWarning */
+        DuplicateWarning: {
+            /** Invoiceurl */
+            invoiceUrl: string;
+            /** Reason */
+            reason: string;
+        };
         /** ErrorResponse */
         ErrorResponse: {
             /** Detail */
@@ -297,6 +304,7 @@ export interface components {
             amount: string;
             /** Currency */
             currency: string;
+            duplicateWarning: components["schemas"]["DuplicateWarning"] | null;
             /** Id */
             id: string;
             /** Injectedtext */
@@ -437,7 +445,7 @@ export interface components {
          * VopOutcome
          * @enum {string}
          */
-        VopOutcome: "MATCH" | "CLOSE" | "NO_MATCH" | "NEW_PAYEE" | "DETAILS_CHANGED" | "DUPLICATE_INVOICE";
+        VopOutcome: "MATCH" | "CLOSE" | "NO_MATCH" | "NEW_PAYEE" | "DETAILS_CHANGED" | "DUPLICATE_INVOICE" | "POSSIBLE_DUPLICATE";
         /** VopResult */
         VopResult: {
             /** Bankname */

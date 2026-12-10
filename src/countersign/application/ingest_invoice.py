@@ -1,5 +1,6 @@
 """Read payment coordinates from the QR and verify the invoice supplier."""
 
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from hashlib import sha256
@@ -9,6 +10,7 @@ from countersign.application.verify_payee import VerifyPayee
 from countersign.domain.invoice import ExtractedFields
 from countersign.domain.qr import ParsedQr, QrError, parse_qr
 from countersign.domain.vop import VopResult
+from countersign.domain.vop.engine import SeenInvoice
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +39,7 @@ class IngestInvoice:
         *,
         manual_fields: ExtractedFields | None = None,
         seen_invoice_hashes: AbstractSet[str] = frozenset(),
+        seen_invoices: Sequence[SeenInvoice] = (),
     ) -> IngestedInvoice:
         """Use manual fields when supplied. A missing supplier leaves VoP pending."""
         qr = parse_qr(self._qr_decoder.decode(document, media_type))
@@ -53,7 +56,10 @@ class IngestInvoice:
         supplier = fields.supplier_name
         if supplier is not None and supplier.value.strip():
             _, vop = self._verify_payee(
-                qr.raw, supplier.value, seen_invoice_hashes=seen_invoice_hashes
+                qr.raw,
+                supplier.value,
+                seen_invoice_hashes=seen_invoice_hashes,
+                seen_invoices=seen_invoices,
             )
 
         return IngestedInvoice(sha256(qr.raw.encode()).hexdigest(), qr, fields, vop)
