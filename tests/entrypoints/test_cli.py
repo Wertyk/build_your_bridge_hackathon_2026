@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -18,6 +19,7 @@ from countersign.domain.payout import (
     PayoutRail,
     Quote,
     SignedTransaction,
+    StellarStatus,
     Withdrawal,
     WithdrawalRef,
     WithdrawalStatus,
@@ -83,7 +85,14 @@ class Replay:
     def quote(self, qr, fiat_amount, fiat_currency):
         assert (qr, fiat_amount, fiat_currency) == (QR, Decimal(79000), "VND")
         self.calls.append("quote")
-        return Quote("quote-from-replay", Decimal("3.0000001"), fiat_amount, fiat_currency, EXPIRY)
+        return Quote(
+            "quote-from-replay",
+            Decimal("3.0000001"),
+            fiat_amount,
+            fiat_currency,
+            EXPIRY,
+            recipient=BankDetails("970407", "00123456"),
+        )
 
     def place_order(self, quote_id, payer_address, idempotency_key):
         assert (quote_id, payer_address) == ("quote-from-replay", RAIL.vault_address)
@@ -159,7 +168,8 @@ def test_pay_runs_verified_payout_and_prints_timeline(wired_cli, tmp_path, input
         "submit",
         "gaian_verify",
     ]
-    assert len(repository.list()) == 1
+    (payout,) = repository.list()
+    assert payout.recipient == BankDetails("970407", "00123456")
     assert "step=vault_funded" in result.output
     assert "step=submitted Stellar=confirmed Gaian=awaiting_deposit" in result.output
     assert "step=remainder_returned Stellar=confirmed Gaian=completed" in result.output
@@ -168,6 +178,34 @@ def test_pay_runs_verified_payout_and_prints_timeline(wired_cli, tmp_path, input
     assert f"orderId={ORDER_ID}" in result.output
     for private in (QR, "unsigned-xdr", "signed-xdr", "00123456", SUPPLIER):
         assert private not in result.output
+
+
+@pytest.mark.parametrize("after_submit", [False, True])
+def test_pay_prints_final_stellar_failure(wired_cli, monkeypatch, after_submit):
+    replay, services, repository = wired_cli
+    remainder = SignedTransaction("signed-remainder", "remainder-hash")
+
+    def find_transaction(tx_hash, *, expires_at=None):
+        if tx_hash == remainder.tx_hash:
+            return LedgerStatus.CONFIRMED
+        assert tx_hash == PAYMENT_HASH
+        if after_submit and not replay.submitted:
+            return LedgerStatus.NOT_FOUND
+        return LedgerStatus.FAILED
+
+    monkeypatch.setattr(replay, "find_transaction", find_transaction)
+    monkeypatch.setattr(replay, "prepare_remainder", lambda *_: remainder, raising=False)
+
+    result = pay(services)
+
+    assert result.exit_code == 1
+    assert ("submit" in replay.calls) == after_submit
+    assert "gaian_verify" not in replay.calls
+    assert "step=failed Stellar=failed Gaian=awaiting_deposit" in result.output
+    assert "result step=remainder_returned Stellar=failed Gaian=awaiting_deposit" in result.output
+    (saved,) = repository.list()
+    assert saved.stellar_status is StellarStatus.FAILED
+    assert saved.gaian_status is GaianStatus.AWAITING_DEPOSIT
 
 
 def test_dry_run_only_verifies_and_prints_plan(wired_cli):
@@ -255,6 +293,23 @@ def test_changed_ceiling_cannot_restart_a_pending_payout(wired_cli):
     assert replay.calls == ["verify_payee"]
     [saved] = repository.list()
     assert saved.approved_ceiling == Decimal("3.0000001")
+
+
+def test_saved_payout_cannot_resume_with_different_verified_recipient(wired_cli):
+    replay, services, repository = wired_cli
+    replay.withdrawal_state = WithdrawalStatus.PENDING_APPROVAL
+    assert pay(services).exit_code == 0
+    (saved,) = repository.list()
+
+    def changed_verification(qr, supplier):
+        parsed, verification = services.verify_payee(qr, supplier)
+        return parsed, replace(verification, bank_details=BankDetails("970407", "00987654"))
+
+    result = pay(replace(services, verify_payee=changed_verification))
+
+    assert result.exit_code == 1
+    assert "Payout terms conflict" in result.output
+    assert repository.list() == [saved]
 
 
 @pytest.mark.parametrize("ceiling", ["0", "NaN", "-1", "1.00000001", "foo"])
@@ -371,6 +426,8 @@ def test_configured_pay_composes_real_adapters(configured_environment, respx_moc
             "id": "test-withdrawal",
             "status": "SUCCESS",
             "recipient_address": vault,
+            "wallet_id": env["FYSTACK_WALLET_ID"],
+            "asset_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
             "transaction": {"tx_hash": FUNDING_HASH},
         }
     )
@@ -397,6 +454,7 @@ def test_configured_pay_composes_real_adapters(configured_environment, respx_moc
                 "expiresAt": expiry.isoformat(),
                 "fiatAmount": 79000,
                 "fiatCurrency": "VND",
+                "qrInfo": {"bankBin": "970407", "accountNumber": "00123456"},
             }
         }
     )
@@ -443,7 +501,8 @@ def test_configured_pay_composes_real_adapters(configured_environment, respx_moc
         json={
             "data": {
                 "orderId": ORDER_ID,
-                "statusLabel": "processing",
+                "status": 1,
+                "statusLabel": "verified",
                 "transactionHash": payment_hash,
             }
         }

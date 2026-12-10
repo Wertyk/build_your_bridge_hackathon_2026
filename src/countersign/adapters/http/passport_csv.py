@@ -1,0 +1,64 @@
+"""Export the passport wire fields as RFC 4180 CSV."""
+
+import csv
+import json
+from collections.abc import Iterable
+from io import StringIO
+
+from .dto import Passport
+
+_COLUMNS = (
+    "payoutId",
+    "invoiceHash",
+    "vop.outcome",
+    "vop.requiredApprovals",
+    "vop.blocked",
+    "vop.similarity",
+    "vop.invoiceName",
+    "vop.bankName",
+    "vop.registeredAccounts",
+    "vop.nameDiff.invoice",
+    "vop.nameDiff.bank",
+    "approvals",
+    "treasuryToVaultTx",
+    "vaultToGaianTx",
+    "orderId",
+    "memo",
+    "treasuryToVaultUrl",
+    "vaultToGaianUrl",
+    "fiatAmount",
+    "fiatCurrency",
+    "usdcAmount",
+    "fx.source",
+    "fx.rate",
+    "fx.gaianRate",
+    "fx.spreadBps",
+    "fx.at",
+    "statusSources.stellar",
+    "statusSources.gaian",
+    "referenceLine",
+)
+
+
+def _flatten(values: dict[str, object], prefix: str = "") -> dict[str, object]:
+    row: dict[str, object] = {}
+    for key, value in values.items():
+        column = f"{prefix}{key}"
+        if isinstance(value, dict):
+            row.update(_flatten(value, f"{column}."))
+        elif isinstance(value, (list, bool)):
+            row[column] = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        else:
+            row[column] = value
+    return row
+
+
+def export_passports_csv(passports: Iterable[Passport]) -> str:
+    """Write nested object keys as dotted columns, arrays as JSON, and nulls as empty cells."""
+    output = StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=_COLUMNS)
+    writer.writeheader()
+    writer.writerows(
+        _flatten(passport.model_dump(mode="json", by_alias=True)) for passport in passports
+    )
+    return output.getvalue()

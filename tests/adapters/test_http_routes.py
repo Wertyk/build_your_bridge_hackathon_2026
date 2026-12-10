@@ -1,0 +1,559 @@
+import asyncio
+import csv
+import io
+import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import Mock
+from uuid import UUID
+
+import cv2
+import httpx
+import numpy as np
+import pytest
+import respx
+from pydantic import SecretStr
+from stellar_sdk import Network
+
+from countersign import bootstrap
+from countersign.adapters.http.sse import PayoutEventJournal, current_event
+from countersign.application.execute_payout import ExecutePayout
+from countersign.domain.payout import (
+    GaianStatus,
+    LedgerStatus,
+    Order,
+    OrderStatus,
+    Payout,
+    PayoutRail,
+    PayoutState,
+    Quote,
+    SignedTransaction,
+    StellarStatus,
+    Withdrawal,
+    WithdrawalRef,
+    WithdrawalStatus,
+)
+from countersign.domain.qr import generate_vietqr, parse_qr
+from countersign.domain.vop import BankDetails
+from countersign.domain.xdr_guard import Check, GuardResult
+from countersign.entrypoints.app import create_app
+from countersign.entrypoints.settings import Settings
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_runtime_openapi_matches_the_checked_in_api():
+    actual = create_app().openapi()
+    expected = json.loads((ROOT / "openapi.json").read_bytes())
+    actual["paths"] = {
+        path: operations for path, operations in actual["paths"].items() if path.startswith("/api/")
+    }
+    assert actual == expected
+    assert "post" in actual["paths"]["/api/invoices"]
+    assert {"memo", "treasuryToVaultUrl", "vaultToGaianUrl"} <= actual["components"]["schemas"][
+        "Passport"
+    ]["properties"].keys()
+
+
+@pytest.mark.parametrize(
+    "route", ["/invoices", "/batches", "/batches/one/approve", "/batches/one/payout"]
+)
+@pytest.mark.parametrize("authorization", [None, "Bearer unknown"])
+def test_writes_require_a_valid_operator_even_before_body_validation(route, authorization):
+    async def request():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app()), base_url="http://test"
+        ) as client:
+            return await client.post(
+                "/api" + route,
+                content="{malformed",
+                headers={
+                    "Content-Type": "application/json",
+                    **({"Authorization": authorization} if authorization else {}),
+                },
+            )
+
+    response = asyncio.run(request())
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+ALICE = {"Authorization": "Bearer demo-alice"}
+BOB = {"Authorization": "Bearer demo-bob"}
+KEY = {"X-Idempotency-Key": "test-key"}
+RAIL = PayoutRail("vault", "treasury", Network.TESTNET_NETWORK_PASSPHRASE, "issuer")
+
+
+class FakeGateways:
+    def __init__(self):
+        self.fiat_status = GaianStatus.AWAITING_DEPOSIT
+        self.transactions = set()
+        self.withdrawal_keys = []
+        self.timeout_once = False
+
+    def parse_qr(self, qr):
+        parsed = parse_qr(qr)
+        return "Orchid Supply", BankDetails(parsed.bank_bin, parsed.account_number)
+
+    def quote(self, qr, fiat_amount, fiat_currency):
+        _, recipient = self.parse_qr(qr)
+        return Quote(
+            "quote",
+            Decimal("1.2345679"),
+            fiat_amount,
+            fiat_currency,
+            datetime.now(UTC) + timedelta(seconds=120),
+            recipient,
+        )
+
+    def request_withdrawal(self, amount, destination, idempotency_key):
+        assert amount == Decimal("1.2592593")
+        assert destination == RAIL.vault_address
+        self.withdrawal_keys.append(idempotency_key)
+        return WithdrawalRef("withdrawal")
+
+    def withdrawal_status(self, ref):
+        if self.timeout_once:
+            self.timeout_once = False
+            raise TimeoutError("Provider diagnostic with a sensitive value")
+        return Withdrawal(WithdrawalStatus.SUCCESS, "funding-hash")
+
+    def usdc_balance(self, address):
+        assert address == RAIL.vault_address
+        return Decimal("1.2592593")
+
+    def place_order(self, quote_id, payer_address, idempotency_key):
+        assert quote_id == "quote"
+        return Order(
+            "order",
+            "deposit",
+            "memo",
+            "unsigned",
+            datetime.now(UTC) + timedelta(minutes=5),
+            Decimal("1.2345679"),
+        )
+
+    def check_xdr(self, encoded_xdr, expected):
+        assert (encoded_xdr, expected.memo) == ("unsigned", "memo")
+        return GuardResult((Check("memo", True, "memo", "memo"),))
+
+    def sign_if_valid(self, encoded_xdr, expected):
+        return SignedTransaction("payment-hash", "payment-hash")
+
+    def submit(self, signed_xdr):
+        self.transactions.add(signed_xdr)
+        return signed_xdr
+
+    def find_transaction(self, tx_hash, *, expires_at=None):
+        return LedgerStatus.CONFIRMED if tx_hash in self.transactions else LedgerStatus.NOT_FOUND
+
+    def verify(self, order_id, tx_hash):
+        assert (order_id, tx_hash) == ("order", "payment-hash")
+        self.fiat_status = GaianStatus.PROCESSING
+
+    def order_status(self, order_id):
+        assert order_id == "order"
+        status = self.fiat_status
+        if status == GaianStatus.PROCESSING:
+            self.fiat_status = GaianStatus.COMPLETED
+        return OrderStatus(
+            status, "payment-hash" if status != GaianStatus.AWAITING_DEPOSIT else None
+        )
+
+    def prepare_remainder(self, amount, treasury_address):
+        assert (amount, treasury_address) == (Decimal("0.0246914"), RAIL.treasury_address)
+        return SignedTransaction("remainder-hash", "remainder-hash")
+
+
+@pytest.fixture
+def scenario(tmp_path, monkeypatch):
+    gateway = FakeGateways()
+
+    def configure_poller(settings, clients, payouts, offramp, clock, events):
+        execute = ExecutePayout(payouts, gateway, offramp, gateway, events, clock, RAIL)
+        return bootstrap.PayoutPoller(payouts, execute, interval=0.005)
+
+    monkeypatch.setattr(bootstrap, "_configure_gaian", lambda settings, clients: gateway)
+    monkeypatch.setattr(bootstrap, "_configure_poller", configure_poller)
+    registry = tmp_path / "registry.json"
+    registry.write_text(
+        json.dumps(
+            {
+                "suppliers": [
+                    {
+                        "name": "Registered Supply",
+                        "accounts": [{"bank_bin": "970436", "account_number": "00000001"}],
+                    }
+                ]
+            }
+        )
+    )
+    settings = Settings(
+        db_path=tmp_path / "payouts.sqlite3",
+        registry_path=registry,
+        gaian_user_id="test-user",
+        vault_public="vault",
+        operator_tokens=SecretStr("Alice:demo-alice,Bob:demo-bob"),
+        reflector_rpc_url="https://reflector.test",
+    )
+    return settings, gateway
+
+
+def _client(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+def _qr(account="00123456"):
+    return generate_vietqr(bank_bin="970407", account_number=account, amount=Decimal(125000))
+
+
+def _qr_pixels(payload):
+    symbol = cv2.QRCodeEncoder_create().encode(payload)
+    bordered = cv2.copyMakeBorder(symbol, 4, 4, 4, 4, cv2.BORDER_CONSTANT, value=255)
+    return cv2.resize(bordered, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+
+
+def _png(pixels):
+    success, data = cv2.imencode(".png", pixels)
+    assert success
+    return data.tobytes()
+
+
+async def _upload(client, *, png=None, account="00123456", supplier="Orchid Supply"):
+    image = png if png is not None else _png(_qr_pixels(_qr(account)))
+    return await client.post(
+        "/api/invoices",
+        files={"file": ("invoice.png", image, "image/png")},
+        data={"supplierName": supplier, "invoiceNumber": "INV-001"},
+        headers=ALICE,
+    )
+
+
+async def _create_batch(client, invoice_ids):
+    return await client.post("/api/batches", json={"invoiceIds": invoice_ids}, headers=ALICE)
+
+
+async def _request_payout(client, batch, key=KEY):
+    return await client.post(f"/api/batches/{batch}/payout", headers={**ALICE, **key})
+
+
+async def _approve_batch(client, batch, operator):
+    return await client.post(f"/api/batches/{batch}/approve", headers=operator)
+
+
+def _events(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"
+    return [
+        json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+    ]
+
+
+def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
+    settings, gateway = scenario
+    gateway.timeout_once = True
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            uploaded = await _upload(client)
+            assert uploaded.status_code == 201, uploaded.text
+            invoice = uploaded.json()
+            assert invoice["invoiceNumber"] == "INV-001"
+            assert invoice["amount"] == "125000.0000000"
+            assert invoice["qr"] == {"bankBin": "970407", "account": "•••• 3456"}
+            assert invoice["vop"]["outcome"] == "NEW_PAYEE"
+            invoice_id = invoice["id"]
+            assert (await client.get("/api/invoices")).json() == [invoice]
+            assert (await client.get(f"/api/invoices/{invoice_id}")).json() == invoice
+
+            created = await _create_batch(client, [invoice_id])
+            assert created.status_code == 201, created.text
+            batch = created.json()
+            assert batch["status"] == "awaiting_approval"
+            assert batch["quote"]["usdcAmount"] == "1.2345679"
+            assert batch["ceilingUsdc"] == "1.2592593"
+            assert batch["requiredApprovals"] == 2
+            batch_id = batch["id"]
+            assert (await client.get(f"/api/batches/{batch_id}")).json() == batch
+            assert (await _request_payout(client, batch_id)).status_code == 409
+            assert (await client.get(f"/api/passports/{batch_id}")).status_code == 404
+
+            first = (await _approve_batch(client, batch_id, ALICE)).json()
+            assert first["status"] == "awaiting_approval"
+            assert (await _approve_batch(client, batch_id, ALICE)).json() == first
+            second = (await _approve_batch(client, batch_id, BOB)).json()
+            assert second["status"] == "approved"
+            assert [approval["approver"] for approval in second["approvals"]] == ["Alice", "Bob"]
+
+            started, replay = await asyncio.gather(
+                _request_payout(client, batch_id), _request_payout(client, batch_id)
+            )
+            assert started.status_code == replay.status_code == 200
+            assert started.json() == replay.json()
+            payout_id = started.json()["id"]
+            assert (
+                await _request_payout(client, batch_id, {"X-Idempotency-Key": "different-key"})
+            ).status_code == 409
+
+            events_url = f"/api/payouts/{payout_id}/events"
+            steps = _events(await asyncio.wait_for(client.get(events_url), timeout=5))
+            assert [event["step"] for event in steps if event["step"] != "approved"] == [
+                "withdrawal_requested",
+                "vault_funded",
+                "quoted",
+                "ordered",
+                "xdr_verified",
+                "signed",
+                "submitted",
+                "submitted",
+                "gaian_verified",
+                "gaian_verified",
+                "completed",
+                "remainder_returned",
+            ]
+            confirmed = next(event for event in steps if event["stellarStatus"] == "confirmed")
+            assert confirmed["gaianStatus"] == "awaiting_deposit"
+            assert next(e for e in steps if e["step"] == "completed")["gaianStatus"] == "completed"
+            replayed = _events(await client.get(events_url))
+            assert replayed == [event for event in steps if event["step"] != "approved"]
+            assert gateway.withdrawal_keys == ["test-key"]
+            assert gateway.transactions == {"payment-hash", "remainder-hash"}
+            assert (await client.get(f"/api/batches/{batch_id}")).json()["status"] == "paid"
+
+            passport = await client.get(f"/api/passports/{payout_id}")
+            assert passport.status_code == 200
+            evidence = passport.json()
+            assert evidence["invoiceHash"] == invoice["invoiceHash"]
+            assert evidence["approvals"] == second["approvals"]
+            assert evidence["memo"] == "memo"
+            assert evidence["orderId"] == "order"
+            assert evidence["treasuryToVaultUrl"].endswith("/testnet/tx/funding-hash")
+            assert evidence["vaultToGaianUrl"].endswith("/testnet/tx/payment-hash")
+            assert evidence["fx"]["source"] == "none"
+            csv_response = await client.get(f"/api/passports/{payout_id}/csv")
+            assert csv_response.headers["content-type"].startswith("text/csv")
+            assert csv_response.headers["content-disposition"].startswith("attachment; ")
+            (row,) = csv.DictReader(io.StringIO(csv_response.text))
+            for field in ("memo", "treasuryToVaultUrl", "vaultToGaianUrl"):
+                assert row[field] == evidence[field]
+
+        restarted = create_app(settings)
+        async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
+            (snapshot,) = _events(await asyncio.wait_for(client.get(events_url), timeout=5))
+            assert snapshot["step"] == "remainder_returned"
+            assert snapshot["stellarStatus"] == "confirmed"
+            assert snapshot["gaianStatus"] == "completed"
+
+    with respx.mock(assert_all_called=True) as mock:
+        oracle = mock.post("https://reflector.test").mock(return_value=httpx.Response(502))
+        asyncio.run(workflow())
+        assert oracle.call_count == 2
+    assert "Payout polling failed (TimeoutError)" in caplog.text
+    assert "sensitive value" not in caplog.text
+
+
+def test_blocked_duplicate_and_multi_invoice_batches(scenario):
+    settings, _ = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            blocked = await _upload(client, supplier="Registered Supply")
+            assert blocked.status_code == 201, blocked.text
+            assert blocked.json()["vop"]["outcome"] == "DETAILS_CHANGED"
+            assert (await _create_batch(client, [blocked.json()["id"]])).status_code == 409
+            assert (await _create_batch(client, ["missing"])).status_code == 404
+
+            duplicate_uploads = await asyncio.gather(
+                _upload(client, account="00123457"), _upload(client, account="00123457")
+            )
+            originals = [response.json() for response in duplicate_uploads]
+            assert {invoice["vop"]["outcome"] for invoice in originals} == {
+                "NEW_PAYEE",
+                "DUPLICATE_INVOICE",
+            }
+            duplicate = next(invoice for invoice in originals if invoice["vop"]["blocked"])
+            assert (await _create_batch(client, [duplicate["id"]])).status_code == 409
+            original = next(invoice for invoice in originals if not invoice["vop"]["blocked"])
+            other = (await _upload(client, account="00123458")).json()
+            batch = (await _create_batch(client, [original["id"], other["id"]])).json()
+            batch_id = batch["id"]
+            assert batch["ceilingUsdc"] == "2.5185186"
+            approvals = await asyncio.gather(
+                _approve_batch(client, batch_id, ALICE), _approve_batch(client, batch_id, BOB)
+            )
+            assert all(response.status_code == 200 for response in approvals)
+            saved = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert {item["approver"] for item in saved["approvals"]} == {"Alice", "Bob"}
+            assert saved["status"] == "approved"
+            assert (await _request_payout(client, batch_id)).status_code == 409
+
+    asyncio.run(workflow())
+
+
+def test_upload_errors_and_invalid_write_parameters(scenario):
+    settings, _ = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        left = _qr_pixels(_qr())
+        right = _qr_pixels(_qr("00123457"))
+        separator = np.full((left.shape[0], 80), 255, dtype=np.uint8)
+        foreign_currency_qr = generate_vietqr(
+            bank_bin="970407",
+            account_number="00123456",
+            amount=Decimal(125),
+            currency_numeric="608",
+        )
+        async with app.router.lifespan_context(app), _client(app) as client:
+            for pixels, detail in (
+                (np.full_like(left, 255), "No QR"),
+                (np.column_stack([left, separator, right]), "different QR codes"),
+                (_qr_pixels("not a payment QR"), "QR"),
+                (_qr_pixels(foreign_currency_qr), "VietQR in VND"),
+            ):
+                response = await _upload(client, png=_png(pixels))
+                assert response.status_code == 400
+                assert detail.lower() in response.json()["detail"].lower()
+
+            for body in ({}, {"invoiceIds": []}, {"invoiceIds": ["a", "a"]}, {"invoiceIds": [1]}):
+                response = await client.post("/api/batches", json=body, headers=ALICE)
+                assert response.status_code == 422
+            response = await client.post("/api/batches/one/payout", headers=ALICE)
+            assert response.status_code == 422
+
+    asyncio.run(workflow())
+
+
+def test_services_without_provider_credentials(tmp_path):
+    async def workflow():
+        app = create_app(
+            Settings(
+                db_path=tmp_path / "empty.sqlite3", operator_tokens=SecretStr("Alice:demo-alice")
+            )
+        )
+        async with app.router.lifespan_context(app), _client(app) as client:
+            assert (await client.get("/healthz")).status_code == 200
+            assert (await client.get("/api/invoices")).json() == []
+            assert (await client.get("/api/invoices/missing")).status_code == 404
+            assert (await _upload(client)).status_code == 503
+            assert (await _create_batch(client, ["invoice"])).status_code == 503
+            assert (await _request_payout(client, "batch")).status_code == 503
+
+    asyncio.run(workflow())
+
+
+def test_sse_stream_replays_in_order_and_delivers_live_events_after_keep_alive():
+    async def workflow():
+        journal = PayoutEventJournal(keep_alive=0.01)
+        payout = Payout(
+            "payout", "key", "qr", Decimal(1), "VND", Decimal(1), BankDetails("970407", "00123456")
+        )
+        initial = current_event(payout, datetime.now(UTC))
+        funded = replace(initial, step=PayoutState.VAULT_FUNDED)
+        confirmed = replace(
+            initial, step=PayoutState.SUBMITTED, stellar_status=StellarStatus.CONFIRMED
+        )
+        complete = replace(
+            confirmed, step=PayoutState.REMAINDER_RETURNED, gaian_status=GaianStatus.COMPLETED
+        )
+
+        journal.publish(payout.id, funded)
+        stream = journal.stream(payout.id, initial)
+        assert json.loads((await asyncio.wait_for(anext(stream), 1))[6:])["step"] == "vault_funded"
+        assert await asyncio.wait_for(anext(stream), 1) == ": keep-alive\n\n"
+        await asyncio.to_thread(journal.publish, payout.id, confirmed)
+        assert (
+            json.loads((await asyncio.wait_for(anext(stream), 1))[6:])["stellarStatus"]
+            == "confirmed"
+        )
+        await stream.aclose()
+        journal.publish(payout.id, complete)
+        replay = [json.loads(frame[6:]) async for frame in journal.stream(payout.id, initial)]
+        assert [event["step"] for event in replay] == [
+            "vault_funded",
+            "submitted",
+            "remainder_returned",
+        ]
+
+    asyncio.run(workflow())
+
+
+def test_startup_resumes_a_payout_saved_before_the_worker_was_scheduled(scenario):
+    settings, gateway = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoice = (await _upload(client)).json()
+            batch = (await _create_batch(client, [invoice["id"]])).json()
+            batch_id = batch["id"]
+            await _approve_batch(client, batch_id, ALICE)
+            await _approve_batch(client, batch_id, BOB)
+            app.state.api_services = replace(app.state.api_services, schedule_payout=lambda _: None)
+            payout_id = (await _request_payout(client, batch_id)).json()["id"]
+            assert app.state.api_services.payouts.get(payout_id).state == PayoutState.APPROVED
+            assert not gateway.withdrawal_keys
+            app.state.api_services.payouts.save(
+                Payout(
+                    "cli-payout",
+                    "cli-key",
+                    _qr(),
+                    Decimal(125000),
+                    "VND",
+                    Decimal("1.2592593"),
+                    BankDetails("970407", "00123456"),
+                )
+            )
+
+        restarted = create_app(settings)
+        async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
+            response = await asyncio.wait_for(client.get(f"/api/payouts/{payout_id}/events"), 5)
+            assert _events(response)[-1]["step"] == "remainder_returned"
+            assert gateway.withdrawal_keys == ["test-key"]
+            assert (await _request_payout(client, batch_id)).json()["id"] == payout_id
+            assert (
+                restarted.state.api_services.payouts.get("cli-payout").state == PayoutState.APPROVED
+            )
+
+    asyncio.run(workflow())
+
+
+def test_http_keys_keep_stable_fystack_withdrawal_ids():
+    client = Mock()
+    client.request_withdrawal.return_value = {"id": "withdrawal", "recipient_address": "vault"}
+    custody = bootstrap._HttpFystackCustodyGateway(
+        client, wallet_id="wallet", vault_address="vault"
+    )
+    for key in ("test-key", "test-key", "different-key"):
+        assert custody.request_withdrawal(Decimal(1), "vault", key) == WithdrawalRef("withdrawal")
+
+    first, repeated, different = [
+        UUID(call.kwargs["idempotency_key"]) for call in client.request_withdrawal.call_args_list
+    ]
+    assert first == repeated
+    assert first != different
+
+
+def test_factory_mounts_the_web_build_at_app(tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("<html>Countersign</html>")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "main.js").write_text("export {};")
+    monkeypatch.setattr(bootstrap, "WEB_DIST", tmp_path)
+
+    async def workflow():
+        async with _client(create_app()) as client:
+            response = await client.get("/app/")
+            assert response.status_code == 200 and "Countersign" in response.text
+            asset = await client.get("/app/assets/main.js")
+            assert asset.status_code == 200 and asset.text == "export {};"
+            deep_link = await client.get("/app/inbox", headers={"Accept": "text/html"})
+            assert deep_link.status_code == 200 and deep_link.text == response.text
+            assert (await client.get("/app/assets/missing.js")).status_code == 404
+
+    asyncio.run(workflow())

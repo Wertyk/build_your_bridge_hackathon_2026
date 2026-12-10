@@ -1,14 +1,19 @@
 """Compose the application's infrastructure and entry point dependencies."""
 
+import asyncio
+import logging
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 from fastapi import FastAPI
 from pydantic import SecretStr, ValidationError
+from starlette.concurrency import run_in_threadpool
 from stellar_sdk import Network
 from stellar_sdk.exceptions import SdkError
 
@@ -16,29 +21,51 @@ from countersign.adapters.fystack import FystackClient
 from countersign.adapters.fystack.gateway import FystackCustodyGateway
 from countersign.adapters.gaian import GaianClient
 from countersign.adapters.gaian.gateway import GaianOffRampGateway
+from countersign.adapters.http.api_contract import create_contract_app
+from countersign.adapters.http.auth import OperatorTokens
 from countersign.adapters.http.health import router as health_router
+from countersign.adapters.http.routes import ApiServices
+from countersign.adapters.http.sse import PayoutEventJournal, stops_polling
 from countersign.adapters.http.static import WEB_DIST, mount_web_app
+from countersign.adapters.llm.factory import build_invoice_field_extractor
+from countersign.adapters.qr import PdfImageQrDecoder
+from countersign.adapters.reflector import ReflectorFxOracle, ReflectorRpcError
 from countersign.adapters.registry.json_registry import JsonSupplierRegistry
+from countersign.adapters.sqlite.batch_repository import SQLiteBatchRepository
+from countersign.adapters.sqlite.invoice_repository import SQLiteInvoiceRepository
 from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
 from countersign.adapters.stellar import StellarClient
 from countersign.adapters.stellar.gateway import StellarLedgerGateway
+from countersign.application.approve_batch import ApproveBatch
+from countersign.application.build_passport import BuildPaymentPassport
+from countersign.application.create_batch import CreateBatch
 from countersign.application.execute_payout import ExecutePayout
+from countersign.application.ingest_invoice import IngestInvoice
 from countersign.application.ports import (
+    BatchRepository,
     Clock,
     CustodyGateway,
     EventPublisher,
+    FxOracle,
     LedgerGateway,
     OffRampGateway,
     PayoutConflict,
     PayoutRepository,
+    VaultBusy,
 )
+from countersign.application.start_payout import StartPayout
 from countersign.application.verify_payee import VerifyPayee
-from countersign.domain.payout import Payout, PayoutRail
+from countersign.domain.passport import OracleRate
+from countersign.domain.payout import Payout, PayoutRail, WithdrawalRef
 from countersign.domain.qr import ParsedQr
 from countersign.domain.vop import VopResult
 from countersign.entrypoints.settings import Settings
 
 _HORIZON_TESTNET = "https://horizon-testnet.stellar.org"
+_REFLECTOR_FX_CONTRACT = "CBKGPWGKSKZF52CFHMTRR23TBWTPMRDIYZ4O2P5VS65BMHYH4DXMCJZC"
+_LOG = logging.getLogger(__name__)
+_RAIL_SETTINGS = ("USDC_ISSUER", "VAULT_PUBLIC", "VAULT_SECRET", "TREASURY_ADDRESS")
+_CUSTODY_SETTINGS = ("FYSTACK_API_KEY", "FYSTACK_API_SECRET", "FYSTACK_WALLET_ID")
 
 
 class CliConfigurationError(ValueError):
@@ -98,46 +125,10 @@ def build_cli_services(settings: Settings | None = None) -> CliServices:
 def _run_configured_payout(
     settings: Settings, gaian: dict[str, str], payout: Payout, events: EventPublisher
 ) -> Payout:
-    config = _require_settings(
-        settings,
-        "GAIAN_USER_ID",
-        "FYSTACK_API_KEY",
-        "FYSTACK_API_SECRET",
-        "FYSTACK_WALLET_ID",
-        "USDC_ISSUER",
-        "VAULT_PUBLIC",
-        "VAULT_SECRET",
-        "TREASURY_ADDRESS",
-    )
+    config = _require_settings(settings, "GAIAN_USER_ID", *_CUSTODY_SETTINGS, *_RAIL_SETTINGS)
     clock = _SystemClock()
     with ExitStack() as clients:
-        try:
-            rail = PayoutRail(
-                config["VAULT_PUBLIC"],
-                config["TREASURY_ADDRESS"],
-                Network.TESTNET_NETWORK_PASSPHRASE,
-                config["USDC_ISSUER"],
-            )
-            stellar = clients.enter_context(
-                StellarClient(
-                    base_url=_HORIZON_TESTNET,
-                    network_passphrase=rail.network_passphrase,
-                    usdc_issuer=rail.usdc_issuer,
-                )
-            )
-            horizon = clients.enter_context(
-                httpx.Client(
-                    base_url=_HORIZON_TESTNET,
-                    timeout=10.0,
-                    trust_env=False,
-                )
-            )
-            ledger = StellarLedgerGateway(stellar, horizon, rail, config["VAULT_SECRET"], clock)
-        except (SdkError, ValueError):
-            raise CliConfigurationError(
-                "Invalid Stellar rail. Check USDC_ISSUER, VAULT_PUBLIC, VAULT_SECRET and TREASURY_ADDRESS."
-            ) from None
-
+        rail, ledger = _build_stellar_rail(clients, config, clock)
         gaian_client = clients.enter_context(
             GaianClient(gaian["GAIAN_API_KEY"], gaian["GAIAN_SECRET"])
         )
@@ -154,6 +145,33 @@ def _run_configured_payout(
         return build_payout_runner(repository, custody, offramp, ledger, clock, rail)(
             payout, events
         )
+
+
+def _build_stellar_rail(
+    clients: ExitStack, config: dict[str, str], clock: Clock
+) -> tuple[PayoutRail, StellarLedgerGateway]:
+    try:
+        rail = PayoutRail(
+            config["VAULT_PUBLIC"],
+            config["TREASURY_ADDRESS"],
+            Network.TESTNET_NETWORK_PASSPHRASE,
+            config["USDC_ISSUER"],
+        )
+        stellar = clients.enter_context(
+            StellarClient(
+                base_url=_HORIZON_TESTNET,
+                network_passphrase=rail.network_passphrase,
+                usdc_issuer=rail.usdc_issuer,
+            )
+        )
+        horizon = clients.enter_context(
+            httpx.Client(base_url=_HORIZON_TESTNET, timeout=10.0, trust_env=False)
+        )
+        return rail, StellarLedgerGateway(stellar, horizon, rail, config["VAULT_SECRET"], clock)
+    except (SdkError, ValueError):
+        raise CliConfigurationError(
+            "Invalid Stellar rail. Check USDC_ISSUER, VAULT_PUBLIC, VAULT_SECRET and TREASURY_ADDRESS."
+        ) from None
 
 
 def build_payout_runner(
@@ -175,12 +193,14 @@ def build_payout_runner(
                 saved.fiat_amount,
                 saved.fiat_currency,
                 saved.approved_ceiling,
+                saved.recipient,
             ) != (
                 payout.idempotency_key,
                 payout.qr,
                 payout.fiat_amount,
                 payout.fiat_currency,
                 payout.approved_ceiling,
+                payout.recipient,
             ):
                 raise
 
@@ -191,8 +211,174 @@ def build_payout_runner(
     return run_payout
 
 
-def build_app(*, web_dist: Path = WEB_DIST) -> FastAPI:
-    app = FastAPI(title="Countersign")
+class PayoutPoller:
+    """One coroutine per payout, kept alive across transient provider failures."""
+
+    def __init__(
+        self, payouts: PayoutRepository, execute: ExecutePayout, *, interval: float = 3
+    ) -> None:
+        self._payouts = payouts
+        self._execute = execute
+        self._interval = interval
+        self._stopping = asyncio.Event()
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    def schedule(self, payout_id: str) -> None:
+        if not self._stopping.is_set() and payout_id not in self._tasks:
+            self._tasks[payout_id] = asyncio.create_task(self._poll(payout_id))
+
+    async def resume(self, batches: BatchRepository) -> None:
+        for payout in await run_in_threadpool(self._payouts.list):
+            if not stops_polling(payout.state) and await run_in_threadpool(batches.get, payout.id):
+                self.schedule(payout.id)
+
+    async def close(self) -> None:
+        self._stopping.set()
+        await asyncio.gather(*self._tasks.values())
+
+    async def _poll(self, payout_id: str) -> None:
+        delay = self._interval
+        try:
+            while not self._stopping.is_set():
+                try:
+                    snapshot = await run_in_threadpool(self._payouts.get, payout_id)
+                    if snapshot is None or stops_polling(snapshot.state):
+                        return
+                    payout = await run_in_threadpool(self._execute.run, payout_id)
+                    if stops_polling(payout.state):
+                        return
+                    delay = self._interval
+                except VaultBusy:
+                    delay = self._interval
+                except Exception as error:  # noqa: BLE001 - supervise unexpected provider failures
+                    _LOG.warning("Payout polling failed (%s). Retrying.", type(error).__name__)
+                    delay = min(delay * 2, 30 * 60)
+
+                try:
+                    await asyncio.wait_for(self._stopping.wait(), timeout=delay)
+                except TimeoutError:
+                    pass
+        finally:
+            del self._tasks[payout_id]
+
+
+class _OptionalFxOracle:
+    def __init__(self, oracle: FxOracle) -> None:
+        self._oracle = oracle
+
+    def usd_per_unit(self, currency: str) -> OracleRate | None:
+        try:
+            return self._oracle.usd_per_unit(currency)
+        except (ReflectorRpcError, SdkError, ValueError):
+            return None
+
+
+def _configure_gaian(settings: Settings, clients: ExitStack) -> GaianOffRampGateway | None:
+    try:
+        gaian = _require_settings(settings, "GAIAN_API_KEY", "GAIAN_SECRET")
+    except CliConfigurationError:
+        return None
+    client = clients.enter_context(GaianClient(gaian["GAIAN_API_KEY"], gaian["GAIAN_SECRET"]))
+    return GaianOffRampGateway(
+        client, user_id=settings.gaian_user_id, vault_address=settings.vault_public
+    )
+
+
+class _HttpFystackCustodyGateway(FystackCustodyGateway):
+    def request_withdrawal(
+        self, amount: Decimal, destination: str, idempotency_key: str
+    ) -> WithdrawalRef:
+        # Keep the caller's key in SQLite. Fystack requires a UUID on its wire.
+        provider_key = str(
+            uuid5(NAMESPACE_URL, f"urn:countersign:fystack-withdrawal:{idempotency_key}")
+        )
+        return super().request_withdrawal(amount, destination, provider_key)
+
+
+def _configure_poller(
+    settings: Settings,
+    clients: ExitStack,
+    payouts: PayoutRepository,
+    offramp: OffRampGateway | None,
+    clock: Clock,
+    events: EventPublisher,
+) -> PayoutPoller | None:
+    if offramp is None:
+        return None
+    try:
+        config = _require_settings(settings, "GAIAN_USER_ID", *_CUSTODY_SETTINGS, *_RAIL_SETTINGS)
+        rail, ledger = _build_stellar_rail(clients, config, clock)
+    except CliConfigurationError as error:
+        _LOG.info("Payout execution unavailable. %s", error)
+        return None
+
+    client = clients.enter_context(
+        FystackClient(config["FYSTACK_API_KEY"], config["FYSTACK_API_SECRET"])
+    )
+    custody = _HttpFystackCustodyGateway(
+        client, wallet_id=config["FYSTACK_WALLET_ID"], vault_address=rail.vault_address
+    )
+    return PayoutPoller(
+        payouts, ExecutePayout(payouts, custody, offramp, ledger, events, clock, rail)
+    )
+
+
+def build_app(settings: Settings | None = None, *, web_dist: Path | None = None) -> FastAPI:
+    settings = settings if settings is not None else Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        with ExitStack() as clients:
+            invoices = SQLiteInvoiceRepository(settings.db_path)
+            batches = SQLiteBatchRepository(settings.db_path)
+            payouts = SQLitePayoutRepository(settings.db_path)
+            events = PayoutEventJournal()
+            clock = _SystemClock()
+
+            offramp = _configure_gaian(settings, clients)
+            poller = _configure_poller(settings, clients, payouts, offramp, clock, events)
+            reflector_client = clients.enter_context(httpx.Client(timeout=5.0, trust_env=False))
+            fx = _OptionalFxOracle(
+                ReflectorFxOracle(
+                    settings.reflector_rpc_url, _REFLECTOR_FX_CONTRACT, reflector_client
+                )
+            )
+            ingest = None
+            if offramp is not None:
+                ingest = IngestInvoice(
+                    PdfImageQrDecoder(),
+                    build_invoice_field_extractor(settings),
+                    VerifyPayee(offramp, JsonSupplierRegistry(settings.registry_path)),
+                )
+            create_batch = None
+            if offramp is not None and settings.gaian_user_id and settings.vault_public:
+                create_batch = CreateBatch(invoices, batches, offramp, clock)
+
+            app.state.api_services = ApiServices(
+                invoices=invoices,
+                batches=batches,
+                payouts=payouts,
+                events=events,
+                clock=clock,
+                approve_batch=ApproveBatch(batches, clock),
+                start_payout=StartPayout(batches, invoices, payouts),
+                build_passport=BuildPaymentPassport(fx),
+                ingest_invoice=ingest,
+                create_batch=create_batch,
+                schedule_payout=poller.schedule if poller else None,
+            )
+            try:
+                if poller is not None:
+                    await poller.resume(batches)
+                yield
+            finally:
+                if poller is not None:
+                    await poller.close()
+                del app.state.api_services
+
+    app = create_contract_app(lifespan=lifespan)
+    tokens = settings.operator_tokens
+    app.state.operator_tokens = OperatorTokens(tokens.get_secret_value() if tokens else "")
     app.include_router(health_router)
-    mount_web_app(app, web_dist)
+    mount_web_app(app, web_dist if web_dist is not None else WEB_DIST)
     return app

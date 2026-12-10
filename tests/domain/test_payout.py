@@ -4,8 +4,10 @@ from decimal import Decimal
 import pytest
 
 from countersign.domain.payout import InvalidTransition, Payout, PayoutState, Quote, amount
+from countersign.domain.vop import BankDetails
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
+RECIPIENT = BankDetails("970407", "00123456")
 S = PayoutState
 
 TRANSITIONS = {
@@ -29,7 +31,9 @@ TRANSITIONS = {
 def test_state_transition_matrix():
     assert set(TRANSITIONS) == set(S)
     for source, allowed in TRANSITIONS.items():
-        payout = Payout("payout", "key", "qr", Decimal(150), "VND", Decimal(10), state=source)
+        payout = Payout(
+            "payout", "key", "qr", Decimal(150), "VND", Decimal(10), RECIPIENT, state=source
+        )
         for target in S:
             if target in allowed:
                 assert payout.transition(target).state == target
@@ -39,7 +43,7 @@ def test_state_transition_matrix():
 
 
 def test_quote_at_ceiling_is_allowed_and_expires_at_exact_deadline():
-    payout = Payout("payout", "key", "qr", Decimal(150), "VND", Decimal(10))
+    payout = Payout("payout", "key", "qr", Decimal(150), "VND", Decimal(10), RECIPIENT)
     quote = Quote("quote", Decimal("10.0000000"), payout.fiat_amount, "VND", NOW)
     assert payout.accepts_price(quote)
     assert quote.is_expired(NOW)
@@ -61,7 +65,7 @@ def test_decimal_amount_uses_all_seven_places():
 
 
 def test_refund_preserves_terminal_outcome():
-    payout = Payout("payout", "key", "qr", Decimal(150), "VND", Decimal(10))
+    payout = Payout("payout", "key", "qr", Decimal(150), "VND", Decimal(10), RECIPIENT)
     failed = payout.transition(S.FAILED, failure_reason="policy denied")
     refunded = failed.transition(S.REMAINDER_RETURNED)
     assert refunded.outcome == S.FAILED

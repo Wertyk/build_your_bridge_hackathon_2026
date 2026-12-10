@@ -1,0 +1,459 @@
+"""Resolve the UI's invoice, approval, payout and passport requests."""
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from email import policy
+from email.parser import BytesParser
+from typing import Annotated
+from uuid import uuid4
+
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from starlette.concurrency import run_in_threadpool
+
+from countersign.adapters.gaian import GaianError
+from countersign.application.approve_batch import ApproveBatch
+from countersign.application.build_passport import BuildPaymentPassport
+from countersign.application.create_batch import CreateBatch
+from countersign.application.ingest_invoice import IngestInvoice
+from countersign.application.ports import (
+    BatchRepository,
+    Clock,
+    InvoiceRepository,
+    PayoutRepository,
+)
+from countersign.application.start_payout import StartPayout
+from countersign.domain.batch import Batch, BatchConflict, BatchNotFound, InvoiceRecord
+from countersign.domain.invoice import ExtractedFields, FieldValue
+from countersign.domain.payout import TERMINAL_OUTCOMES, PayoutState, amount
+from countersign.domain.vop import BankDetails, verify_payee
+
+from . import dto, mapping
+from .auth import OperatorRoute, require_operator
+from .passport_csv import export_passports_csv
+from .sse import PayoutEventJournal, PayoutStreamResponse, current_event
+
+router = APIRouter(prefix="/api", route_class=OperatorRoute)
+_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+_INVOICE_TYPES = {"application/pdf", "image/png", "image/jpeg"}
+_UPLOAD_SCHEMA = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {
+                        "file": {"type": "string", "format": "binary"},
+                        "supplierName": {"type": "string"},
+                        "invoiceNumber": {"type": "string"},
+                    },
+                },
+                "encoding": {"file": {"contentType": "application/pdf, image/png, image/jpeg"}},
+            }
+        },
+    }
+}
+_AUTH_REQUIRED = {
+    401: {
+        "model": dto.ErrorResponse,
+        "description": "A valid operator token is required.",
+        "headers": {"WWW-Authenticate": {"schema": {"type": "string", "example": "Bearer"}}},
+    }
+}
+_UNAVAILABLE = {503: {"model": dto.ErrorResponse, "description": "Provider settings are missing."}}
+_PROVIDER_ERROR = {502: {"model": dto.ErrorResponse, "description": "The provider request failed."}}
+_BATCH_ERRORS = {
+    404: {"model": dto.ErrorResponse, "description": "The batch or invoice is unknown."},
+    409: {"model": dto.ErrorResponse, "description": "The batch cannot start a payout."},
+}
+
+
+@dataclass(frozen=True)
+class ApiServices:
+    invoices: InvoiceRepository
+    batches: BatchRepository
+    payouts: PayoutRepository
+    events: PayoutEventJournal
+    clock: Clock
+    approve_batch: ApproveBatch
+    start_payout: StartPayout
+    build_passport: BuildPaymentPassport
+    ingest_invoice: IngestInvoice | None = None
+    create_batch: CreateBatch | None = None
+    schedule_payout: Callable[[str], None] | None = None
+    stellar_source: str = "Horizon testnet"
+    gaian_source: str = "Gaian sandbox order status"
+
+
+def _services(request: Request) -> ApiServices:
+    services = getattr(request.app.state, "api_services", None)
+    if services is None:
+        raise HTTPException(503, "Countersign services are unavailable")
+    return services
+
+
+Services = Annotated[ApiServices, Depends(_services)]
+Operator = Annotated[str, Depends(require_operator)]
+
+
+def _invoice_dto(invoice: InvoiceRecord) -> dto.Invoice:
+    return mapping.map_invoice(
+        invoice_id=invoice.id,
+        invoice_hash=invoice.invoice_hash,
+        invoice_number=invoice.invoice_number,
+        supplier_name=invoice.supplier_name,
+        currency=invoice.fiat_currency,
+        amount=invoice.fiat_amount,
+        received_at=invoice.received_at,
+        vop=invoice.vop,
+    )
+
+
+@router.get("/invoices", response_model=list[dto.Invoice])
+def list_invoices(services: Services) -> list[dto.Invoice]:
+    return [_invoice_dto(invoice) for invoice in services.invoices.list()]
+
+
+@router.get(
+    "/invoices/{id}",
+    response_model=dto.Invoice,
+    responses={404: {"model": dto.ErrorResponse, "description": "Invoice not found."}},
+)
+def get_invoice(id: str, services: Services) -> dto.Invoice:
+    invoice = services.invoices.get(id)
+    if invoice is None:
+        raise HTTPException(404, "Invoice not found")
+    return _invoice_dto(invoice)
+
+
+async def _read_upload(request: Request) -> tuple[bytes, str, ExtractedFields | None]:
+    content_type = request.headers.get("content-type", "")
+    if (
+        "\r" in content_type
+        or "\n" in content_type
+        or not content_type.lower().startswith("multipart/form-data")
+    ):
+        raise HTTPException(400, "Upload one PDF, PNG or JPEG as multipart/form-data")
+
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > _MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "The invoice upload exceeds 10 MiB")
+        data.extend(chunk)
+
+    headers = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1")
+    return await run_in_threadpool(_decode_upload, headers + data)
+
+
+def _decode_upload(body: bytes) -> tuple[bytes, str, ExtractedFields | None]:
+    message = BytesParser(policy=policy.default).parsebytes(body)
+    if message.defects or not message.is_multipart():
+        raise HTTPException(400, "Invalid multipart invoice upload")
+
+    fields: dict[str, FieldValue] = {}
+    document = None
+    media_type = ""
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if (
+            part.defects
+            or part.is_multipart()
+            or part.get_content_disposition() != "form-data"
+            or part.get("content-transfer-encoding") is not None
+        ):
+            raise HTTPException(400, "Invalid multipart invoice field")
+
+        if name == "file" and document is None and part.get_filename():
+            media_type = part.get_content_type()
+            if media_type not in _INVOICE_TYPES:
+                raise HTTPException(400, "Upload an invoice as PDF, PNG or JPEG")
+            document = part.get_payload(decode=True)
+        elif name in {"supplierName", "invoiceNumber"} and name not in fields:
+            try:
+                value = part.get_payload(decode=True).decode("utf-8").strip()
+            except UnicodeDecodeError:
+                raise HTTPException(400, "Invoice form fields must be UTF-8") from None
+            fields[name] = FieldValue(value, "manual")
+        else:
+            raise HTTPException(400, "Unexpected or repeated invoice form field")
+
+    if document is None:
+        raise HTTPException(400, "The invoice file is required")
+    manual = (
+        ExtractedFields(
+            supplier_name=fields.get("supplierName"), invoice_number=fields.get("invoiceNumber")
+        )
+        if fields
+        else None
+    )
+    return document, media_type, manual
+
+
+def _store_invoice(
+    services: ApiServices, document: bytes, media_type: str, manual: ExtractedFields | None
+) -> dto.Invoice:
+    assert services.ingest_invoice is not None
+    try:
+        ingested = services.ingest_invoice(
+            document,
+            media_type,
+            manual_fields=manual
+            if manual and manual.supplier_name and manual.supplier_name.value
+            else None,
+            seen_invoice_hashes=services.invoices.seen_hashes(),
+        )
+        qr = ingested.qr
+        assert qr.bank_bin and qr.account_number and qr.amount is not None
+        fiat_amount = amount(qr.amount)
+        if fiat_amount == 0:
+            raise ValueError("The VietQR payment amount must be positive")
+    except (GaianError, httpx.HTTPError):
+        raise HTTPException(502, "The provider could not verify the invoice QR") from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+    supplier = ingested.fields.supplier_name
+    number = (manual.invoice_number if manual else None) or ingested.fields.invoice_number
+    vop = ingested.vop or verify_payee(
+        invoice_name="",
+        bank_name=None,
+        bank_details=BankDetails(qr.bank_bin, qr.account_number),
+        suppliers=(),
+        invoice_hash=ingested.invoice_hash,
+        seen_invoice_hashes=frozenset(),
+    )
+    invoice = InvoiceRecord(
+        id=str(uuid4()),
+        invoice_hash=ingested.invoice_hash,
+        invoice_number=number.value if number and number.value else qr.purpose or "",
+        supplier_name=supplier.value.strip() if supplier else "",
+        qr=qr.raw,
+        fiat_amount=fiat_amount,
+        fiat_currency="VND",
+        received_at=services.clock.now(),
+        vop=vop,
+    )
+    if not services.invoices.add(invoice):
+        duplicate = verify_payee(
+            invoice_name=vop.invoice_name,
+            bank_name=vop.bank_name,
+            bank_details=vop.bank_details,
+            suppliers=(),
+            invoice_hash=invoice.invoice_hash,
+            seen_invoice_hashes={invoice.invoice_hash},
+        )
+        invoice = replace(invoice, vop=duplicate)
+        services.invoices.add(invoice)
+    return _invoice_dto(invoice)
+
+
+@router.post(
+    "/invoices",
+    status_code=201,
+    response_model=dto.Invoice,
+    openapi_extra=_UPLOAD_SCHEMA,
+    responses={
+        **_AUTH_REQUIRED,
+        **_UNAVAILABLE,
+        **_PROVIDER_ERROR,
+        400: {
+            "model": dto.ErrorResponse,
+            "description": "Invalid invoice or QR. A single VietQR in VND is required.",
+        },
+        413: {"model": dto.ErrorResponse, "description": "The invoice upload exceeds 10 MiB."},
+    },
+)
+async def upload_invoice(request: Request, operator: Operator, services: Services) -> dto.Invoice:
+    if services.ingest_invoice is None:
+        raise HTTPException(503, "Configure Gaian credentials to verify invoice QR codes")
+    document, media_type, manual = await _read_upload(request)
+    return await run_in_threadpool(_store_invoice, services, document, media_type, manual)
+
+
+def _batch_dto(batch: Batch, payouts: PayoutRepository) -> dto.Batch:
+    payout = payouts.get(batch.id)
+    if payout is None:
+        status = dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
+    elif (payout.outcome or payout.state) == PayoutState.COMPLETED:
+        status = dto.BatchStatus.PAID
+    elif (payout.outcome or payout.state) in TERMINAL_OUTCOMES | {PayoutState.NEEDS_REAPPROVAL}:
+        status = dto.BatchStatus.FAILED
+    else:
+        status = dto.BatchStatus.PAYING
+    return dto.Batch(
+        id=batch.id,
+        invoice_ids=list(batch.invoice_ids),
+        ceiling_usdc=format(batch.ceiling_usdc, "f"),
+        approvals=[dto.Approval(approver=name, at=at) for name, at in batch.approvals],
+        required_approvals=batch.required_approvals,
+        status=status,
+        quote=mapping.map_quote(batch.quote),
+        payout_id=payout.id if payout is not None else None,
+    )
+
+
+@router.post(
+    "/batches",
+    status_code=201,
+    response_model=dto.Batch,
+    responses={
+        **_AUTH_REQUIRED,
+        **_UNAVAILABLE,
+        **_PROVIDER_ERROR,
+        404: {"model": dto.ErrorResponse, "description": "At least one invoice ID is unknown."},
+        409: {
+            "model": dto.ErrorResponse,
+            "description": "At least one invoice is blocked or already has a payable batch.",
+        },
+    },
+)
+def create_batch(batch: dto.BatchCreate, operator: Operator, services: Services) -> dto.Batch:
+    if services.create_batch is None:
+        raise HTTPException(
+            503, "Configure Gaian credentials, user ID and the vault to quote a batch"
+        )
+    try:
+        created = services.create_batch(tuple(batch.invoice_ids))
+    except BatchNotFound as error:
+        raise HTTPException(404, str(error)) from None
+    except BatchConflict as error:
+        raise HTTPException(409, str(error)) from None
+    except (GaianError, httpx.HTTPError, ValueError):
+        raise HTTPException(502, "The provider could not quote the selected invoices") from None
+    return _batch_dto(created, services.payouts)
+
+
+@router.get("/batches/{id}", response_model=dto.Batch, responses={404: _BATCH_ERRORS[404]})
+def get_batch(id: str, services: Services) -> dto.Batch:
+    batch = services.batches.get(id)
+    if batch is None:
+        raise HTTPException(404, "Batch not found")
+    return _batch_dto(batch, services.payouts)
+
+
+@router.post(
+    "/batches/{id}/approve",
+    response_model=dto.Batch,
+    responses={**_AUTH_REQUIRED, 404: _BATCH_ERRORS[404]},
+)
+def approve_batch(id: str, operator: Operator, services: Services) -> dto.Batch:
+    try:
+        batch = services.approve_batch(id, operator)
+    except BatchNotFound as error:
+        raise HTTPException(404, str(error)) from None
+    return _batch_dto(batch, services.payouts)
+
+
+@router.post(
+    "/batches/{id}/payout",
+    response_model=dto.PayoutStarted,
+    responses={**_AUTH_REQUIRED, **_UNAVAILABLE, **_BATCH_ERRORS},
+)
+async def start_payout(
+    id: str,
+    idempotency_key: Annotated[str, Header(alias="X-Idempotency-Key", min_length=1, pattern=r"\S")],
+    operator: Operator,
+    services: Services,
+) -> dto.PayoutStarted:
+    if services.schedule_payout is None:
+        raise HTTPException(503, "Configure Gaian, Fystack and Stellar to start a payout")
+    try:
+        payout = await run_in_threadpool(services.start_payout, id, idempotency_key)
+    except BatchNotFound as error:
+        raise HTTPException(404, str(error)) from None
+    except BatchConflict as error:
+        raise HTTPException(409, str(error)) from None
+    services.schedule_payout(payout.id)
+    return mapping.map_payout(payout)
+
+
+@router.get(
+    "/payouts/{id}/events",
+    response_class=PayoutStreamResponse,
+    responses={
+        200: {
+            "model": dto.PayoutEvent,
+            "content": {"text/event-stream": {"schema": {"type": "object"}}},
+            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field.",
+            "headers": {"Cache-Control": {"schema": {"type": "string", "example": "no-cache"}}},
+        },
+        404: {
+            "description": "Payout not found.",
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
+            },
+        },
+    },
+)
+def payout_events(id: str, services: Services) -> PayoutStreamResponse:
+    payout = services.payouts.get(id)
+    if payout is None:
+        raise HTTPException(404, "Payout not found")
+    return PayoutStreamResponse(
+        services.events.stream(payout.id, current_event(payout, services.clock.now())),
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _read_passport(id: str, services: ApiServices) -> dto.Passport:
+    payout = services.payouts.get(id)
+    batch = services.batches.get(id)
+    if (
+        payout is None
+        or batch is None
+        or not (payout.state == PayoutState.COMPLETED or payout.outcome == PayoutState.COMPLETED)
+    ):
+        raise HTTPException(404, "Completed payout passport not found")
+    invoice = services.invoices.get(batch.invoice_ids[0])
+    if invoice is None:
+        raise HTTPException(404, "Completed payout passport not found")
+
+    passport = services.build_passport(
+        payout,
+        invoice_hash=invoice.invoice_hash,
+        vop=invoice.vop,
+        approvals=batch.approvals,
+        stellar_source=services.stellar_source,
+        gaian_source=services.gaian_source,
+    )
+    reference = (
+        f"order {passport.order_id} · vault-tx {passport.vault_to_gaian_tx}"
+        f" · treasury-tx {passport.treasury_to_vault_tx}"
+        f" · {passport.fiat_amount.normalize():f} {passport.fiat_currency}"
+        f" · {passport.usdc_amount:f} USDC · completed"
+    )
+    return mapping.map_payment_passport(passport, reference)
+
+
+_PASSPORT_NOT_FOUND = {
+    404: {"model": dto.ErrorResponse, "description": "Completed payout passport not found."}
+}
+
+
+@router.get("/passports/{id}", response_model=dto.Passport, responses=_PASSPORT_NOT_FOUND)
+def get_passport(id: str, services: Services) -> dto.Passport:
+    return _read_passport(id, services)
+
+
+@router.get(
+    "/passports/{id}/csv",
+    response_class=Response,
+    responses={
+        **_PASSPORT_NOT_FOUND,
+        200: {
+            "content": {"text/csv": {"schema": {"type": "string"}}},
+            "headers": {"Content-Disposition": {"schema": {"type": "string"}}},
+        },
+    },
+)
+def get_passport_csv(id: str, services: Services) -> Response:
+    passport = _read_passport(id, services)
+    return Response(
+        export_passports_csv([passport]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="passport-{passport.payout_id}.csv"'
+        },
+    )

@@ -28,3 +28,4 @@ forbidden_modules =
     anthropic
     cv2
     pypdfium2
+    numpy

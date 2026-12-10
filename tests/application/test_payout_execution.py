@@ -1,12 +1,16 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Event
 
+import httpx
 import pytest
 from test_payout_repository import MemoryPayoutRepository
 
+from countersign.adapters.gaian import GaianClient, GaianError
+from countersign.adapters.gaian.gateway import GaianOffRampGateway
 from countersign.application.execute_payout import ExecutePayout
 from countersign.domain.payout import (
     GaianStatus,
@@ -26,12 +30,15 @@ from countersign.domain.payout import (
     WithdrawalStatus,
     XdrRejected,
 )
+from countersign.domain.vop import BankDetails
 from countersign.domain.xdr_guard import Check, GuardResult
 
 S = PayoutState
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 RAIL = PayoutRail("vault", "treasury", "test network", "issuer")
 D = Decimal
+GAIAN_URL = "https://sandbox.gaian.network/api/v2"
+RECIPIENT = BankDetails("970407", "00123456")
 
 
 @dataclass
@@ -102,6 +109,7 @@ class Gateways:
             fiat_amount,
             fiat_currency,
             self.clock.now() + timedelta(seconds=120),
+            recipient=RECIPIENT,
         )
         self.quotes.append(quote)
         return quote
@@ -195,7 +203,7 @@ class Events(list):
 @pytest.fixture
 def scenario():
     repo = MemoryPayoutRepository()
-    repo.save(Payout("payout", "key", "qr", D(150), "VND", D(10)))
+    repo.save(Payout("payout", "key", "qr", D(150), "VND", D(10), RECIPIENT))
     clock = FixedClock()
     gateways = Gateways(clock)
     events = Events()
@@ -516,3 +524,198 @@ def test_order_expires_before_signing(scenario):
     assert execute.run("payout").outcome == S.EXPIRED
     assert "sign_if_valid" not in gateways.logs
     assert "signed-payment" not in gateways.logs
+
+
+@pytest.fixture
+def execute_with_gaian(scenario):
+    _, repo, gateways, clock, events = scenario
+    with GaianClient("test-key", "test-signing-value") as client:
+        offramp = GaianOffRampGateway(client, user_id="test-user", vault_address=RAIL.vault_address)
+        yield ExecutePayout(repo, gateways, offramp, gateways, events, clock, RAIL)
+
+
+@pytest.mark.respx(assert_all_called=False)
+@pytest.mark.parametrize(
+    "qr_info",
+    [
+        {"bankBin": "970407", "accountNumber": "00987654"},
+        {"bankBin": "970415", "accountNumber": "00123456"},
+        None,
+        {"bankBin": "970407"},
+    ],
+    ids=["account-changed", "bin-changed", "no-details", "incomplete-details"],
+)
+def test_quote_recipient_mismatch_refunds_without_creating_order(
+    scenario, execute_with_gaian, respx_mock, qr_info
+):
+    execute, _, gateways, clock, events = scenario
+    gateways.balance = D(10)
+    assert execute.step("payout").state == S.WITHDRAWAL_REQUESTED
+    funded = execute.step("payout")
+    assert funded.state == S.VAULT_FUNDED
+    respx_mock.post(f"{GAIAN_URL}/quote").respond(
+        json={
+            "data": {
+                "quoteId": "test-quote",
+                "chainId": 148,
+                "settlementCurrency": "USDC",
+                "settlementAmount": str(funded.approved_ceiling),
+                "expiresAt": (clock.now() + timedelta(minutes=2)).isoformat(),
+                "fiatAmount": int(funded.fiat_amount),
+                "fiatCurrency": funded.fiat_currency,
+                "qrInfo": qr_info,
+            }
+        }
+    )
+    order = respx_mock.post(f"{GAIAN_URL}/orders").respond(status_code=500)
+
+    payout = execute_with_gaian.run("payout")
+
+    assert not order.called
+    assert payout.outcome == S.FAILED
+    assert payout.state == S.REMAINDER_RETURNED
+    assert payout.failure_reason == "quote recipient differs from verified payee"
+    assert any(event.step == S.FAILED for event in events)
+    assert gateways.envelopes["signed-remainder"][1] == D(10)
+    assert gateways.balance == 0
+
+
+@pytest.mark.parametrize("status", [0, 1, 2], ids=["pending", "verified", "rejected"])
+def test_gaian_verify_responses(scenario, execute_with_gaian, respx_mock, status):
+    execute, _, gateways, _, events = scenario
+    gateways.balance = D(10)
+    for _ in range(7):
+        submitted = execute.step("payout")
+    assert submitted.state == S.SUBMITTED
+    tx_hash = submitted.payment.tx_hash
+    order_url = f"{GAIAN_URL}/orders/{submitted.order.id}"
+    order_data = {
+        "orderId": submitted.order.id,
+        "chainId": 148,
+        "settlementCurrency": "USDC",
+    }
+    order = respx_mock.get(order_url).respond(
+        json={"data": {**order_data, "statusLabel": "awaiting_deposit"}}
+    )
+    verify = respx_mock.post(f"{order_url}/verify")
+    verify_data = {"orderId": submitted.order.id, "transactionHash": tx_hash}
+    verify.respond(
+        json={
+            "data": {
+                **verify_data,
+                "status": status,
+                "statusLabel": ["pending", "verified", "failed"][status],
+                **({"reasonCode": "ORDER_EXPIRED"} if status == 2 else {}),
+            }
+        }
+    )
+
+    payout = execute_with_gaian.run("payout")
+
+    assert payout.stellar_status == StellarStatus.CONFIRMED
+    if status == 0:
+        assert payout.state == S.SUBMITTED
+        assert verify.call_count == 1
+        assert "prepare_remainder" not in gateways.logs
+        order.respond(
+            json={
+                "data": {
+                    **order_data,
+                    "statusLabel": "processing",
+                    "transactionHash": tx_hash,
+                }
+            }
+        )
+        verify.respond(json={"data": {**verify_data, "status": 1, "statusLabel": "verified"}})
+        payout = execute_with_gaian.run("payout")
+        assert payout.state == S.GAIAN_VERIFIED
+        assert verify.call_count == 2
+    elif status == 1:
+        assert payout.state == S.GAIAN_VERIFIED
+        assert verify.call_count == 1
+    else:
+        assert payout.state == S.REMAINDER_RETURNED
+        assert payout.outcome == S.FAILED
+        assert payout.gaian_status == GaianStatus.FAILED
+        assert "ORDER_EXPIRED" in payout.failure_reason
+        assert events[-1].stellar_status == StellarStatus.CONFIRMED
+        assert gateways.envelopes["signed-remainder"][1] == D(2)
+    assert payout.payment == submitted.payment
+    assert gateways.logs.count("signed-payment") == 1
+    assert all(
+        json.loads(call.request.content) == {"transactionHash": tx_hash} for call in verify.calls
+    )
+
+
+def test_gaian_order_rejection_refunds_funded_vault_once(scenario, execute_with_gaian, respx_mock):
+    execute, _, gateways, _, events = scenario
+    gateways.balance = D(10)
+    for _ in range(3):
+        quoted = execute.step("payout")
+    assert quoted.state == S.QUOTED
+    route = respx_mock.post(f"{GAIAN_URL}/orders").respond(
+        status_code=422, json={"success": False, "error": {"code": "INVALID_QUOTE"}}
+    )
+
+    payout = execute_with_gaian.run("payout")
+
+    assert payout.state == S.REMAINDER_RETURNED
+    assert payout.outcome == S.FAILED
+    assert "INVALID_QUOTE" in payout.failure_reason
+    assert any(event.step == S.FAILED for event in events)
+    assert gateways.balance == 0
+    assert gateways.envelopes["signed-remainder"][1] == D(10)
+    assert execute_with_gaian.run("payout") == payout
+    assert route.call_count == gateways.logs.count("signed-remainder") == 1
+    assert "signed-payment" not in gateways.logs
+
+
+@pytest.mark.parametrize("http_status", [None, 408, 409, 422, 429, 503])
+def test_gaian_ambiguous_order_keeps_funded_vault_and_never_reposts(
+    scenario, execute_with_gaian, respx_mock, http_status
+):
+    execute, repo, gateways, clock, _ = scenario
+    gateways.balance = D(10)
+    for _ in range(3):
+        execute.step("payout")
+    route = respx_mock.post(f"{GAIAN_URL}/orders")
+    if http_status is None:
+        route.mock(side_effect=httpx.ReadTimeout("order response timed out"))
+    else:
+        error = {} if http_status == 422 else {"code": "UNAVAILABLE"}
+        route.respond(status_code=http_status, json={"success": False, "error": error})
+
+    with pytest.raises(GaianError):
+        execute_with_gaian.run("payout")
+    saved = repo.get("payout")
+    clock.time = saved.quote.expires_at
+    assert saved.state == S.QUOTED
+    assert saved.order_request_key
+    assert execute_with_gaian.run("payout") == saved
+    assert route.call_count == 1
+    assert gateways.balance == D(10)
+    assert "prepare_remainder" not in gateways.logs
+
+
+@pytest.mark.parametrize(("checkpoint", "steps"), [(S.SIGNED, 6), (S.SUBMITTED, 7)])
+def test_final_ledger_failure_sets_stellar_status_and_preserves_gaian(scenario, checkpoint, steps):
+    execute, repo, gateways, _, events = scenario
+    gateways.balance = D(10)
+    for _ in range(steps):
+        payout = execute.step("payout")
+    assert payout.state == checkpoint
+    gateways.transactions[payout.payment.tx_hash] = LedgerStatus.FAILED
+    gateways.balance = D(10)
+
+    failed = execute.step("payout")
+
+    assert failed.state == S.FAILED
+    assert failed.stellar_status is StellarStatus.FAILED
+    assert failed.gaian_status == payout.gaian_status == GaianStatus.AWAITING_DEPOSIT
+    assert events[-1].step == S.FAILED
+    assert events[-1].stellar_status == failed.stellar_status
+    assert events[-1].gaian_status == failed.gaian_status
+    assert repo.get("payout") == failed
+    assert execute.run("payout").state == S.REMAINDER_RETURNED
+    assert gateways.balance == 0
+    assert "verify" not in gateways.logs

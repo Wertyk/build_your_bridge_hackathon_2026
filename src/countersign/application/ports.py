@@ -4,6 +4,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
+from countersign.domain.batch import Batch, InvoiceRecord
+from countersign.domain.invoice import ExtractedFields
+from countersign.domain.passport import OracleRate
 from countersign.domain.payout import (
     LedgerStatus,
     Order,
@@ -27,6 +30,24 @@ class PayeeLookup(Protocol):
 
 class SupplierRegistry(Protocol):
     def list_suppliers(self) -> tuple[Supplier, ...]: ...
+
+
+class QrDecoder(Protocol):
+    def decode(self, document: bytes, media_type: str) -> str:
+        """Return the sole distinct QR payload in the invoice."""
+        ...
+
+
+class InvoiceFieldExtractor(Protocol):
+    def extract(self, document: bytes, media_type: str) -> ExtractedFields | None:
+        """Return descriptive fields or None when manual input is needed."""
+        ...
+
+
+class FxOracle(Protocol):
+    def usd_per_unit(self, currency: str) -> OracleRate | None:
+        """Return USD per unit of fiat, or None when the oracle has no rate."""
+        ...
 
 
 class CustodyGateway(Protocol):
@@ -117,4 +138,26 @@ class EventPublisher(Protocol):
 class Clock(Protocol):
     def now(self) -> datetime:
         """Return a timezone-aware UTC instant."""
+        ...
+
+
+class InvoiceRepository(Protocol):
+    def get(self, invoice_id: str) -> InvoiceRecord | None: ...
+
+    def list(self) -> list[InvoiceRecord]: ...
+
+    def seen_hashes(self) -> set[str]: ...
+
+    def add(self, invoice: InvoiceRecord) -> bool:
+        """Save the invoice. Return False if a verified invoice with this hash raced the insert."""
+        ...
+
+
+class BatchRepository(Protocol):
+    def get(self, batch_id: str) -> Batch | None: ...
+
+    def add(self, batch: Batch) -> bool: ...
+
+    def update(self, previous: Batch, batch: Batch) -> bool:
+        """Compare and replace the saved approval snapshot."""
         ...
