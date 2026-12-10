@@ -3,7 +3,15 @@
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StringConstraints,
+    field_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from countersign.domain.payout import GaianStatus, PayoutState
@@ -90,14 +98,34 @@ class Quote(WireModel):
     expires_at: AwareDatetime
 
 
+class BatchStatus(StrEnum):
+    AWAITING_APPROVAL = "awaiting_approval"
+    APPROVED = "approved"
+    PAYING = "paying"
+    PAID = "paid"
+    FAILED = "failed"
+
+
+class BatchCreate(WireModel):
+    invoice_ids: list[str] = Field(min_length=1, json_schema_extra={"uniqueItems": True})
+
+    @field_validator("invoice_ids")
+    @classmethod
+    def validate_unique_invoice_ids(cls, invoice_ids: list[str]) -> list[str]:
+        if len(set(invoice_ids)) != len(invoice_ids):
+            raise ValueError("Invoice IDs must be unique")
+        return invoice_ids
+
+
 class Batch(WireModel):
     id: str
     invoice_ids: list[str]
     ceiling_usdc: Money
     approvals: list[Approval]
     required_approvals: int = Field(ge=0)
-    status: str
+    status: BatchStatus
     quote: Quote | None = None
+    payout_id: str | None = None
 
 
 class PayoutStarted(WireModel):

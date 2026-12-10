@@ -123,6 +123,7 @@ def test_batch_and_passport_use_the_matching_invoice_and_recorded_payment_terms(
     (approval,) = [row for row in fystack["withdrawal_approvals"] if row["status"] == "APPROVED"]
 
     assert (batch.id, batch.invoice_ids, batch.status) == ("batch-match", [match.id], "paid")
+    assert batch.payout_id == payout["id"]
     assert batch.ceiling_usdc == payout["approved_ceiling"]
     assert batch.required_approvals == match.vop.required_approvals == 1
     assert len(batch.approvals) == 1
@@ -160,6 +161,19 @@ def test_batch_and_passport_use_the_matching_invoice_and_recorded_payment_terms(
         f"treasury-tx {horizon['treasury_to_vault']['hash']} · "
         "2450000 VND · 95.8447980 USDC · completed"
     )
+
+
+def test_awaiting_approval_fixture_uses_the_same_recorded_batch():
+    approval_json = (API / "batch-awaiting-approval.json").read_bytes()
+    awaiting = Batch.model_validate_json(approval_json)
+    paid = Batch.model_validate_json((API / "batch.json").read_bytes())
+
+    assert awaiting.status == "awaiting_approval"
+    assert awaiting.approvals == []
+    assert awaiting.payout_id is None
+    assert json.loads(approval_json)["payoutId"] is None
+    state_fields = {"status", "approvals", "payout_id"}
+    assert awaiting.model_dump(exclude=state_fields) == paid.model_dump(exclude=state_fields)
 
 
 def test_payout_events_follow_recorded_sequence_and_clocks():
@@ -236,7 +250,13 @@ def test_all_api_fixtures_are_current(tmp_path):
     generated = tmp_path / "api"
     result = _generate(PROJECT, generated)
     assert result.returncode == 0, result.stderr
-    names = {"invoices.json", "batch.json", "payout-events.json", "passport.json"}
+    names = {
+        "invoices.json",
+        "batch.json",
+        "batch-awaiting-approval.json",
+        "payout-events.json",
+        "passport.json",
+    }
     assert {path.name for path in generated.iterdir()} == names
     for name in sorted(names):
         assert (API / name).read_bytes() == (generated / name).read_bytes(), (
