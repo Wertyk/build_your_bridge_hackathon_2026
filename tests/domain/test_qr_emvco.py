@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from countersign.domain.qr import QrError, generate_vietqr, make_poisoned_vietqr, parse_qr
+from countersign.domain.qr import (
+    QrError,
+    QrFormatError,
+    generate_vietqr,
+    make_poisoned_vietqr,
+    parse_qr,
+)
 
 SANDBOX_FIXTURE = Path(__file__).parents[1] / "fixtures" / "qr" / "gaian-sandbox-vietqr.txt"
 SANDBOX_QR = SANDBOX_FIXTURE.read_text(encoding="ascii").removesuffix("\n")
@@ -56,21 +62,24 @@ def test_generic_emvco_preserves_unknown_tags_and_php_currency() -> None:
         (_with_crc("0002015399704"), "Truncated value for tag 53"),
         (_with_crc("00020153005802VN"), "Zero-length value for tag 53"),
         (_with_crc("000201５３０３704"), "Invalid TLV header"),
+        (_with_crc("0002015802VN"), "Currency"),
+        (_with_crc("0002015303704"), "Country"),
         (_with_crc(SANDBOX_QR[:-8] + "5303608"), "Duplicate tag 53"),
         (_with_crc(SANDBOX_QR[:-8].replace("011697", "019997")), "Truncated value for tag 01"),
         (_with_crc(SANDBOX_QR[:-8] + "62050899X"), "Truncated value for tag 08"),
         (b"\xff", "UTF-8"),
+        ("00020153037045802VN5901\ud8006304FFFF", "UTF-8"),
     ],
 )
 def test_invalid_qr_is_rejected(raw: str | bytes, message: str) -> None:
-    with pytest.raises(QrError, match=message):
+    with pytest.raises(QrFormatError, match=message):
         parse_qr(raw)
 
 
 @pytest.mark.parametrize("amount", ["0", "-1", "3e2", "NaN", "1.2.3", "12345678901234"])
 def test_invalid_amount_is_rejected_with_valid_crc(amount: str) -> None:
     raw = _with_crc(SANDBOX_QR[:-8] + f"54{len(amount):02d}{amount}")
-    with pytest.raises(QrError, match="Amount"):
+    with pytest.raises(QrFormatError, match="Amount"):
         parse_qr(raw)
 
 
