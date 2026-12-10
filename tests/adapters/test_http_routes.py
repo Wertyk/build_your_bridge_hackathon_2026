@@ -647,7 +647,12 @@ def test_startup_resumes_a_payout_saved_before_the_worker_was_scheduled(scenario
                 Payout(
                     "cli-payout",
                     "cli-key",
-                    _qr(),
+                    generate_vietqr(
+                        bank_bin="970407",
+                        account_number="00123456",
+                        amount=Decimal(125000),
+                        purpose="UNRELATED CLI INVOICE",
+                    ),
                     Decimal(125000),
                     "VND",
                     Decimal("1.2592593"),

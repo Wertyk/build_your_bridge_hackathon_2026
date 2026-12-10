@@ -49,7 +49,10 @@ from countersign.adapters.replay.journal import ReplayEventJournal
 from countersign.adapters.replay.recording import ReplayRecording
 from countersign.adapters.sqlite.batch_repository import SQLiteBatchRepository
 from countersign.adapters.sqlite.invoice_repository import SQLiteInvoiceRepository
-from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
+from countersign.adapters.sqlite.payout_repository import (
+    PayoutMigrationError,
+    SQLitePayoutRepository,
+)
 from countersign.adapters.sqlite.provider_event_store import SQLiteProviderEventStore
 from countersign.adapters.stellar import StellarClient
 from countersign.adapters.stellar.gateway import StellarLedgerGateway
@@ -71,7 +74,7 @@ from countersign.application.ports import (
     PayoutRepository,
     VaultBusy,
 )
-from countersign.application.start_payout import StartPayout
+from countersign.application.start_payout import PaymentIdentityConflict, StartPayout
 from countersign.application.verify_payee import VerifyPayee
 from countersign.domain.batch import Batch
 from countersign.domain.passport import OracleRate
@@ -92,11 +95,18 @@ _CUSTODY_SETTINGS = ("FYSTACK_API_KEY", "FYSTACK_API_SECRET", "FYSTACK_WALLET_ID
 class CliConfigurationError(ValueError):
     """A configuration error whose message is safe for the terminal."""
 
+    exit_code = 1
+
+
+class CliReplayModeError(CliConfigurationError):
+    exit_code = 2
+
 
 @dataclass(frozen=True)
 class CliServices:
     verify_payee: Callable[[str, str], tuple[ParsedQr, VopResult]]
     run_payout: Callable[[Payout, EventPublisher], Payout]
+    find_payout: Callable[[str], Payout | None] | None = None
 
 
 class _SystemClock:
@@ -126,6 +136,11 @@ def build_cli_services(settings: Settings | None = None) -> CliServices:
             fields = ", ".join(str(issue["loc"][0]).upper() for issue in error.errors())
             raise CliConfigurationError(f"Invalid CLI settings: {fields}.") from None
 
+    if settings.countersign_mode == "replay":
+        raise CliReplayModeError(
+            "Replay mode is read-only. Set COUNTERSIGN_MODE=live to verify or pay."
+        )
+
     gaian = _require_settings(settings, "GAIAN_API_KEY", "GAIAN_SECRET")
     try:
         registry = JsonSupplierRegistry(settings.registry_path)
@@ -133,14 +148,27 @@ def build_cli_services(settings: Settings | None = None) -> CliServices:
         raise CliConfigurationError(str(error)) from None
 
     def verify(qr: str, supplier: str) -> tuple[ParsedQr, VopResult]:
+        seen = (
+            SQLiteInvoiceRepository(settings.db_path).seen_keys()
+            if settings.db_path.is_file()
+            else ()
+        )
         with GaianClient(gaian["GAIAN_API_KEY"], gaian["GAIAN_SECRET"]) as client:
             lookup = GaianOffRampGateway(client, user_id=settings.gaian_user_id)
-            return VerifyPayee(lookup, registry)(qr, supplier)
+            return VerifyPayee(lookup, registry)(qr, supplier, seen_invoices=seen)
 
     def run_payout(payout: Payout, events: EventPublisher) -> Payout:
         return _run_configured_payout(settings, gaian, payout, events)
 
-    return CliServices(verify, run_payout)
+    def find_payout(qr: str) -> Payout | None:
+        if not settings.db_path.is_file():
+            return None
+        try:
+            return SQLitePayoutRepository(settings.db_path).find_active_by_qr(qr)
+        except PayoutMigrationError as error:
+            raise CliConfigurationError(str(error)) from None
+
+    return CliServices(verify, run_payout, find_payout)
 
 
 def _run_configured_payout(
@@ -159,7 +187,7 @@ def _run_configured_payout(
         offramp = GaianOffRampGateway(
             gaian_client, user_id=config["GAIAN_USER_ID"], vault_address=rail.vault_address
         )
-        custody = FystackCustodyGateway(
+        custody = _HttpFystackCustodyGateway(
             fystack_client, wallet_id=config["FYSTACK_WALLET_ID"], vault_address=rail.vault_address
         )
         repository = SQLitePayoutRepository(settings.db_path)
@@ -204,29 +232,24 @@ def build_payout_runner(
     rail: PayoutRail,
 ) -> Callable[[Payout, EventPublisher], Payout]:
     def run_payout(payout: Payout, events: EventPublisher) -> Payout:
-        try:
-            repository.save(payout)
-        except PayoutConflict:
+        if payout.revision:
             saved = repository.get(payout.id)
-            if saved is None or (
-                saved.idempotency_key,
-                saved.qr,
-                saved.fiat_amount,
-                saved.fiat_currency,
-                saved.approved_ceiling,
-                saved.recipient,
-            ) != (
-                payout.idempotency_key,
-                payout.qr,
-                payout.fiat_amount,
-                payout.fiat_currency,
-                payout.approved_ceiling,
-                payout.recipient,
-            ):
-                raise
+        else:
+            try:
+                saved = repository.save(payout)
+            except PaymentIdentityConflict as error:
+                saved = repository.get(error.payout_id)
+
+        if saved is None or (
+            saved.fiat_amount,
+            saved.fiat_currency,
+            saved.approved_ceiling,
+            saved.recipient,
+        ) != (payout.fiat_amount, payout.fiat_currency, payout.approved_ceiling, payout.recipient):
+            raise PayoutConflict(payout.id)
 
         return ExecutePayout(repository, custody, offramp, ledger, events, clock, rail).run(
-            payout.id
+            saved.id
         )
 
     return run_payout
