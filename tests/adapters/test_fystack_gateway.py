@@ -132,8 +132,10 @@ def test_withdrawal_rejects_invalid_nested_response(recorded_gateway, respx_mock
     response["data"] = {**response["data"]["withdrawal"], "withdrawal": None}
     respx_mock.post(f"{RECORDED_URL}/request-withdrawal").respond(json=response)
 
-    with pytest.raises(TypeError, match="invalid withdrawal response"):
+    # Since TASK-8.1 the client unwraps the withdrawal and refuses a response without one.
+    with pytest.raises(FystackError) as error:
         recorded_gateway.request_withdrawal(Decimal(5), RECORDED_VAULT, KEY)
+    assert error.value.code == "INVALID_RESPONSE"
 
 
 @pytest.mark.respx(assert_all_called=False)
