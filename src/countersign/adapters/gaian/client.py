@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 
 from .models import (
+    CreatedUser,
     KycSubmission,
     MarketAccess,
     OrderStatus,
@@ -25,12 +26,20 @@ SANDBOX_URL = "https://sandbox.gaian.network"
 
 
 class GaianError(Exception):
-    """Gaian rejected a request or its result could not be read."""
+    """Request failure with the provider's request ID and the outgoing attempt ID."""
 
-    def __init__(self, *, status: int | None, code: str | None, request_id: str | None) -> None:
+    def __init__(
+        self,
+        *,
+        status: int | None,
+        code: str | None,
+        request_id: str | None,
+        local_request_id: str | None = None,
+    ) -> None:
         self.status = status
         self.code = code
         self.request_id = request_id
+        self.local_request_id = local_request_id
         detail = f"HTTP {status}" if status is not None else "transport failure"
         super().__init__(f"Gaian request failed ({detail})")
 
@@ -106,9 +115,8 @@ class GaianClient:
         data = self._request("POST", "parseQr", {k: v for k, v in payload.items() if v is not None})
         return cast(ParsedQr, data)
 
-    def create_user(self, payload: Mapping[str, object]) -> User:
-        # TODO: Confirm the registration body schema before modeling its fields.
-        return cast(User, self._request("POST", "users", payload))
+    def create_user(self, payload: Mapping[str, object] | None = None) -> CreatedUser:
+        return cast(CreatedUser, self._request("POST", "users", payload))
 
     def get_user(self, user_id: str) -> User:
         return cast(User, self._request("GET", f"users/{_identifier(user_id)}"))
@@ -192,6 +200,7 @@ class GaianClient:
             query=query,
             body=body,
         )
+        local_request_id = self._request_id()
         request.headers.update(
             {
                 "X-Gaian-Key": self._api_key,
@@ -199,7 +208,7 @@ class GaianClient:
                 "X-Gaian-Signature": signature,
                 # The live sandbox rejects requests without it (400 "missing required header"),
                 # although the authentication page calls it optional.
-                "X-Request-ID": self._request_id(),
+                "X-Request-ID": local_request_id,
             }
         )
         if payload is not None:
@@ -212,11 +221,13 @@ class GaianClient:
         except httpx.RequestError:
             code = "TRANSPORT_ERROR"
         else:
-            return self._decode_response(response, signature)
+            return self._decode_response(response, signature, local_request_id)
         # Raise outside the handler so a transport error containing credentials is discarded.
-        raise GaianError(status=None, code=code, request_id=None)
+        raise GaianError(status=None, code=code, request_id=None, local_request_id=local_request_id)
 
-    def _decode_response(self, response: httpx.Response, signature: str) -> dict[str, Any]:
+    def _decode_response(
+        self, response: httpx.Response, signature: str, local_request_id: str
+    ) -> dict[str, Any]:
         try:
             document = response.json()
         except ValueError:
@@ -230,10 +241,18 @@ class GaianClient:
         error = envelope.get("error")
         if not response.is_success or envelope.get("success") is False or isinstance(error, dict):
             code = _safe_text(error.get("code"), credentials) if isinstance(error, dict) else None
-            raise GaianError(status=response.status_code, code=code, request_id=request_id)
+            raise GaianError(
+                status=response.status_code,
+                code=code,
+                request_id=request_id,
+                local_request_id=local_request_id,
+            )
         data = envelope.get("data")
         if not isinstance(data, dict):
             raise GaianError(
-                status=response.status_code, code="INVALID_RESPONSE", request_id=request_id
+                status=response.status_code,
+                code="INVALID_RESPONSE",
+                request_id=request_id,
+                local_request_id=local_request_id,
             )
         return data

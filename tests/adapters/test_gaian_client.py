@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 from pathlib import Path
+from typing import get_type_hints
 
 import httpx
 import pytest
@@ -52,13 +53,48 @@ def test_sends_signed_bytes(respx_mock, client):
 
 def test_sends_empty_body(respx_mock, client):
     route = respx_mock.get(f"{BASE_URL}/api/v2/users/123").respond(
-        json={"data": {"userId": "123", "kycStatus": "APPROVED"}}
+        json={"data": {"id": "123", "kycStatus": "APPROVED"}}
     )
 
     assert client.get_user("123")["kycStatus"] == "APPROVED"
     request = route.calls.last.request
     assert request.content == b""
     assert request.headers["X-Gaian-Signature"] == USER_SIGNATURE
+
+
+def test_create_user_from_sandbox_recording(respx_mock, client):
+    recorded = json.loads((FIXTURE_DIR / "live" / "create-user.json").read_text())
+    route = respx_mock.post(f"{BASE_URL}/api/v2/users").respond(
+        json={"success": True, "requestId": "req_create_user", "data": recorded}
+    )
+
+    created = client.create_user()
+
+    assert created == recorded
+    assert created["userId"] == recorded["userId"]
+    assert route.calls.last.request.content == b""
+    assert "Content-Type" not in route.calls.last.request.headers
+    created_type = get_type_hints(GaianClient.create_user)["return"]
+    assert created_type.__required_keys__ == {"userId"}
+    assert get_type_hints(created_type) == {"userId": str}
+
+
+def test_get_user_from_sandbox_recording(respx_mock, client):
+    recorded = json.loads((FIXTURE_DIR / "live" / "get-user.json").read_text())
+    user_id = recorded["id"]
+    respx_mock.get(f"{BASE_URL}/api/v2/users/{user_id}").respond(
+        json={"success": True, "requestId": "req_get_user", "data": recorded}
+    )
+
+    user = client.get_user(user_id)
+
+    assert user == recorded
+    assert user["id"] == user_id
+    assert user["kycStatus"] == "APPROVED"
+    user_type = get_type_hints(GaianClient.get_user)["return"]
+    assert user_type.__required_keys__ == {"id", "kycStatus"}
+    assert "email" in user_type.__optional_keys__
+    assert recorded.keys() <= get_type_hints(user_type).keys()
 
 
 def test_signs_query_in_wire_order(respx_mock, client):
@@ -194,6 +230,8 @@ def test_api_error_exposes_safe_metadata(respx_mock, client, caplog, status):
         "UPSTREAM_ERROR",
         "req_gaian_123",
     )
+    assert error.local_request_id == route.calls.last.request.headers["X-Request-ID"]
+    assert error.local_request_id != error.request_id
     for value in (API_KEY, SECRET, route.calls.last.request.headers["X-Gaian-Signature"]):
         assert value not in str(error) + repr(error) + caplog.text
 
@@ -253,6 +291,8 @@ def test_transport_errors_are_sanitized(respx_mock, client, caplog, exception_ty
 
     error = caught.value
     assert (error.status, error.code, error.request_id) == (None, expected_code, None)
+    assert error.local_request_id == route.calls.last.request.headers["X-Request-ID"]
+    assert route.call_count == 1
     assert error.__context__ is None
     for value in (API_KEY, SECRET, route.calls.last.request.headers["X-Gaian-Signature"]):
         assert value not in str(error) + repr(error) + caplog.text
@@ -275,7 +315,7 @@ def test_float_quote_amount_matches_gateway_integer_json(respx_mock, client):
     ids=["logical-error", "invalid-envelope"],
 )
 def test_non_success_payload_with_http_200(respx_mock, client, response, code):
-    respx_mock.get(f"{BASE_URL}/api/v2/users/123").respond(
+    route = respx_mock.get(f"{BASE_URL}/api/v2/users/123").respond(
         json={**response, "requestId": "req_gaian_123"}
     )
 
@@ -287,3 +327,4 @@ def test_non_success_payload_with_http_200(respx_mock, client, response, code):
         code,
         "req_gaian_123",
     )
+    assert caught.value.local_request_id == route.calls.last.request.headers["X-Request-ID"]

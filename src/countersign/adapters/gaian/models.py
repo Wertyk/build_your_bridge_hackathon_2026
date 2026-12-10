@@ -13,9 +13,23 @@ class ParsedQr(TypedDict):
     currency: NotRequired[str | None]
 
 
-class User(TypedDict):
+class CreatedUser(TypedDict):
     userId: str
-    kycStatus: NotRequired[str]
+
+
+class User(TypedDict):
+    id: str
+    kycStatus: str
+    email: NotRequired[str | None]
+    firstName: NotRequired[str | None]
+    lastName: NotRequired[str | None]
+    dateOfBirth: NotRequired[str | None]
+    nationality: NotRequired[str | None]
+    type: NotRequired[str | None]
+    nationalId: NotRequired[str | None]
+    expiryDate: NotRequired[str | None]
+    addressLine1: NotRequired[str | None]
+    city: NotRequired[str | None]
 
 
 class KycSubmission(TypedDict):
