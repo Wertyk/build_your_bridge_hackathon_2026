@@ -179,6 +179,7 @@
           "pending",
           "awaiting_deposit",
           "payment_received",
+          "verified",
           "queued",
           "processing",
           "completed",
