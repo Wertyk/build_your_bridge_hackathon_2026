@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from countersign.application.build_passport import BuildPaymentPassport
-from countersign.domain.passport import OracleRate
+from countersign.domain.passport import OracleRate, PassportApproval
 from countersign.domain.payout import (
     GaianStatus,
     Order,
@@ -84,7 +84,9 @@ def test_build_payment_passport_uses_both_transactions_and_order_terms(completed
     assert passport.invoice_hash == INVOICE_HASH
     assert passport.vop is evidence["vop"]
     assert passport.vop.outcome == VopOutcome.MATCH
-    assert passport.approvals == tuple(evidence["approvals"])
+    assert passport.approvals == tuple(
+        PassportApproval(name, at, "countersign") for name, at in evidence["approvals"]
+    )
     assert passport.treasury_to_vault_tx == TREASURY_TX
     assert passport.vault_to_gaian_tx == GAIAN_TX
     assert (

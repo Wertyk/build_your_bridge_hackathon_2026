@@ -192,3 +192,13 @@ def test_recorded_order_status(gateway, respx_mock, label):
     status = gateway.order_status(data["orderId"])
 
     assert status == OrderStatus(GaianStatus[label.upper()], data["transactionHash"])
+
+
+def test_recorded_stellar_quote_maps_the_bank_holder(gateway, respx_mock):
+    response = _recorded_response("quote-148")
+    respx_mock.post(f"{URL}/quote").respond(json=response)
+    data = response["data"]
+
+    quote = gateway.quote("TEST QR", Decimal(str(data["fiatAmount"])), data["fiatCurrency"])
+
+    assert quote.recipient_name == data["qrInfo"]["beneficiaryName"]

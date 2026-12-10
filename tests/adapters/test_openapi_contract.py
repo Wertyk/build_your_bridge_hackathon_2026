@@ -12,6 +12,8 @@ EXPECTED_PATHS = {
     "/api/batches/{id}": "get",
     "/api/batches/{id}/approve": "post",
     "/api/batches/{id}/payout": "post",
+    "/api/payouts/{id}/reapprove": "post",
+    "/api/payouts/{id}/cancel": "post",
     "/api/payouts/{id}/events": "get",
     "/api/passports/{id}": "get",
     "/api/passports/{id}/csv": "get",
@@ -58,6 +60,8 @@ def test_openapi_documents_the_frontend_routes():
         ("/api/batches/{id}", "Batch"),
         ("/api/batches/{id}/approve", "Batch"),
         ("/api/batches/{id}/payout", "PayoutStarted"),
+        ("/api/payouts/{id}/reapprove", "PayoutDecision"),
+        ("/api/payouts/{id}/cancel", "PayoutDecision"),
         ("/api/passports/{id}", "Passport"),
     ):
         assert content(path) == {

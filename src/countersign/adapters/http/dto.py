@@ -102,6 +102,7 @@ class Invoice(WireModel):
 class Approval(WireModel):
     approver: str
     at: AwareDatetime
+    source: Literal["countersign", "fystack"]
 
 
 class Quote(WireModel):
@@ -144,6 +145,12 @@ class Batch(WireModel):
 
 class PayoutStarted(WireModel):
     id: str
+
+
+class PayoutDecision(WireModel):
+    id: str
+    state: PayoutState
+    ceiling_usdc: Money
 
 
 class StellarStatus(StrEnum):

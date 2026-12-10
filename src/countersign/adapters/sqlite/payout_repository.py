@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from countersign.application.ports import PayoutConflict, VaultBusy
+from countersign.application.ports import PaymentIdentityConflict, PayoutConflict, VaultBusy
 from countersign.domain.payout import (
     GaianStatus,
     Order,
@@ -21,7 +21,9 @@ from countersign.domain.payout import (
     StellarStatus,
     WithdrawalRef,
 )
+from countersign.domain.qr import QrError, parse_qr
 from countersign.domain.vop import BankDetails
+from countersign.domain.vop.engine import payment_keys
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS payouts (
@@ -29,19 +31,41 @@ CREATE TABLE IF NOT EXISTS payouts (
     idempotency_key TEXT NOT NULL UNIQUE,
     active_vault TEXT UNIQUE,
     revision INTEGER NOT NULL,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    payment_identity TEXT
 )
 """
-_INSERT = """
-INSERT INTO payouts (id, idempotency_key, active_vault, revision, payload)
-VALUES (?, ?, ?, ?, ?)
+# Failed, expired and cancelled payouts release the payment intent for a new attempt.
+_ACTIVE_INTENT = (
+    "COALESCE(json_extract(payload, '$.outcome'), '') NOT IN ('failed', 'expired', 'cancelled')"
+)
+_IDENTITY_INDEX = f"""
+CREATE UNIQUE INDEX IF NOT EXISTS payouts_active_payment_identity ON payouts(payment_identity)
+WHERE {_ACTIVE_INTENT}
+"""
+_INSERT = f"""
+INSERT INTO payouts (id, idempotency_key, active_vault, revision, payload, payment_identity)
+VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING
 ON CONFLICT(idempotency_key) DO NOTHING
+ON CONFLICT(payment_identity) WHERE {_ACTIVE_INTENT} DO NOTHING
 """
 _UPDATE = """
 UPDATE payouts SET active_vault = ?, revision = ?, payload = ?
-WHERE id = ? AND idempotency_key = ? AND revision = ?
+WHERE id = ? AND idempotency_key = ? AND revision = ? AND payment_identity IS ?
 """
+
+
+class PayoutMigrationError(RuntimeError):
+    """The existing payout records need reconciliation before migration."""
+
+
+def _payment_identity(qr: str) -> str | None:
+    try:
+        keys = payment_keys(parse_qr(qr))
+    except QrError:
+        return None
+    return keys.payment_identity if keys is not None else None
 
 
 def _encode_value(value: object) -> str:
@@ -94,8 +118,25 @@ class SQLitePayoutRepository:
 
     def __init__(self, path: str | Path) -> None:
         self._path = path
-        with closing(sqlite3.connect(self._path)) as conn:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(_SCHEMA)
+            if "payment_identity" not in {
+                row[1] for row in conn.execute("PRAGMA table_info(payouts)")
+            }:
+                conn.execute("ALTER TABLE payouts ADD COLUMN payment_identity TEXT")
+                rows = conn.execute("SELECT id, json_extract(payload, '$.qr') FROM payouts")
+                conn.executemany(
+                    "UPDATE payouts SET payment_identity = ? WHERE id = ?",
+                    ((_payment_identity(qr), payout_id) for payout_id, qr in rows),
+                )
+            try:
+                conn.execute(_IDENTITY_INDEX)
+            except sqlite3.IntegrityError as error:
+                raise PayoutMigrationError(
+                    "Cannot migrate payouts: multiple payouts have the same payment intent. "
+                    "Reconcile the existing payouts before restarting."
+                ) from error
 
     def get(self, payout_id: str) -> Payout | None:
         with closing(sqlite3.connect(self._path)) as conn:
@@ -111,6 +152,20 @@ class SQLitePayoutRepository:
                 (idempotency_key,),
             ).fetchone()
         return _decode_snapshot(*row) if row is not None else None
+
+    def find_active_by_qr(self, qr: str) -> Payout | None:
+        with closing(sqlite3.connect(self._path)) as conn:
+            row = self._find_intent(conn, _payment_identity(qr))
+        return _decode_snapshot(row[1], row[2]) if row is not None else None
+
+    @staticmethod
+    def _find_intent(conn: sqlite3.Connection, identity: str | None) -> tuple[str, str, int] | None:
+        if identity is None:
+            return None
+        return conn.execute(
+            f"SELECT id, payload, revision FROM payouts WHERE payment_identity = ? AND {_ACTIVE_INTENT}",
+            (identity,),
+        ).fetchone()
 
     def list(self) -> list[Payout]:
         with closing(sqlite3.connect(self._path)) as conn:
@@ -136,6 +191,7 @@ class SQLitePayoutRepository:
         fields = asdict(saved)
         del fields["revision"]
         payload = json.dumps(fields, default=_encode_value, separators=(",", ":"))
+        identity = _payment_identity(saved.qr)
         try:
             with closing(sqlite3.connect(self._path)) as conn, conn:
                 if payout.revision == 0:
@@ -147,8 +203,19 @@ class SQLitePayoutRepository:
                             saved.active_vault,
                             saved.revision,
                             payload,
+                            identity,
                         ),
                     )
+                    if (
+                        cursor.rowcount == 0
+                        and not conn.execute(
+                            "SELECT 1 FROM payouts WHERE id = ? OR idempotency_key = ?",
+                            (saved.id, saved.idempotency_key),
+                        ).fetchone()
+                    ):
+                        existing = self._find_intent(conn, identity)
+                        if existing is not None:
+                            raise PaymentIdentityConflict(existing[0])
                 else:
                     cursor = conn.execute(
                         _UPDATE,
@@ -159,6 +226,7 @@ class SQLitePayoutRepository:
                             saved.id,
                             saved.idempotency_key,
                             payout.revision,
+                            identity,
                         ),
                     )
                 if cursor.rowcount != 1:

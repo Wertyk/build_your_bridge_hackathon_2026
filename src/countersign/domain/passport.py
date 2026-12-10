@@ -56,12 +56,22 @@ class FxComparison:
         return cls("reflector", oracle_rate, gaian_rate, spread_bps, oracle.at)
 
 
+type ApprovalSource = Literal["countersign", "fystack"]
+
+
+@dataclass(frozen=True)
+class PassportApproval:
+    approver: str
+    at: datetime
+    source: ApprovalSource
+
+
 @dataclass(frozen=True)
 class PaymentPassport:
     payout_id: str
     invoice_hash: str
     vop: VopResult
-    approvals: tuple[tuple[str, datetime], ...]
+    approvals: tuple[PassportApproval, ...]
     treasury_to_vault_tx: str
     vault_to_gaian_tx: str
     order_id: str

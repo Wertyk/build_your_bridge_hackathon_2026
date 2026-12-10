@@ -1,5 +1,7 @@
+import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -20,6 +22,7 @@ from countersign.domain.payout import (
     StellarStatus,
     WithdrawalRef,
 )
+from countersign.domain.qr import generate_vietqr
 from countersign.domain.vop import BankDetails
 
 D = Decimal
@@ -151,3 +154,86 @@ def test_sqlite_claims_one_vault_owner_across_connections(tmp_path):
         claims = list(pool.map(claim, (first, second)))
     assert sum(claim is not None for claim in claims) == 1
     assert sum(record.active_vault == RAIL.vault_address for record in repo.list()) == 1
+
+
+def payment_qr(*, reencoded=False):
+    return generate_vietqr(
+        bank_bin=RECIPIENT.bank_bin,
+        account_number=RECIPIENT.account_number,
+        amount=D("150.1234567"),
+        merchant_name="Synthetic Shop" if reencoded else None,
+        purpose="invoice  42" if reencoded else "INVOICE 42",
+    )
+
+
+def test_sqlite_claims_one_payment_intent_across_connections(tmp_path):
+    path = tmp_path / "payouts.sqlite"
+    barrier = Barrier(2)
+
+    def claim(candidate):
+        repo = SQLitePayoutRepository(path)
+        barrier.wait(timeout=5)
+        try:
+            return repo.save(candidate).id, True
+        except PayoutConflict as error:
+            return str(error), False
+
+    candidates = (
+        replace(payout(), qr=payment_qr()),
+        replace(payout("other", "other-key"), qr=payment_qr(reencoded=True)),
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(claim, candidates))
+
+    (saved,) = SQLitePayoutRepository(path).list()
+    assert set(claims) == {(saved.id, True), (saved.id, False)}
+
+
+@pytest.mark.parametrize(
+    "terminal", [PayoutState.FAILED, PayoutState.EXPIRED, PayoutState.CANCELLED]
+)
+def test_sqlite_releases_payment_identity_after_unsuccessful_outcome(tmp_path, terminal):
+    repo = SQLitePayoutRepository(tmp_path / "payouts.sqlite")
+    first = repo.save(replace(payout(), qr=payment_qr()))
+    repeated = replace(payout("other", "other-key"), qr=payment_qr(reencoded=True))
+    with pytest.raises(PayoutConflict, match="^payout$"):
+        repo.save(repeated)
+
+    failed = repo.save(replace(first, state=PayoutState.REMAINDER_RETURNED, outcome=terminal))
+
+    assert repo.save(repeated).id == "other"
+    assert repo.get(first.id) == failed
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_sqlite_migrates_old_payouts_atomically(tmp_path, duplicate):
+    path = tmp_path / "payouts.sqlite"
+    first = replace(payout(), qr=payment_qr(), revision=1)
+    repeated = replace(payout("other", "other-key"), qr=payment_qr(reencoded=True))
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE payouts (id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
+            "active_vault TEXT UNIQUE, revision INTEGER NOT NULL, payload TEXT NOT NULL)"
+        )
+        for saved in (first, repeated) if duplicate else (first,):
+            fields = asdict(saved)
+            del fields["revision"]
+            conn.execute(
+                "INSERT INTO payouts VALUES (?, ?, ?, ?, ?)",
+                (saved.id, saved.idempotency_key, None, 1, json.dumps(fields, default=str)),
+            )
+
+    if duplicate:
+        with pytest.raises(RuntimeError, match="multiple payouts.*same payment intent"):
+            SQLitePayoutRepository(path)
+        with sqlite3.connect(path) as conn:
+            assert "payment_identity" not in {
+                row[1] for row in conn.execute("PRAGMA table_info(payouts)")
+            }
+            assert conn.execute("SELECT count(*) FROM payouts").fetchone() == (2,)
+    else:
+        repo = SQLitePayoutRepository(path)
+        assert repo.get(first.id) == first
+        with pytest.raises(PayoutConflict, match="^payout$"):
+            repo.save(repeated)
+        assert SQLitePayoutRepository(path).list() == [first]

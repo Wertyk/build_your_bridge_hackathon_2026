@@ -79,13 +79,16 @@ class GaianOffRampGateway:
             from_address=self._vault_address,
         )
         _check_settlement(response["chainId"], response["settlementCurrency"])
+        qr_info = response.get("qrInfo")
+        name = qr_info.get("beneficiaryName") if isinstance(qr_info, dict) else None
         return Quote(
             id=response["quoteId"],
             usdc_amount=Decimal(response["settlementAmount"]),
             fiat_amount=Decimal(str(response["fiatAmount"])),
             fiat_currency=response["fiatCurrency"],
             expires_at=datetime.fromisoformat(response["expiresAt"]),
-            recipient=_bank_details(response.get("qrInfo")),
+            recipient=_bank_details(qr_info),
+            recipient_name=name.strip() or None if isinstance(name, str) else None,
         )
 
     def place_order(self, quote_id: str, payer_address: str, idempotency_key: str) -> Order:

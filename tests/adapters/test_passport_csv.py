@@ -9,7 +9,7 @@ from pathlib import Path
 from countersign.adapters.http.dto import Passport
 from countersign.adapters.http.mapping import map_payment_passport
 from countersign.adapters.http.passport_csv import export_passports_csv
-from countersign.domain.passport import FxComparison, OracleRate, PaymentPassport
+from countersign.domain.passport import FxComparison, OracleRate, PassportApproval, PaymentPassport
 from countersign.domain.vop import BankDetails, Supplier, verify_payee
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -97,7 +97,9 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
         payout_id=expected.payout_id,
         invoice_hash=expected.invoice_hash,
         vop=vop,
-        approvals=tuple((item.approver, item.at) for item in expected.approvals),
+        approvals=tuple(
+            PassportApproval(item.approver, item.at, item.source) for item in expected.approvals
+        ),
         treasury_to_vault_tx=expected.treasury_to_vault_tx,
         vault_to_gaian_tx=expected.vault_to_gaian_tx,
         order_id=expected.order_id,

@@ -129,6 +129,7 @@ def test_batch_and_passport_use_the_matching_invoice_and_recorded_payment_terms(
     assert batch.required_approvals == match.vop.required_approvals == 1
     assert len(batch.approvals) == 1
     assert batch.approvals[0].approver == "Treasury approver (Fystack)"
+    assert batch.approvals[0].source == "fystack"
     assert batch.approvals[0].at == datetime.fromisoformat(approval["updated_at"])
     assert batch.quote is not None
     assert batch.quote.model_dump(by_alias=False) == {

@@ -61,11 +61,20 @@
             "format": "date-time",
             "title": "At",
             "type": "string"
+          },
+          "source": {
+            "enum": [
+              "countersign",
+              "fystack"
+            ],
+            "title": "Source",
+            "type": "string"
           }
         },
         "required": [
           "approver",
-          "at"
+          "at",
+          "source"
         ],
         "title": "Approval",
         "type": "object"
@@ -560,6 +569,30 @@
         "title": "Passport",
         "type": "object"
       },
+      "PayoutDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "ceilingUsdc": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Ceilingusdc",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PayoutState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "ceilingUsdc"
+        ],
+        "title": "PayoutDecision",
+        "type": "object"
+      },
       "PayoutEvent": {
         "additionalProperties": false,
         "properties": {
@@ -672,6 +705,7 @@
           "completed",
           "failed",
           "expired",
+          "cancelled",
           "remainder_returned"
         ],
         "title": "PayoutState",
@@ -1676,6 +1710,109 @@
         "summary": "Get Passport Csv"
       }
     },
+    "/api/payouts/{id}/cancel": {
+      "post": {
+        "description": "Cancel the payout and schedule return of the vault balance to treasury.",
+        "operationId": "cancel_payout_api_payouts__id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoutDecision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout is not awaiting this decision."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider settings are missing."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Payout"
+      }
+    },
     "/api/payouts/{id}/events": {
       "get": {
         "operationId": "payout_events_api_payouts__id__events_get",
@@ -1700,7 +1837,7 @@
                 }
               }
             },
-            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field. A completed stream sends a named `end` event with data `{}` before closing.",
+            "description": "A stream of default SSE messages with one JSON PayoutEvent per data field. The stream ends at `needs_reapproval` or `remainder_returned` with a named `end` event and data `{}`. Reconnect after reapproval quorum or cancellation to receive the decision (`vault_funded` or `cancelled`) and subsequent steps.",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -1732,6 +1869,109 @@
           }
         },
         "summary": "Payout Events"
+      }
+    },
+    "/api/payouts/{id}/reapprove": {
+      "post": {
+        "description": "Record a distinct operator's vote. A quorum resumes execution with a new quote.",
+        "operationId": "reapprove_payout_api_payouts__id__reapprove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoutDecision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout is not awaiting this decision."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider settings are missing."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reapprove Payout"
       }
     }
   }
