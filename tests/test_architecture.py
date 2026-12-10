@@ -15,6 +15,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
     [
         ("domain", "fastapi", "Inner layers are independent of infrastructure"),
         ("application", "sqlite3", "Inner layers are independent of infrastructure"),
+        ("application", "anthropic", "Inner layers are independent of infrastructure"),
+        ("application", "cv2", "Inner layers are independent of infrastructure"),
+        ("application", "pypdfium2", "Inner layers are independent of infrastructure"),
+        ("domain", "numpy", "Inner layers are independent of infrastructure"),
         ("domain", "countersign.application.ports", "Layers depend inward"),
     ],
 )

@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
+from countersign.domain.invoice import ExtractedFields
 from countersign.domain.passport import OracleRate
 from countersign.domain.payout import (
     LedgerStatus,
@@ -28,6 +29,18 @@ class PayeeLookup(Protocol):
 
 class SupplierRegistry(Protocol):
     def list_suppliers(self) -> tuple[Supplier, ...]: ...
+
+
+class QrDecoder(Protocol):
+    def decode(self, document: bytes, media_type: str) -> str:
+        """Return the sole distinct QR payload in the invoice."""
+        ...
+
+
+class InvoiceFieldExtractor(Protocol):
+    def extract(self, document: bytes, media_type: str) -> ExtractedFields | None:
+        """Return descriptive fields or None when manual input is needed."""
+        ...
 
 
 class FxOracle(Protocol):
