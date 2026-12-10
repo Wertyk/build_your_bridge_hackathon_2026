@@ -43,6 +43,8 @@ def completed():
         fiat_amount=Decimal(6280),
         fiat_currency="PHP",
         approved_ceiling=Decimal(110),
+        # Since TASK-16.1 a payout carries the bank details VoP verified.
+        recipient=BankDetails("970407", "9704000000000018"),
         state=PayoutState.COMPLETED,
         outcome=PayoutState.COMPLETED,
         rail=PayoutRail("vault", "treasury", "Test SDF Network ; September 2015", "issuer"),
