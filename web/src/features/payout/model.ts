@@ -1,4 +1,5 @@
 import type { GaianStatus, PayoutEvent, PayoutState, StellarStatus, XdrCheck } from '@/data/types'
+import { createStepTimeFormatter } from '@/lib/time'
 
 const stageLabels: Record<PayoutState, string> = {
   approved: 'Batch approved',
@@ -77,14 +78,7 @@ export type TimelineStage = {
   checks?: (XdrCheck & { label: string })[]
 }
 
-export function createPayoutTimeFormatter(timeZone?: string) {
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hourCycle: 'h23', timeZoneName: 'short', timeZone,
-  })
-}
-
-const localTime = createPayoutTimeFormatter()
+const localTime = createStepTimeFormatter()
 
 function didFail(step: PayoutState | undefined) {
   return step === 'failed' || step === 'expired'

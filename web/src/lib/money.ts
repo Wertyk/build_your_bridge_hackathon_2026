@@ -3,6 +3,12 @@
 
 const USDC_DECIMALS = 7
 
+function groupWhole(whole: string): string {
+  const negative = whole.startsWith('-')
+  const grouped = BigInt(negative ? whole.slice(1) : whole).toLocaleString('en-US')
+  return negative ? `-${grouped}` : grouped
+}
+
 function fractionDigits(currency: string): number {
   if (currency === 'USDC') return 2
   try {
@@ -17,8 +23,12 @@ function fractionDigits(currency: string): number {
 export function formatMoney(amount: string, currency: string, options: { exact?: boolean } = {}): string {
   const digits = options.exact && currency === 'USDC' ? USDC_DECIMALS : fractionDigits(currency)
   const [whole, fraction = ''] = amount.split('.')
-  const negative = whole.startsWith('-')
-  const grouped = BigInt(negative ? whole.slice(1) : whole).toLocaleString('en-US')
   const shown = digits > 0 ? `.${(fraction + '0'.repeat(digits)).slice(0, digits)}` : ''
-  return `${negative ? '-' : ''}${grouped}${shown} ${currency}`
+  return `${groupWhole(whole)}${shown} ${currency}`
+}
+
+/** Preserve every fractional digit from the API when formatting a fiat rate per USDC. */
+export function formatRate(rate: string, currency: string): string {
+  const [whole, fraction] = rate.split('.')
+  return `${groupWhole(whole)}${fraction ? `.${fraction}` : ''} ${currency} per USDC`
 }

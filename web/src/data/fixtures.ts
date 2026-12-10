@@ -1,7 +1,10 @@
-import type { CountersignApi } from './api'
+import { ApiResponseError, type CountersignApi } from './api'
 import { fixtureData } from './fixture-data'
 
 export const fixturesApi: CountersignApi = {
+  async getMeta() {
+    return fixtureData.meta
+  },
   async listInvoices() {
     return [...fixtureData.invoices]
   },
@@ -18,6 +21,9 @@ export const fixturesApi: CountersignApi = {
     )
     if (!batch) throw new Error('The fixtures data source has no recorded batch for these invoices')
     return batch
+  },
+  async listBatches() {
+    return [...fixtureData.batchList]
   },
   async getBatch(id) {
     const batch = fixtureData.batches.get(id)
@@ -40,7 +46,7 @@ export const fixturesApi: CountersignApi = {
   },
   async getPassport(id) {
     const entry = fixtureData.passports.get(id)
-    if (!entry) throw new Error(`Passport fixture ${id} was not found`)
+    if (!entry) throw new ApiResponseError(404, `Passport fixture ${id} was not found`)
     return entry.passport
   },
   passportCsvUrl(id) {

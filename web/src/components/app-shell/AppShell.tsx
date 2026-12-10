@@ -11,19 +11,20 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
+import { AppModeNotice } from '@/features/demo/AppModeNotice'
 
 type Section = 'inbox' | 'batches' | 'passports'
 
-const navigation: { id: Section; label: string; Icon: LucideIcon; href?: string }[] = [
+const navigation: { id: Section; label: string; Icon: LucideIcon; href: string }[] = [
   { id: 'inbox', label: 'Inbox', Icon: Inbox, href: '/app/' },
-  { id: 'batches', label: 'Batches', Icon: Layers },
-  { id: 'passports', label: 'Passports', Icon: FileText },
+  { id: 'batches', label: 'Batches', Icon: Layers, href: '/app/batches' },
+  { id: 'passports', label: 'Passports', Icon: FileText, href: '/app/passports' },
 ]
 
 export function AppShell({ children, current }: { children: ReactNode; current?: Section }) {
   return (
-    <div className="flex min-h-svh flex-col lg:flex-row">
-      <Sidebar className="shrink-0 bg-shell text-shell-foreground max-lg:grid max-lg:w-full max-lg:grid-cols-[1fr_auto] max-lg:items-center lg:sticky lg:top-0 lg:h-svh">
+    <div className="flex min-h-svh flex-col lg:flex-row print:block print:min-h-0">
+      <Sidebar className="shrink-0 bg-shell text-shell-foreground max-lg:grid max-lg:w-full max-lg:grid-cols-[1fr_auto] max-lg:items-center lg:sticky lg:top-0 lg:h-svh print:hidden">
         <SidebarHeader className="p-4 lg:px-6 lg:pt-6">
           <span className="font-heading text-lg leading-tight font-bold tracking-[-0.02em]">Countersign</span>
         </SidebarHeader>
@@ -36,15 +37,7 @@ export function AppShell({ children, current }: { children: ReactNode; current?:
                   <SidebarMenuItem key={id}>
                     <SidebarMenuButton
                       isActive={active}
-                      className="data-active:aria-disabled:opacity-100"
-                      render={
-                        <a
-                          href={href}
-                          role={href ? undefined : 'link'}
-                          aria-disabled={!href || undefined}
-                          aria-current={active ? 'page' : undefined}
-                        />
-                      }
+                      render={<a href={href} aria-current={active ? 'page' : undefined} />}
                     >
                       <Icon aria-hidden />
                       <span>{label}</span>
@@ -59,7 +52,10 @@ export function AppShell({ children, current }: { children: ReactNode; current?:
           Stellar testnet · sandbox
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-w-0">{children}</SidebarInset>
+      <SidebarInset className="min-w-0 print:block">
+        <AppModeNotice />
+        {children}
+      </SidebarInset>
     </div>
   )
 }

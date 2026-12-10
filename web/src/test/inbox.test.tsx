@@ -92,9 +92,8 @@ describe('Inbox at /app/', () => {
     expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeInTheDocument()
     expect(screen.getByText('The bank says this account belongs to TRAN MINH QUANG.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page')
-    for (const name of ['Batches', 'Passports']) {
-      expect(screen.getByRole('link', { name })).toHaveAttribute('aria-disabled', 'true')
-    }
+    expect(screen.getByRole('link', { name: 'Batches' })).toHaveAttribute('href', '/app/batches')
+    expect(screen.getByRole('link', { name: 'Passports' })).toHaveAttribute('href', '/app/passports')
   })
 
   it('sets the selected invoice in the URL from a row click or Enter', async () => {

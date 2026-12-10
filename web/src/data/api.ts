@@ -1,4 +1,13 @@
-import type { Batch, Invoice, Passport, PayoutEvent, PayoutStarted } from './types'
+import type { ApiMeta, Batch, Invoice, Passport, PayoutEvent, PayoutStarted } from './types'
+
+export class ApiResponseError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
 
 export interface PayoutStreamHandlers {
   /** The source has no more events for this payout and has closed the stream. */
@@ -8,10 +17,12 @@ export interface PayoutStreamHandlers {
 }
 
 export interface CountersignApi {
+  getMeta(): Promise<ApiMeta>
   listInvoices(): Promise<Invoice[]>
   getInvoice(id: string): Promise<Invoice>
   /** Group invoices that passed verification into a batch awaiting approval. */
   createBatch(invoiceIds: string[]): Promise<Batch>
+  listBatches(): Promise<Batch[]>
   getBatch(id: string): Promise<Batch>
   approveBatch(id: string): Promise<Batch>
   // The caller reuses the same key when retrying the same payout intent.

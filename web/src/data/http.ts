@@ -1,15 +1,18 @@
-import type { CountersignApi } from './api'
+import { ApiResponseError, type CountersignApi } from './api'
 import type { PayoutEvent } from './types'
 
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options)
   if (!response.ok) {
-    throw new Error(`Request to ${url} failed with status ${response.status}`)
+    throw new ApiResponseError(response.status, `Request to ${url} failed with status ${response.status}`)
   }
   return response.json()
 }
 
 export const httpApi: CountersignApi = {
+  getMeta() {
+    return requestJson('/api/meta')
+  },
   listInvoices() {
     return requestJson('/api/invoices')
   },
@@ -22,6 +25,9 @@ export const httpApi: CountersignApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ invoiceIds }),
     })
+  },
+  listBatches() {
+    return requestJson('/api/batches')
   },
   getBatch(id) {
     return requestJson(`/api/batches/${encodeURIComponent(id)}`)

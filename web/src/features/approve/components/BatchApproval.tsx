@@ -20,6 +20,7 @@ type Approval = ReturnType<typeof useApproveBatch>
 type Review = NonNullable<Approval['review']>
 
 const dialogButton = 'rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
+const replayReason = 'Read-only replay — approvals need an operator in live mode.'
 
 function BatchLoading() {
   return (
@@ -36,7 +37,7 @@ function BatchLoading() {
   )
 }
 
-function BatchReview({ review }: { review: Review }) {
+function BatchReview({ review, recorded }: { review: Review; recorded: boolean }) {
   const { invoices, quote, signatures } = review
   return (
     <>
@@ -112,7 +113,7 @@ function BatchReview({ review }: { review: Review }) {
               <p className="flex items-start gap-2 text-xs text-muted-foreground">
                 <Clock className="size-4 shrink-0" aria-hidden />
                 {quote.countdown
-                  ? 'Quote expired — a fresh quote is taken after the vault is funded.'
+                  ? recorded ? 'Quote expired.' : 'Quote expired — a fresh quote is taken after the vault is funded.'
                   : 'Quote expiry is unavailable.'}
               </p>
             )}
@@ -146,32 +147,42 @@ export function BatchApproval({ approval }: { approval: Approval }) {
   const failed = step === 'create-error' || step === 'approve-error'
   const canRetry = failed && !approval.readOnly
   const showApprove = review && (step !== 'signed' || review.aboveCeiling)
+  const recordedReview = approval.recordedReview
 
   return (
     <Dialog open={approval.open} onOpenChange={approval.setOpen} disablePointerDismissal={approval.pending}>
-      <div className="mb-3 flex justify-end">
-        <DialogTrigger render={<Button className={dialogButton} />} disabled={!approval.canCreate}>
-          Approve batch
+      {recordedReview ? (
+        <DialogTrigger render={<Button variant="outline" className={`${dialogButton} border-input`} />} disabled={!approval.canOpen}>
+          Review approvals
         </DialogTrigger>
-      </div>
+      ) : (
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+          {approval.readOnly && <p className="text-xs text-muted-foreground">{replayReason}</p>}
+          <DialogTrigger render={<Button className={dialogButton} />} disabled={!approval.canOpen}>
+            Approve batch
+          </DialogTrigger>
+        </div>
+      )}
       <DialogContent
         showCloseButton={false}
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-md border p-4 shadow-[0_8px_24px_-8px_color-mix(in_srgb,var(--foreground)_25%,transparent)] ring-0 sm:max-w-[34rem] sm:p-6"
       >
         <DialogHeader className="gap-1.5">
-          <DialogTitle className="text-lg/6 font-semibold">Approve batch</DialogTitle>
+          <DialogTitle className="text-lg/6 font-semibold">
+            {recordedReview ? 'Recorded batch approval' : 'Approve batch'}
+          </DialogTitle>
           <DialogDescription>
             {approval.readOnly ? (
               <span className="flex items-center gap-2">
                 <Info className="size-4" aria-hidden />
-                Recorded batch · read-only
+                {replayReason}
               </span>
             ) : 'Review the invoices and the USDC ceiling before you approve.'}
           </DialogDescription>
         </DialogHeader>
 
         {step === 'creating' && <BatchLoading />}
-        {review && <BatchReview review={review} />}
+        {review && <BatchReview review={review} recorded={recordedReview} />}
 
         {failed && (
           <Alert variant="destructive" className="rounded-md">
@@ -197,7 +208,7 @@ export function BatchApproval({ approval }: { approval: Approval }) {
             render={<Button variant="ghost" className={dialogButton} />}
             disabled={approval.pending}
           >
-            {step === 'signed' ? 'Close' : 'Cancel'}
+            {recordedReview || step === 'signed' ? 'Close' : 'Cancel'}
           </DialogClose>
           {canRetry ? (
             <Button className={dialogButton} onClick={approval.retry}>Try again</Button>

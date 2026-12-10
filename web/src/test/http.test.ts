@@ -6,6 +6,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('httpApi', () => {
   it.each([
+    ['/api/meta', () => httpApi.getMeta(), { mode: 'live', network: 'testnet', recordedAt: null, recording: null }],
+    ['/api/batches', () => httpApi.listBatches(), []],
     ['/api/invoices', () => httpApi.listInvoices(), []],
     ['/api/invoices/inv%2F1', () => httpApi.getInvoice('inv/1'), { id: 'inv/1' }],
     ['/api/passports/p%201', () => httpApi.getPassport('p 1'), { id: 'p 1' }],

@@ -6,7 +6,6 @@ import type { CountersignApi } from '@/data/api'
 import { fixturesApi } from '@/data/fixtures'
 import type { PayoutEvent } from '@/data/types'
 import { ApiContext } from '@/data/useApi'
-import { createPayoutTimeFormatter } from '@/features/payout/model'
 
 const recordedId = '1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47'
 const recorded: PayoutEvent[] = []
@@ -26,14 +25,6 @@ beforeEach(() => {
 })
 
 describe('Payout timeline at /app/payouts/:id', () => {
-  it('formats timestamps in English with a 24-hour clock and the selected time zone', () => {
-    const at = new Date(recorded[0].at)
-    const utc = createPayoutTimeFormatter('UTC')
-    expect(utc.format(at)).toBe('Dec 10, 18:31:07 UTC')
-    expect(createPayoutTimeFormatter('Europe/Moscow').format(at)).toBe('Dec 10, 21:31:07 GMT+3')
-    expect(utc.format(new Date('2026-01-03T00:02:03Z'))).toBe('Jan 3, 00:02:03 UTC')
-  })
-
   it('marks Batches as the current navigation item on a payout', () => {
     renderPayout()
     const navigation = within(screen.getByRole('navigation', { name: 'Main navigation' }))
@@ -47,11 +38,11 @@ describe('Payout timeline at /app/payouts/:id', () => {
     }
   })
 
-  it('renders all 11 recorded events in arrival order, with separate settlement statuses', () => {
+  it('renders all 11 recorded events in arrival order, with separate settlement statuses', async () => {
     renderPayout()
 
     expect(screen.getByRole('heading', { name: 'Payout timeline', level: 1 })).toBeVisible()
-    expect(screen.getByText('Recorded payout · read-only')).toBeVisible()
+    expect(await screen.findByText('Recorded payout · read-only')).toBeVisible()
     const stages = stageRows()
     expect(stages.map((stage) => within(stage).getByRole('heading').textContent)).toEqual([
       'Treasury withdrawal requested (Fystack)',
@@ -165,9 +156,11 @@ describe('Payout timeline at /app/payouts/:id', () => {
   it('keeps events through a subscription retry, deduplicates replay and unsubscribes', async () => {
     const unsubscribe = vi.fn()
     let firstEvent!: (event: PayoutEvent) => void
+    let firstHandlers!: Parameters<CountersignApi['subscribePayout']>[2]
     const subscribePayout = vi.fn<CountersignApi['subscribePayout']>()
-      .mockImplementationOnce((_id, onEvent) => {
+      .mockImplementationOnce((_id, onEvent, handlers) => {
         firstEvent = onEvent
+        firstHandlers = handlers
         return unsubscribe
       })
       .mockImplementationOnce(() => { throw new Error('test transport error') })
@@ -178,6 +171,7 @@ describe('Payout timeline at /app/payouts/:id', () => {
     const { unmount } = renderPayout({ ...fixturesApi, subscribePayout })
     expect(screen.getByRole('status')).toHaveTextContent('Waiting for payout events')
     expect(stageRows().every((row) => row.querySelector('time') === null)).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
 
     act(() => {
       firstEvent(recorded[1])
@@ -185,13 +179,16 @@ describe('Payout timeline at /app/payouts/:id', () => {
     })
     expect(stageRows()[0].querySelector('time')).toHaveAttribute('datetime', recorded[1].at)
     expect(stageRows()[1]).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    act(() => firstHandlers?.onError?.({ retrying: false }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not connect to payout updates')
     expect(stageRows()[1]).toHaveAttribute('aria-current', 'step')
 
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
     expect(stageRows().map((row) => row.querySelector('time')?.dateTime)).toEqual([
       recorded[1].at, recorded[0].at, ...recorded.slice(2).map(({ at }) => at),
     ])
