@@ -1,0 +1,51 @@
+{
+  "auto_approved": false,
+  "approval_bypassed_by_policy": false,
+  "withdrawal": {
+    "id": "ab467dfb-06fb-426c-bd7f-411e09b6b6e9",
+    "created_at": "2026-12-10T18:12:50.550616309Z",
+    "updated_at": "2026-12-10T18:12:50.550616309Z",
+    "amount": "5",
+    "status": "PENDING_APPROVAL",
+    "recipient_address": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+    "withdrawal_approvals": [
+      {
+        "id": "a81b90f3-260d-4b35-b8aa-82c6ceef713d",
+        "created_at": "2026-12-10T18:12:50.556547371Z",
+        "updated_at": "2026-12-10T18:12:50.556547371Z",
+        "status": "PENDING",
+        "withdrawal_id": "ab467dfb-06fb-426c-bd7f-411e09b6b6e9",
+        "withdrawal": null,
+        "user_id": "09e2c274-60c5-41d4-8952-04c6020aff53",
+        "user": null
+      },
+      {
+        "id": "272b6dd2-dd3f-44bd-9b6b-69af3f208ce4",
+        "created_at": "2026-12-10T18:12:50.556547371Z",
+        "updated_at": "2026-12-10T18:12:50.556547371Z",
+        "status": "PENDING",
+        "withdrawal_id": "ab467dfb-06fb-426c-bd7f-411e09b6b6e9",
+        "withdrawal": null,
+        "user_id": "0df1c111-35c3-4bee-98a9-33a1bd212a7c",
+        "user": null
+      }
+    ],
+    "creator_id": "09e2c274-60c5-41d4-8952-04c6020aff53",
+    "creator": null,
+    "request_origin": {
+      "kind": "api_key",
+      "label": "Countersign sandbox",
+      "ref": "sha256:<api-key-fingerprint-redacted>",
+      "version": 1
+    },
+    "asset_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+    "asset": null,
+    "wallet_id": "0ee555d8-80f4-4b5d-9bdc-042358fde672",
+    "transaction_id": null,
+    "transaction": null,
+    "asset_hold_id": "4bd86ba5-7099-4f62-9abc-d12089bf1a25",
+    "error_reason": null,
+    "fee_priority": "standard",
+    "approval_threshold": 1
+  }
+}

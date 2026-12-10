@@ -1,0 +1,15 @@
+{
+  "orderId": "2be1a99c-742e-472c-843b-fc6c093e946e",
+  "status": 10,
+  "statusLabel": "completed",
+  "chainId": 148,
+  "depositAddress": "GCE3JK7N6WXBDEHGL3NCNPWAW7CWKFTZRIBQG4BFPHXAS6WIST2PWRUD",
+  "transactionHash": "f10a4a96e60d758e0c594b0b63693b98cd60231f180e0e9216b1c3815820629a",
+  "fiatAmount": 50000,
+  "fiatCurrency": "VND",
+  "settlementAmount": "2.131370",
+  "settlementCurrency": "USDC",
+  "exchangeRate": "25804.9999",
+  "createdAt": "2026-12-10T17:53:12.000Z",
+  "updatedAt": "2026-12-10T17:54:05.000Z"
+}
