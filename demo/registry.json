@@ -2,16 +2,16 @@
   "synthetic": true,
   "suppliers": [
     {
-      "name": "Maviren Portafeli",
-      "accounts": [{ "bank_bin": "970407", "account_number": "00123456" }]
+      "name": "Tran Minh Quang",
+      "accounts": [{ "bank_bin": "970407", "account_number": "9704000000000018" }]
     },
     {
-      "name": "Orvella Nuvant",
-      "accounts": [{ "bank_bin": "970422", "account_number": "00004567" }]
+      "name": "Saigon Precision Parts Co., Ltd",
+      "accounts": [{ "bank_bin": "970436", "account_number": "0011000000001" }]
     },
     {
-      "name": "Talorin Vexala",
-      "accounts": [{ "bank_bin": "970436", "account_number": "00006789" }]
+      "name": "Mekong Packaging JSC",
+      "accounts": [{ "bank_bin": "970418", "account_number": "12010000000001" }]
     }
   ]
 }

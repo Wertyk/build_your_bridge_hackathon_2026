@@ -1,0 +1,118 @@
+{
+  "userId": "0b9f861d-9185-466d-9abe-5d0a47d83370",
+  "daily": {
+    "spentUsd": 2.13137,
+    "windowStart": "2026-12-10T00:00:00.000Z",
+    "windowEnd": "2026-12-11T00:00:00.000Z"
+  },
+  "velocity": {
+    "enabled": true,
+    "maxPerWindow": 4,
+    "windowSeconds": 60,
+    "usedInWindow": 0,
+    "remaining": 4,
+    "retryAfterSeconds": 0
+  },
+  "countries": [
+    {
+      "country": "AR",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 50000,
+      "dailyRemainingUsd": 49997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": true
+    },
+    {
+      "country": "BO",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 50000,
+      "dailyRemainingUsd": 49997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": true
+    },
+    {
+      "country": "BR",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 100000,
+      "dailyRemainingUsd": 99997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": true
+    },
+    {
+      "country": "CO",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 50000,
+      "dailyRemainingUsd": 49997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": true
+    },
+    {
+      "country": "ID",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 6500,
+      "dailyRemainingUsd": 6497.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 559,
+      "canTransact": true
+    },
+    {
+      "country": "KH",
+      "supported": false,
+      "kycVerified": true,
+      "maxPerDayUsd": 100000,
+      "dailyRemainingUsd": 99997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": false
+    },
+    {
+      "country": "PE",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 50000,
+      "dailyRemainingUsd": 49997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": true
+    },
+    {
+      "country": "PH",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 50000,
+      "dailyRemainingUsd": 49997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": true
+    },
+    {
+      "country": "TH",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 6500,
+      "dailyRemainingUsd": 6497.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 650,
+      "canTransact": true
+    },
+    {
+      "country": "VN",
+      "supported": true,
+      "kycVerified": true,
+      "maxPerDayUsd": 50000,
+      "dailyRemainingUsd": 49997.86863,
+      "weekly": null,
+      "maxNextTransactionUsd": 3997.86863,
+      "canTransact": true
+    }
+  ]
+}
