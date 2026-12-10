@@ -1,4 +1,4 @@
-import { FileText, Inbox, Layers } from 'lucide-react'
+import { FileText, Inbox, Layers, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import {
@@ -12,7 +12,15 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
 
-export function AppShell({ children }: { children: ReactNode }) {
+type Section = 'inbox' | 'batches' | 'passports'
+
+const navigation: { id: Section; label: string; Icon: LucideIcon; href?: string }[] = [
+  { id: 'inbox', label: 'Inbox', Icon: Inbox, href: '/app/' },
+  { id: 'batches', label: 'Batches', Icon: Layers },
+  { id: 'passports', label: 'Passports', Icon: FileText },
+]
+
+export function AppShell({ children, current }: { children: ReactNode; current?: Section }) {
   return (
     <div className="flex min-h-svh flex-col lg:flex-row">
       <Sidebar className="shrink-0 bg-shell text-shell-foreground max-lg:grid max-lg:w-full max-lg:grid-cols-[1fr_auto] max-lg:items-center lg:sticky lg:top-0 lg:h-svh">
@@ -22,24 +30,28 @@ export function AppShell({ children }: { children: ReactNode }) {
         <SidebarContent className="overflow-visible px-3 max-lg:col-span-2 max-lg:pb-3 lg:px-4">
           <nav aria-label="Main navigation">
             <SidebarMenu className="gap-1 max-lg:flex-row max-lg:flex-wrap">
-              <SidebarMenuItem>
-                <SidebarMenuButton isActive render={<a aria-current="page" href="/app/" />}>
-                  <Inbox aria-hidden />
-                  <span>Inbox</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton render={<a role="link" aria-disabled="true" />}>
-                  <Layers aria-hidden />
-                  <span>Batches</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton render={<a role="link" aria-disabled="true" />}>
-                  <FileText aria-hidden />
-                  <span>Passports</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {navigation.map(({ id, label, Icon, href }) => {
+                const active = id === current
+                return (
+                  <SidebarMenuItem key={id}>
+                    <SidebarMenuButton
+                      isActive={active}
+                      className="data-active:aria-disabled:opacity-100"
+                      render={
+                        <a
+                          href={href}
+                          role={href ? undefined : 'link'}
+                          aria-disabled={!href || undefined}
+                          aria-current={active ? 'page' : undefined}
+                        />
+                      }
+                    >
+                      <Icon aria-hidden />
+                      <span>{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )
+              })}
             </SidebarMenu>
           </nav>
         </SidebarContent>
