@@ -265,6 +265,7 @@ def test_all_api_fixtures_are_current(tmp_path):
     names = {
         "invoices.json",
         "batch.json",
+        "batches.json",
         "batch-awaiting-approval.json",
         "payout-events.json",
         "passport.json",

@@ -1,0 +1,25 @@
+[
+  {
+    "id": "batch-match",
+    "invoiceIds": [
+      "match"
+    ],
+    "ceilingUsdc": "100.0000000",
+    "approvals": [
+      {
+        "approver": "Treasury approver (Fystack)",
+        "at": "2026-12-10T18:31:36.249652Z"
+      }
+    ],
+    "requiredApprovals": 1,
+    "status": "paid",
+    "quote": {
+      "id": "2dc634f9-8144-432c-bb5d-78017038511f",
+      "usdcAmount": "95.8447980",
+      "fiatAmount": "2450000.0000000",
+      "fiatCurrency": "VND",
+      "expiresAt": "2026-12-10T18:34:59.044000Z"
+    },
+    "payoutId": "1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47"
+  }
+]

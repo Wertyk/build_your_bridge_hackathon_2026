@@ -296,10 +296,8 @@ async def upload_invoice(request: Request, operator: Operator, services: Service
     return await run_in_threadpool(_store_invoice, services, document, media_type, manual)
 
 
-def _batch_dto(
-    batch: Batch, payouts: PayoutRepository, *, payout_id: str | None = None
-) -> dto.Batch:
-    payout = payouts.get(payout_id or batch.id)
+def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
+    payout = services.payouts.get(services.batch_payout_ids.get(batch.id, batch.id))
     if payout is None:
         status = dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
     elif (payout.outcome or payout.state) == PayoutState.COMPLETED:
@@ -318,6 +316,12 @@ def _batch_dto(
         quote=mapping.map_quote(batch.quote),
         payout_id=payout.id if payout is not None else None,
     )
+
+
+@router.get("/batches", response_model=list[dto.Batch])
+def list_batches(services: Services) -> list[dto.Batch]:
+    """List batches in creation order, newest first."""
+    return [_batch_dto(batch, services) for batch in services.batches.list()]
 
 
 @router.post(
@@ -348,7 +352,7 @@ def create_batch(batch: dto.BatchCreate, operator: Operator, services: Services)
         raise HTTPException(409, str(error)) from None
     except (GaianError, httpx.HTTPError, ValueError):
         raise HTTPException(502, "The provider could not quote the selected invoices") from None
-    return _batch_dto(created, services.payouts)
+    return _batch_dto(created, services)
 
 
 @router.get("/batches/{id}", response_model=dto.Batch, responses={404: _BATCH_ERRORS[404]})
@@ -356,7 +360,7 @@ def get_batch(id: str, services: Services) -> dto.Batch:
     batch = services.batches.get(id)
     if batch is None:
         raise HTTPException(404, "Batch not found")
-    return _batch_dto(batch, services.payouts, payout_id=services.batch_payout_ids.get(id))
+    return _batch_dto(batch, services)
 
 
 @router.post(
@@ -369,7 +373,7 @@ def approve_batch(id: str, operator: Operator, services: Services) -> dto.Batch:
         batch = services.approve_batch(id, operator)
     except BatchNotFound as error:
         raise HTTPException(404, str(error)) from None
-    return _batch_dto(batch, services.payouts)
+    return _batch_dto(batch, services)
 
 
 @router.post(

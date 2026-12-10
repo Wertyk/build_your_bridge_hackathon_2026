@@ -957,6 +957,27 @@
   "openapi": "3.1.0",
   "paths": {
     "/api/batches": {
+      "get": {
+        "description": "List batches in creation order, newest first.",
+        "operationId": "list_batches_api_batches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Batch"
+                  },
+                  "title": "Response List Batches Api Batches Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Batches"
+      },
       "post": {
         "operationId": "create_batch_api_batches_post",
         "requestBody": {

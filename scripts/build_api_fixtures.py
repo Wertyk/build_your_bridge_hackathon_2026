@@ -136,8 +136,10 @@ def main() -> None:
     awaiting_approval = batch.model_copy(
         update={"approvals": [], "status": BatchStatus.AWAITING_APPROVAL, "payout_id": None}
     )
+    batch_json = batch.model_dump(mode="json", by_alias=True)
     _write_json(args.output_dir / "invoices.json", invoice_json)
-    _write_json(args.output_dir / "batch.json", batch.model_dump(mode="json", by_alias=True))
+    _write_json(args.output_dir / "batch.json", batch_json)
+    _write_json(args.output_dir / "batches.json", [batch_json])
     _write_json(
         args.output_dir / "batch-awaiting-approval.json",
         awaiting_approval.model_dump(mode="json", by_alias=True),

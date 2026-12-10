@@ -81,6 +81,7 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
             assert meta.headers["X-Countersign-Mode"] == "replay"
             for path, fixture in (
                 ("/api/invoices", "invoices.json"),
+                ("/api/batches", "batches.json"),
                 ("/api/batches/batch-match", "batch.json"),
             ):
                 response = await client.get(path)

@@ -252,6 +252,48 @@ def _events(response):
     return [json.loads(frame[6:]) for frame in frames if frame.startswith("data: ")]
 
 
+def test_list_batches_is_public_and_empty_in_live_mode(scenario):
+    settings, _ = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            response = await client.get("/api/batches")
+            assert response.status_code == 200
+            assert response.headers["X-Countersign-Mode"] == "live"
+            assert response.json() == []
+
+    asyncio.run(workflow())
+
+
+def test_list_batches_shows_newest_first_after_approval(scenario):
+    settings, _ = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            batches = []
+            for account in ("00123456", "00123457"):
+                invoice = await _upload(client, account=account)
+                assert invoice.status_code == 201, invoice.text
+                created = await _create_batch(client, [invoice.json()["id"]])
+                assert created.status_code == 201, created.text
+                batches.append(created.json())
+
+                response = await client.get("/api/batches")
+                assert response.status_code == 200
+                assert response.json() == batches[::-1]
+
+            older, newer = batches
+            approved = await _approve_batch(client, older["id"], ALICE)
+            assert approved.status_code == 200
+            response = await client.get("/api/batches")
+            assert response.status_code == 200
+            assert response.json() == [newer, approved.json()]
+
+    asyncio.run(workflow())
+
+
 def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
     settings, gateway = scenario
     gateway.timeout_once = True

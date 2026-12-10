@@ -8,7 +8,7 @@ EXPECTED_PATHS = {
     "/api/meta": "get",
     "/api/invoices": "get",
     "/api/invoices/{id}": "get",
-    "/api/batches": "post",
+    "/api/batches": "get",
     "/api/batches/{id}": "get",
     "/api/batches/{id}/approve": "post",
     "/api/batches/{id}/payout": "post",
@@ -42,7 +42,7 @@ def test_openapi_documents_the_frontend_routes():
     spec = create_contract_app().openapi()
     paths = spec["paths"]
     assert {path: list(methods) for path, methods in paths.items()} == {
-        path: ["get", "post"] if path == "/api/invoices" else [method]
+        path: ["get", "post"] if path in {"/api/invoices", "/api/batches"} else [method]
         for path, method in EXPECTED_PATHS.items()
     }
 
@@ -95,6 +95,14 @@ def test_openapi_documents_the_frontend_routes():
     assert {"injectedText", "invoiceHash", "nameDiff", "xdrChecks", "statusSources"} <= {
         field for schema in schemas.values() for field in schema.get("properties", {})
     }
+
+
+def test_openapi_documents_public_batch_listing():
+    operation = create_contract_app().openapi()["paths"]["/api/batches"]["get"]
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema["type"] == "array"
+    assert schema["items"] == {"$ref": "#/components/schemas/Batch"}
+    assert "security" not in operation
 
 
 def test_openapi_documents_batch_creation():
