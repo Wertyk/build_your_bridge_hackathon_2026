@@ -30,6 +30,11 @@ class FystackError(Exception):
         detail = f"HTTP {status}" if status is not None else "transport failure"
         super().__init__(f"Fystack request failed ({detail})")
 
+    @property
+    def provider_request_id(self) -> str | None:
+        """The safe request ID from Fystack, if the response supplied one."""
+        return self.request_id
+
 
 def _identifier(value: str) -> str:
     if value in ("", ".", ".."):
@@ -157,6 +162,7 @@ class FystackClient:
             payload,
             idempotency_key=idempotency_key,
             expected=dict,
+            unwrap_withdrawal=True,
         )
         return cast(Withdrawal, data)
 
@@ -177,6 +183,7 @@ class FystackClient:
         params: Mapping[str, str | int] | None = None,
         idempotency_key: str | None = None,
         expected: type | tuple[type, ...] = (dict, list),
+        unwrap_withdrawal: bool = False,
     ) -> JsonCollection:
         body = b""
         if payload is not None:
@@ -206,12 +213,19 @@ class FystackClient:
         except httpx.RequestError:
             code = "TRANSPORT_ERROR"
         else:
-            return self._decode_response(response, signature, expected)
+            return self._decode_response(
+                response, signature, expected, unwrap_withdrawal=unwrap_withdrawal
+            )
         # Raise outside the handler so a transport error containing credentials is discarded.
         raise FystackError(status=None, code=code, request_id=None)
 
     def _decode_response(
-        self, response: httpx.Response, signature: str, expected: type | tuple[type, ...]
+        self,
+        response: httpx.Response,
+        signature: str,
+        expected: type | tuple[type, ...],
+        *,
+        unwrap_withdrawal: bool,
     ) -> JsonCollection:
         try:
             document = response.json()
@@ -230,6 +244,11 @@ class FystackClient:
             code = raw_code if type(raw_code) is int else _safe_text(raw_code, credentials)
             raise FystackError(status=response.status_code, code=code, request_id=request_id)
         data = envelope.get("data") if envelope.get("success") is True else document
+        if unwrap_withdrawal and isinstance(data, dict):
+            data = data.get("withdrawal", data)
+            withdrawal_id = data.get("id") if isinstance(data, dict) else None
+            if not isinstance(withdrawal_id, str) or not withdrawal_id.strip():
+                data = None
         if not isinstance(data, expected):
             raise FystackError(
                 status=response.status_code, code="INVALID_RESPONSE", request_id=request_id

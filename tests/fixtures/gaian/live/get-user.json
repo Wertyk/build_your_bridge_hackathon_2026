@@ -1,0 +1,14 @@
+{
+  "id": "a52c45a8-b1a5-4355-ac43-45774ba325c5",
+  "email": "countersign-sandbox-demo@example.com",
+  "firstName": "Nguyen",
+  "lastName": "Van A",
+  "dateOfBirth": "1990-01-15",
+  "nationality": "VN",
+  "type": "ID_CARD",
+  "nationalId": "079090012345",
+  "expiryDate": "2035-01-15",
+  "addressLine1": "1 Example Street",
+  "city": "Ho Chi Minh City",
+  "kycStatus": "APPROVED"
+}

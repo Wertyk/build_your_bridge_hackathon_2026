@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Response, status
 
-from .dto import Batch, Invoice, Passport, PayoutEvent, PayoutStarted
+from .dto import Batch, BatchCreate, Invoice, Passport, PayoutEvent, PayoutStarted
 
 router = APIRouter(prefix="/api")
 
@@ -20,6 +20,24 @@ async def list_invoices() -> list[Invoice]:
 
 @router.get("/invoices/{id}", response_model=Invoice)
 async def get_invoice(id: str) -> Invoice:
+    raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED)
+
+
+@router.post(
+    "/batches",
+    status_code=status.HTTP_201_CREATED,
+    response_model=Batch,
+    responses={
+        404: {"description": "At least one invoice ID is unknown."},
+        409: {"description": "At least one invoice is blocked by payee verification."},
+    },
+)
+async def create_batch(batch: BatchCreate) -> Batch:
+    raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED)
+
+
+@router.get("/batches/{id}", response_model=Batch)
+async def get_batch(id: str) -> Batch:
     raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED)
 
 

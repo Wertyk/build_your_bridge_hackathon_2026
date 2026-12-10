@@ -1,0 +1,62 @@
+{
+  "treasury_to_vault": {
+    "hash": "0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0",
+    "ledger": 6180770,
+    "created_at": "2026-12-10T18:31:41Z",
+    "source_account": "GBE7V65PRW2SFLIFFS2SKKEK6EW6RHMV7YSHN3VODPHQIBVIXRUYSSBK",
+    "successful": true,
+    "memo_type": "none",
+    "fee_charged": "100",
+    "memo": null,
+    "operations": [
+      {
+        "type": "payment",
+        "from": "GBE7V65PRW2SFLIFFS2SKKEK6EW6RHMV7YSHN3VODPHQIBVIXRUYSSBK",
+        "to": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+        "amount": "100.0000000",
+        "asset_code": "USDC",
+        "asset_issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+      }
+    ]
+  },
+  "vault_to_gaian": {
+    "hash": "af2fc93ee582bfbbc429210f26a2f68c53243225f7f39f2a3ce3523b23e21dd7",
+    "ledger": 6180774,
+    "created_at": "2026-12-10T18:32:01Z",
+    "source_account": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+    "successful": true,
+    "memo_type": "text",
+    "fee_charged": "100",
+    "memo": "c911b329aac6",
+    "operations": [
+      {
+        "type": "payment",
+        "from": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+        "to": "GCE3JK7N6WXBDEHGL3NCNPWAW7CWKFTZRIBQG4BFPHXAS6WIST2PWRUD",
+        "amount": "95.8447980",
+        "asset_code": "USDC",
+        "asset_issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+      }
+    ]
+  },
+  "remainder": {
+    "hash": "1900b4ebbb2c39c3ddb8523ad55760823d2f90fe2a376a20d85eecc2c7fbc5ae",
+    "ledger": 6180779,
+    "created_at": "2026-12-10T18:32:26Z",
+    "source_account": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+    "successful": true,
+    "memo_type": "text",
+    "fee_charged": "100",
+    "memo": "vault remainder",
+    "operations": [
+      {
+        "type": "payment",
+        "from": "GANHYLJTMD6C2S3F5MLH3T4MH56UX5OAGJEUUXMH5FK3KYSEHVWW4VF4",
+        "to": "GBE7V65PRW2SFLIFFS2SKKEK6EW6RHMV7YSHN3VODPHQIBVIXRUYSSBK",
+        "amount": "4.1552020",
+        "asset_code": "USDC",
+        "asset_issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+      }
+    ]
+  }
+}

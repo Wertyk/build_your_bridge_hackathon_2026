@@ -5,7 +5,8 @@ Recorded by Claude in the live spike (TASK-6) against `https://sandbox.gaian.net
 
 - `parseqr-sample.json` — full envelope `{success, requestId, data}` of `POST /api/v2/parseQr`.
 - All other files hold the `data` object only, as `GaianClient` returns it.
-- `create-user.json`, `submit-kyc.json`, `markets.json` — synthetic payer (documentation example data,
+- `create-user.json` (`POST /users` → `userId`), `get-user.json` (`GET /users/{id}` → `id`, synthetic KYC fields),
+  `submit-kyc.json`, `markets.json` — synthetic payer (documentation example data,
   nationality SG). A VN national gets 403 `ERR_COUNTRY_BLOCKED` for VN payouts.
 - `quote-148.json` → `order-148.json` → `verify-order.json` → `order-status.json` — one order paid by the
   payout vault. Stellar tx `f10a4a96e60d758e0c594b0b63693b98cd60231f180e0e9216b1c3815820629a`.

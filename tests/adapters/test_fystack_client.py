@@ -56,6 +56,71 @@ def test_sends_signed_bytes_and_caller_idempotency_key(respx_mock, client):
         assert request.headers["X-Idempotency-Key"] == IDEMPOTENCY_KEY
 
 
+@pytest.mark.parametrize("nested", [True, False], ids=["nested", "flat"])
+def test_withdrawal_from_sandbox_recording(respx_mock, client, nested):
+    recorded_request = json.loads((FIXTURE_DIR / "live" / "withdrawal-request.json").read_text())
+    recorded_status = json.loads((FIXTURE_DIR / "live" / "withdrawal-status.json").read_text())
+    withdrawal = recorded_request["withdrawal"]
+    wallet_id = withdrawal["wallet_id"]
+    respx_mock.post(f"{BASE_URL}/wallets/{wallet_id}/request-withdrawal").respond(
+        json={"success": True, "code": 0, "data": recorded_request if nested else withdrawal}
+    )
+    respx_mock.get(f"{BASE_URL}/wallets/{wallet_id}/withdrawals/{recorded_status['id']}").respond(
+        json={"success": True, "code": 0, "data": recorded_status}
+    )
+
+    created = client.request_withdrawal(
+        wallet_id,
+        asset_id=withdrawal["asset_id"],
+        amount=withdrawal["amount"],
+        recipient_address=withdrawal["recipient_address"],
+        idempotency_key=IDEMPOTENCY_KEY,
+    )
+    status = client.get_withdrawal_status(wallet_id, created["id"])
+
+    assert created == withdrawal
+    assert created["status"] == "PENDING_APPROVAL"
+    assert status == recorded_status
+    assert status["id"] == created["id"]
+    assert status["recipient_address"] == created["recipient_address"]
+    assert status["status"] == "SUCCESS"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"message": SECRET},
+        {"withdrawal": None},
+        {"withdrawal": [SECRET]},
+        {"withdrawal": {"status": "PENDING_APPROVAL", "message": SECRET}},
+    ],
+    ids=["missing", "null", "list", "missing-id"],
+)
+def test_rejects_withdrawal_response_without_object(respx_mock, client, data):
+    respx_mock.post(f"{BASE_URL}/wallets/{WALLET_ID}/request-withdrawal").respond(
+        201,
+        json={"success": True, "data": data},
+        headers={"X-Request-ID": "req_invalid_withdrawal"},
+    )
+
+    with pytest.raises(FystackError) as caught:
+        client.request_withdrawal(
+            WALLET_ID,
+            asset_id=ASSET_ID,
+            amount="1.5",
+            recipient_address=VAULT,
+            idempotency_key=IDEMPOTENCY_KEY,
+        )
+
+    error = caught.value
+    assert (error.status, error.code, error.provider_request_id) == (
+        201,
+        "INVALID_RESPONSE",
+        "req_invalid_withdrawal",
+    )
+    assert SECRET not in str(error) + repr(error)
+
+
 @pytest.mark.parametrize("limit", [None, 2])
 def test_wallet_list_signs_path_without_query_and_has_no_body(respx_mock, client, limit):
     path = f"{BASE_URL}/workspaces/{WORKSPACE_ID}/wallets"
@@ -159,6 +224,7 @@ def test_api_error_exposes_safe_metadata(respx_mock, client, caplog, status):
 
     error = caught.value
     assert (error.status, error.code, error.request_id) == (status, 101, "req_fystack_123")
+    assert error.provider_request_id == "req_fystack_123"
     for value in (API_KEY, SECRET, route.calls.last.request.headers["ACCESS-SIGN"]):
         assert value not in str(error) + repr(error) + caplog.text
 
@@ -172,6 +238,7 @@ def test_redacts_sensitive_error_metadata(respx_mock, client):
         client.list_wallets(WORKSPACE_ID)
 
     assert (caught.value.status, caught.value.code, caught.value.request_id) == (401, None, None)
+    assert caught.value.provider_request_id is None
 
 
 def test_non_json_error_uses_request_id_header(respx_mock, client):
@@ -207,6 +274,7 @@ def test_transport_errors_are_sanitized(respx_mock, client, caplog, exception_ty
 
     error = caught.value
     assert (error.status, error.code, error.request_id) == (None, expected_code, None)
+    assert error.provider_request_id is None
     assert error.__context__ is None
     assert route.call_count == 1
     for value in (API_KEY, SECRET, route.calls.last.request.headers["ACCESS-SIGN"]):
