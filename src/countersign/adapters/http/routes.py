@@ -5,7 +5,6 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from email import policy
 from email.parser import BytesParser
-from threading import Lock
 from typing import Annotated, Protocol
 from uuid import uuid4
 
@@ -125,27 +124,11 @@ class PayoutEventStream(Protocol):
     def stream(self, payout_id: str, snapshot: PayoutEvent) -> AsyncIterator[str]: ...
 
 
-class PayoutDecisionJournal:
-    """Start a new SSE stream after resolving a hold that ended the previous stream."""
-
-    def __init__(self) -> None:
-        self._initial = PayoutEventJournal()
-        self._resumed: dict[str, PayoutEventJournal] = {}
-        self._lock = Lock()
-
-    def publish(self, payout_id: str, event: PayoutEvent) -> None:
-        with self._lock:
-            self._resumed.get(payout_id, self._initial).publish(payout_id, event)
+class PayoutDecisionJournal(PayoutEventJournal):
+    """Record decisions in the same journal as execution events."""
 
     def resume(self, payout_id: str, decision: PayoutEvent) -> None:
-        with self._lock:
-            journal = PayoutEventJournal()
-            journal.publish(payout_id, decision)
-            self._resumed[payout_id] = journal
-
-    def stream(self, payout_id: str, snapshot: PayoutEvent) -> AsyncIterator[str]:
-        with self._lock:
-            return self._resumed.get(payout_id, self._initial).stream(payout_id, snapshot)
+        self.publish(payout_id, decision)
 
 
 @dataclass(frozen=True)
@@ -546,7 +529,9 @@ async def _decide_payout(
                 if payout.state == PayoutState.CANCELLED
                 else f"New price approved by {votes} operators"
             )
-            services.events.resume(id, replace(event, failure_reason=message))
+            await run_in_threadpool(
+                services.events.resume, id, replace(event, failure_reason=message)
+            )
         services.schedule_payout(id)
     return mapping.map_payout_decision(payout)
 

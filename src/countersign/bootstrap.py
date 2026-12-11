@@ -48,6 +48,7 @@ from countersign.adapters.replay.journal import ReplayEventJournal
 from countersign.adapters.replay.recording import ReplayRecording
 from countersign.adapters.sqlite.batch_repository import SQLiteBatchRepository
 from countersign.adapters.sqlite.invoice_repository import SQLiteInvoiceRepository
+from countersign.adapters.sqlite.payout_event_store import SqlitePayoutEventStore
 from countersign.adapters.sqlite.payout_repository import (
     PayoutMigrationError,
     SQLitePayoutRepository,
@@ -353,7 +354,8 @@ class PayoutPoller:
                         payout = await run_in_threadpool(self._payouts.get, payout_id)
                         if payout is not None and not stops_polling(payout.state):
                             event = current_event(payout, self._clock.now())
-                            self._events.publish(
+                            await run_in_threadpool(
+                                self._events.publish,
                                 payout_id,
                                 replace(
                                     event,
@@ -541,7 +543,7 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
             invoices = SQLiteInvoiceRepository(settings.db_path)
             batches = SQLiteBatchRepository(settings.db_path)
             payouts = SQLitePayoutRepository(settings.db_path)
-            events = PayoutDecisionJournal()
+            events = PayoutDecisionJournal(store=SqlitePayoutEventStore(settings.db_path))
             clock = _SystemClock()
 
             offramp = _configure_gaian(settings, clients)
