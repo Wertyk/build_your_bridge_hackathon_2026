@@ -34,7 +34,7 @@ it('shows lifecycle, a neutral viewed row and a disabled replay checkbox with it
     '1. Inbox', '2. Blocked invoice', '3. Batch', '4. Payout', '5. Passport', 'Next',
   ])
   expect(demo.getByRole('link', { name: '1. Inbox' })).toHaveAttribute('aria-current', 'step')
-  expect(screen.getByText(/Quorum, the quote countdown and re-pricing/)).toBeVisible()
+  expect(screen.getByText(/The quote countdown and re-pricing are shown in live mode only/)).toBeVisible()
 })
 
 it('validates a candidate token before committing it and names the operator', async () => {

@@ -15,7 +15,7 @@ export function PaidConfirmation({ fiat, holder, time, timeSource }: {
       <p className="text-sm wrap-anywhere">
         Gaian reports {fiat} paid to {holder ? `the account held by ${holder}` : 'the account in this QR'}.
         {time && timeSource === 'live' && ` Countersign received this status at ${time}.`}
-        {time && timeSource === 'replay' && ` The recorded Gaian status was last updated at ${time}.`}
+        {time && timeSource === 'replay' && ` Status time in the recording: ${time}.`}
       </p>
     </section>
   )

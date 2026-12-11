@@ -51,7 +51,7 @@ export function ReplayBanner(props: { recordedDate: string | null; links: DemoLi
             </ol>
           </nav>
         )}
-        <p>Quorum, the quote countdown and re-pricing are shown in live mode only.</p>
+        <p>The quote countdown and re-pricing are shown in live mode only.</p>
       </div>
     </Alert>
   )
