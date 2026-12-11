@@ -22,6 +22,8 @@ const hold: PayoutEvent = {
   xdrChecks: null,
 }
 
+const quote = { round: 1, quoteId: 'held-quote' }
+
 const cancelled: PayoutEvent = { ...hold, step: 'cancelled', message: null, at: '2026-12-10T18:33:00Z' }
 const returned: PayoutEvent = { ...cancelled, step: 'remainder_returned', at: '2026-12-10T18:33:01Z' }
 const response = (state: PayoutDecision['state']): PayoutDecision =>
@@ -36,8 +38,9 @@ function renderHold({ mode = 'live', signedIn = true, ...overrides }: Partial<Co
   const summary: PayoutSummary = {
     id: hold.payoutId, invoiceId: 'new_payee', invoiceNumber: 'INV-2026-0418', supplierName: 'Tran Minh Quang Design Studio',
     fiatAmount: '1180000.0000000', fiatCurrency: 'VND', approvedCeilingUsdc: '1000.0000000',
-    state: 'needs_reapproval', paidAt: null, outcome: null,
+    state: 'needs_reapproval', paidAt: null, outcome: null, holderName: 'PHẠM THỊ HẰNG',
     decision: {
+      ...quote,
       reason: hold.message!, holderName: 'PHẠM THỊ HẰNG', quoteUsdc: '1234.5600001',
       ceilingUsdc: '1000.0000000', ceilingAfterApprovalUsdc: '1259.2512002', fundedUsdc: '1500.0000000', quoteExpiresAt: new Date(Date.now() + 100_000).toISOString(),
       requiredApprovals: 2, approvals: [],
@@ -63,8 +66,8 @@ function renderHold({ mode = 'live', signedIn = true, ...overrides }: Partial<Co
       getPayout,
       subscribePayout,
       ...overrides,
-      reapprovePayout: submit && (async (id) => {
-        const result = await submit(id)
+      reapprovePayout: submit && (async (id, binding) => {
+        const result = await submit(id, binding)
         if (summary.decision && result.state === 'needs_reapproval') {
           summary.decision = { ...summary.decision, approvals: [{ operator: name, at: hold.at }] }
         }
@@ -74,7 +77,7 @@ function renderHold({ mode = 'live', signedIn = true, ...overrides }: Partial<Co
       <App />
     </ApiContext.Provider>,
   )
-  return { subscribe: subscribePayout, getPayout }
+  return { subscribe: subscribePayout, getPayout, summary }
 }
 
 it('derives decision access and the exact message from the last event', () => {
@@ -163,7 +166,7 @@ it.each([
     expect(screen.getByRole('button', { name: 'Approve up to 1,259.26 USDC' })).toBeEnabled()
   }
   if (state === 'vault_funded') expect(screen.getByText('1,234.57 USDC')).toBeVisible()
-  expect(reapprovePayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId)
+  expect(reapprovePayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId, quote)
   expect(subscribe).toHaveBeenCalledTimes(2)
   expect(getPayout.mock.calls.length).toBeGreaterThan(1)
 })
@@ -215,7 +218,7 @@ it('requires confirmation, ignores repeated actions while pending and shows the 
   await user.click(trigger)
   const confirmation = within(await screen.findByRole('alertdialog', { name: 'Cancel this payout?' }))
   await user.dblClick(confirmation.getByRole('button', { name: 'Cancel payout' }))
-  expect(cancelPayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId)
+  expect(cancelPayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId, quote)
   expect(screen.getByRole('button', { name: 'Cancelling payout…' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Approve up to 1,259.26 USDC' }))
   expect(reapprovePayout).not.toHaveBeenCalled()
@@ -242,8 +245,31 @@ it('opens operator sign-in on a 401 and allows the action to retry after sign-in
   expect(reapprovePayout).toHaveBeenCalledTimes(2)
 })
 
+it('refreshes the held quote after a conflict and submits the new identifiers only after another click', async () => {
+  const nextQuote = { round: 2, quoteId: 'new-quote' }
+  const reapprovePayout = vi.fn()
+    .mockImplementationOnce(() => {
+      summary.decision = { ...summary.decision!, ...nextQuote, ceilingAfterApprovalUsdc: '1350.0000000' }
+      throw new ApiResponseError(409, 'The price changed while this page was open. Review the new quote.')
+    })
+    .mockResolvedValue(response('needs_reapproval'))
+  const { subscribe, summary } = renderHold({ reapprovePayout })
+  const user = userEvent.setup()
+  await screen.findByText('Signed in as Alice')
+  subscribe.mockImplementationOnce((_id, onEvent, handlers) => {
+    onEvent({ ...hold, at: cancelled.at })
+    handlers?.onEnd?.()
+    return () => {}
+  })
+  await user.click(await screen.findByRole('button', { name: 'Approve up to 1,259.26 USDC' }))
+  const refreshed = await screen.findByRole('button', { name: 'Approve up to 1,350.00 USDC' })
+  expect(screen.getByText('The price changed while this page was open. Review the new quote.')).toHaveAttribute('role', 'alert')
+  expect(reapprovePayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId, quote)
+  await user.click(refreshed)
+  expect(reapprovePayout).toHaveBeenNthCalledWith(2, hold.payoutId, nextQuote)
+})
+
 it.each([
-  [409, 'This payout is no longer waiting for a decision. The timeline shows its current step.', 2],
   [503, 'Payout services are not configured on this server.', 1],
   [404, 'Payout not found', 1],
 ] as const)('reports a %s decision error', async (status, message, subscriptions) => {
@@ -279,25 +305,27 @@ it.each([
 })
 
 it.each(['reapprovePayout', 'cancelPayout'] as const)('rejects %s in fixture replay', async (method) => {
-  await expect(fixturesApi[method](hold.payoutId)).rejects.toMatchObject({
+  await expect(fixturesApi[method](hold.payoutId, quote)).rejects.toMatchObject({
     status: 403, message: 'Replay mode is read-only.',
   })
 })
 
-it.each([['reapprovePayout', 'reapprove'], ['cancelPayout', 'cancel']] as const)(
+it.each([['reapprovePayout', 'approve'], ['cancelPayout', 'cancel']] as const)(
   'posts %s with the operator token and preserves HTTP errors',
-  async (method, endpoint) => {
+  async (method, action) => {
     const request = vi.fn()
       .mockResolvedValueOnce(Response.json(response('vault_funded')))
       .mockResolvedValueOnce(Response.json({ detail: 'Not awaiting a decision' }, { status: 409 }))
     vi.stubGlobal('fetch', request)
     httpApi.setOperatorToken('test-operator')
     try {
-      await expect(httpApi[method]('payout/1')).resolves.toEqual(response('vault_funded'))
-      expect(request).toHaveBeenCalledExactlyOnceWith(`/api/payouts/payout%2F1/${endpoint}`, {
-        method: 'POST', headers: new Headers({ Authorization: 'Bearer test-operator' }),
+      await expect(httpApi[method]('payout/1', quote)).resolves.toEqual(response('vault_funded'))
+      expect(request).toHaveBeenCalledExactlyOnceWith('/api/payouts/payout%2F1/decision', {
+        method: 'POST',
+        headers: new Headers({ Authorization: 'Bearer test-operator', 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ action, ...quote }),
       })
-      await expect(httpApi[method]('payout/1')).rejects.toMatchObject({ status: 409, message: 'Not awaiting a decision' })
+      await expect(httpApi[method]('payout/1', quote)).rejects.toMatchObject({ status: 409, message: 'Not awaiting a decision' })
     } finally {
       httpApi.setOperatorToken(null)
       vi.unstubAllGlobals()

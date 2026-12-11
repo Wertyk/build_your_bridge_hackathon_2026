@@ -99,21 +99,33 @@ function sentenceFor(invoice: Invoice): string {
   }
 }
 
+function bankAccountFact(vop: Invoice['vop'], supplier: string): string | null {
+  const { bankNameSupplier, bankNameSupplierAccountOnFile: onFile, outcome } = vop
+  if (!bankNameSupplier || onFile == null || outcome === 'DUPLICATE_INVOICE' || outcome === 'POSSIBLE_DUPLICATE') return null
+
+  if (vop.blocked && !onFile) {
+    return `The bank names ${bankNameSupplier}, a supplier already in your registry, but this account is not on file for them.`
+  }
+  if (vop.blocked && onFile) {
+    // A name mismatch can also occur when both registry entries list the same account.
+    const invoiceAccountMissing = outcome === 'DETAILS_CHANGED' || vop.registeredAccounts.length === 0
+    return `The bank names ${bankNameSupplier}, and this account is on file for them${invoiceAccountMissing ? `, not for ${supplier}` : ''}.`
+  }
+  if (outcome === 'NEW_PAYEE' && !onFile) {
+    return `The bank names ${bankNameSupplier}, already in your registry under different accounts. Two approvers must confirm this is a new account for them.`
+  }
+  return null
+}
+
 export function toVerdictView(invoice: Invoice, fileName?: string, paidAt?: string | null): VerdictView {
   const marks = markNames(invoice)
   const vop = invoice.vop
   const identity = invoiceIdentity(invoice.invoiceNumber, invoice.supplierName, invoice.id, fileName)
   const accountText = ({ bankBin, account }: AccountView) => `${bankBin} ${account}`
-  const bankSupplier = vop.bankNameSupplier
-  const bankNameFact = bankSupplier && vop.blocked
-    ? `The bank names ${bankSupplier}, a supplier already in your registry, but this account is not on file for them.`
-    : bankSupplier && vop.outcome === 'NEW_PAYEE'
-      ? `The bank names ${bankSupplier}, already in your registry under different accounts. Two approvers must confirm this is a new account for them.`
-      : null
   return {
     invoiceId: invoice.id,
     ...identity,
-    bankNameFact,
+    bankNameFact: bankAccountFact(vop, identity.supplier),
     lifecycle: invoiceLifecycle(invoice, paidAt),
     accountNotOnFile: vop.outcome === 'DETAILS_CHANGED',
     evidence: [

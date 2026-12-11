@@ -20,7 +20,7 @@ from countersign.domain.batch import (
     InvoiceRecord,
     check_batch_ceiling,
 )
-from countersign.domain.payout import RETRYABLE_OUTCOMES, Payout, PayoutState, approval_ceiling
+from countersign.domain.payout import Payout, StellarStatus, approval_ceiling
 
 __all__ = ["PaymentIdentityConflict", "StartPayout"]
 
@@ -135,10 +135,18 @@ class StartPayout:
         rows = zip(batch.invoice_ids, ceilings, strict=True)
         for position, (invoice_id, ceiling) in enumerate(rows, start=1):
             previous = latest.get(position)
-            if previous is not None and (
-                previous.state != PayoutState.REMAINDER_RETURNED
-                or previous.outcome not in RETRYABLE_OUTCOMES
-            ):
+            if previous is not None and not previous.can_retry():
+                if previous.refunded_failure:
+                    invoice = self._payable_invoice(invoice_id)
+                    label = invoice.invoice_number or invoice_id
+                    detail = (
+                        "was sent to Gaian on Stellar and then failed at Gaian."
+                        if previous.stellar_status == StellarStatus.CONFIRMED
+                        else "has a Stellar payment that may have reached Gaian."
+                    )
+                    raise BatchConflict(
+                        f"{label} {detail} Reconcile it with Gaian before paying again."
+                    )
                 continue
             attempt = previous.attempt + 1 if previous is not None else 1
             invoice = self._payable_invoice(invoice_id)

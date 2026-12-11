@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { ApiResponseError, type CountersignApi } from '@/data/api'
 import type { Passport } from '@/data/types'
 import { useApi } from '@/data/useApi'
+import { useAppMode } from '@/features/demo/hooks/useAppMode'
 import { approvalLabel } from '@/lib/approvals'
 import { invoiceIdentity } from '@/lib/invoice'
 import { formatMoney, formatRate } from '@/lib/money'
@@ -19,6 +20,7 @@ function presentPassport(passport: Passport, csvUrl?: string) {
       hash: passport.remainderTx,
       url: passport.remainderUrl,
     },
+    holder: passport.holderName || passport.vop.bankName,
     paidTime: passport.paidAt && formatUtcDateTime(passport.paidAt),
     invoiceHash: passport.invoiceHash,
     fiat: formatMoney(passport.fiatAmount, fiatCurrency),
@@ -39,6 +41,9 @@ function presentPassport(passport: Passport, csvUrl?: string) {
         : null,
       reflector: fx.rate === null ? null : formatRate(fx.rate, fiatCurrency),
       gaian: fx.gaianRate === null ? null : formatRate(fx.gaianRate, fiatCurrency),
+      effective: formatRate(fx.effectiveRate, fiatCurrency),
+      effectiveLabel: `Effective rate (${fiatCurrency} per USDC paid, fees included)`,
+      spreadLabel: fx.gaianRate === null ? 'Effective rate vs. Reflector' : 'Spread',
       spread: fx.spreadBps === null ? null : `${fx.spreadBps} bps`,
       at: fx.at,
       observed: fx.at && formatUtcDateTime(fx.at),
@@ -51,12 +56,13 @@ function presentPassport(passport: Passport, csvUrl?: string) {
   }
 }
 
-export type PassportView = ReturnType<typeof presentPassport>
+export type PassportView = ReturnType<typeof presentPassport> & { timeSource?: 'live' | 'replay' }
 
 type PassportResult = { status: 'empty' } | { status: 'error' } | { status: 'ready'; view: PassportView }
 
 export function usePassport(payoutId: string) {
   const api = useApi()
+  const mode = useAppMode()
   const [attempt, setAttempt] = useState(0)
   const [request, setRequest] = useState<{ api: CountersignApi; payoutId: string; attempt: number; result: PassportResult }>()
   const [copy, setCopy] = useState<{ payoutId: string; message: string }>()
@@ -91,6 +97,7 @@ export function usePassport(payoutId: string) {
 
   return {
     ...result,
+    view: { ...result.view, timeSource: mode.status === 'ready' ? mode.meta.mode : undefined },
     copyMessage: copy?.payoutId === payoutId ? copy.message : undefined,
     copyReference: () => copyText(result.view.referenceLine, 'Reference'),
     copyIdentifier: () => copyText(result.view.payoutId, 'Identifier'),

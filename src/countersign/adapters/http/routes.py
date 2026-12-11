@@ -505,12 +505,16 @@ async def start_payout(
 
 
 async def _decide_payout(
-    id: str, operator: str, services: ApiServices, action: ReapprovePayout | CancelPayout | None
+    id: str,
+    decision: dto.DecisionQuote,
+    operator: str,
+    services: ApiServices,
+    action: ReapprovePayout | CancelPayout | None,
 ) -> dto.PayoutDecision:
     if action is None or services.schedule_payout is None:
         raise HTTPException(503, "Configure Gaian, Fystack and Stellar to resume a payout")
     try:
-        payout = await run_in_threadpool(action, id, operator)
+        payout = await run_in_threadpool(action, id, operator, decision.round, decision.quote_id)
     except KeyError:
         raise HTTPException(404, "Payout not found") from None
     except InvalidTransition as error:
@@ -537,19 +541,35 @@ async def _decide_payout(
 
 
 @router.post(
+    "/payouts/{id}/decision",
+    response_model=dto.PayoutDecision,
+    responses={**_DECISION_ERRORS, **_CEILING_ERROR},
+)
+async def decide_payout(
+    id: str, decision: dto.PayoutDecisionRequest, operator: Operator, services: Services
+) -> dto.PayoutDecision:
+    action = services.reapprove_payout if decision.action == "approve" else services.cancel_payout
+    return await _decide_payout(id, decision, operator, services, action)
+
+
+@router.post(
     "/payouts/{id}/reapprove",
     response_model=dto.PayoutDecision,
     responses={**_DECISION_ERRORS, **_CEILING_ERROR},
 )
-async def reapprove_payout(id: str, operator: Operator, services: Services) -> dto.PayoutDecision:
+async def reapprove_payout(
+    id: str, decision: dto.DecisionQuote, operator: Operator, services: Services
+) -> dto.PayoutDecision:
     """Record a distinct operator's vote. A quorum resumes execution with a new quote."""
-    return await _decide_payout(id, operator, services, services.reapprove_payout)
+    return await _decide_payout(id, decision, operator, services, services.reapprove_payout)
 
 
 @router.post("/payouts/{id}/cancel", response_model=dto.PayoutDecision, responses=_DECISION_ERRORS)
-async def cancel_payout(id: str, operator: Operator, services: Services) -> dto.PayoutDecision:
+async def cancel_payout(
+    id: str, decision: dto.DecisionQuote, operator: Operator, services: Services
+) -> dto.PayoutDecision:
     """Cancel the payout and schedule return of the vault balance to treasury."""
-    return await _decide_payout(id, operator, services, services.cancel_payout)
+    return await _decide_payout(id, decision, operator, services, services.cancel_payout)
 
 
 @router.get(
@@ -588,11 +608,12 @@ def get_payout(id: str, services: Services) -> dto.PayoutSummary:
     },
 )
 def payout_events(id: str, services: Services) -> PayoutStreamResponse:
+    read_at = services.clock.now()
     payout = services.payouts.get(id)
     if payout is None:
         raise HTTPException(404, "Payout not found")
     return PayoutStreamResponse(
-        services.events.stream(payout.id, current_event(payout, services.clock.now())),
+        services.events.stream(payout.id, current_event(payout, read_at)),
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 

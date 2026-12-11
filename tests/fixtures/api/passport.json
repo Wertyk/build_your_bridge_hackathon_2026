@@ -4,6 +4,7 @@
   "invoiceNumber": "INV-2026-0412",
   "supplierName": "Tran Minh Quang",
   "paidAt": "2026-12-10T18:32:10Z",
+  "holderName": "TRAN MINH QUANG",
   "vop": {
     "outcome": "MATCH",
     "requiredApprovals": 1,
@@ -12,6 +13,7 @@
     "invoiceName": "Tran Minh Quang",
     "bankName": "TRAN MINH QUANG",
     "bankNameSupplier": null,
+    "bankNameSupplierAccountOnFile": true,
     "registeredAccounts": [
       {
         "bankBin": "970407",
@@ -52,6 +54,7 @@
     "source": "none",
     "rate": null,
     "gaianRate": "25804.9999",
+    "effectiveRate": "25562.1594",
     "spreadBps": null,
     "at": null
   },

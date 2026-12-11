@@ -15,13 +15,13 @@ import type { usePayoutSummary } from './usePayoutSummary'
 type Action = 'reapprove' | 'cancel'
 type Submission = { holdKey: string; action: Action } & (
   | { status: 'pending' }
-  | { status: 'error'; message: string }
+  | { status: 'error'; message: string; staleQuoteFor?: string }
   | { status: 'done'; message: string | null; waitingForQuorum: boolean; ceiling?: string }
 )
 
 function decisionError(error: unknown) {
   if (!(error instanceof ApiResponseError)) return 'Could not record the decision. Try again.'
-  if (error.status === 409) return 'This payout is no longer waiting for a decision. The timeline shows its current step.'
+  if (error.status === 409) return 'The price changed while this page was open. Review the new quote.'
   if (error.status === 503) return 'Payout services are not configured on this server.'
   return error.message
 }
@@ -38,6 +38,7 @@ export function usePayoutDecision(
   const view = decisionView(events, mode.status === 'ready' ? mode.meta.mode : undefined, operator.signedIn)
   const holdKey = view.visible ? view.holdKey : null
   const review = view.visible ? details.summary?.decision : null
+  const decisionKey = review && JSON.stringify([payoutId, holdKey, review.round, review.quoteId])
   const countdown = useQuoteCountdown(operator.live && !review?.approvals.length ? review?.quoteExpiresAt : undefined)
   const [stored, setSubmission] = useState<Submission>()
   const [resolvedNames, setResolvedNames] = useState<Record<string, string[]>>({})
@@ -53,22 +54,23 @@ export function usePayoutDecision(
 
   const submission = holdKey === null || stored?.holdKey === holdKey ? stored : undefined
   const pendingAction = stored?.status === 'pending' ? stored.action : null
-  const blocked = !view.visible || Boolean(view.disabledReason) || pendingAction !== null
+  const blocked = !view.visible || !review || Boolean(view.disabledReason) || pendingAction !== null
     || (submission?.status === 'done' && !submission.waitingForQuorum)
-  const approveBlocked = blocked || Boolean(ownVote) || !review
+  const approveBlocked = blocked || Boolean(ownVote)
   const completed = stored?.status === 'done' && (!stored.waitingForQuorum || stored.holdKey === holdKey)
     ? stored
     : undefined
 
   function decide(action: Action) {
-    if (!holdKey || (action === 'reapprove' ? approveBlocked : blocked) || inFlight.current) return
+    if (!holdKey || !review || (action === 'reapprove' ? approveBlocked : blocked) || inFlight.current) return
+    const quote = { round: review.round, quoteId: review.quoteId }
     operator.run(async (name) => {
-      if (action === 'reapprove' && review?.approvals.some(({ operator }) => operator === name)) return
+      if (action === 'reapprove' && review.approvals.some(({ operator }) => operator === name)) return
       if (inFlight.current || activeHold.current !== holdKey) return
       inFlight.current = true
       setSubmission({ holdKey, action, status: 'pending' })
       try {
-        const result = await (action === 'reapprove' ? api.reapprovePayout(payoutId) : api.cancelPayout(payoutId))
+        const result = await (action === 'reapprove' ? api.reapprovePayout(payoutId, quote) : api.cancelPayout(payoutId, quote))
         if (activeHold.current !== holdKey) return
 
         const waitingForQuorum = result.state === 'needs_reapproval'
@@ -93,8 +95,9 @@ export function usePayoutDecision(
           setSubmission(undefined)
           throw error
         }
-        setSubmission({ holdKey, action, status: 'error', message: decisionError(error) })
-        if (error instanceof ApiResponseError && error.status === 409) {
+        const staleQuote = error instanceof ApiResponseError && error.status === 409
+        setSubmission({ holdKey, action, status: 'error', message: decisionError(error), staleQuoteFor: staleQuote ? payoutId : undefined })
+        if (staleQuote) {
           details.refresh()
           onDecided()
         }
@@ -134,13 +137,13 @@ export function usePayoutDecision(
     showCountdown: operator.live && !review?.approvals.length,
     waitingForSecondApproval: Boolean(review?.approvals.length && review.approvals.length < review.requiredApprovals),
     switchOperator: ownVote && operator.live ? operator.openSignIn : null,
-    feedback: submission?.status === 'error' ? submission : completed?.message ? completed : undefined,
+    feedback: stored?.status === 'error' && stored.staleQuoteFor === payoutId ? stored : submission?.status === 'error' ? submission : completed?.message ? completed : undefined,
     ceiling: completed?.ceiling ? {
       label: completed.holdKey === holdKey ? 'Current USDC ceiling' : 'Last reported USDC ceiling',
       value: completed.ceiling,
     } : undefined,
-    confirmationOpen: view.visible && !blocked && confirmationKey === holdKey,
-    onConfirmationChange: (open: boolean) => setConfirmationKey(open ? holdKey : null),
+    confirmationOpen: view.visible && !blocked && confirmationKey === decisionKey,
+    onConfirmationChange: (open: boolean) => setConfirmationKey(open ? decisionKey ?? null : null),
     approve: () => decide('reapprove'),
     cancel() {
       setConfirmationKey(null)

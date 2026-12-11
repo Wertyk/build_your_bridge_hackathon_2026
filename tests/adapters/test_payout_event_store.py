@@ -1,11 +1,14 @@
 import asyncio
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from countersign.adapters.http.mapping import map_payout_event
 from countersign.adapters.http.sse import END_EVENT, PayoutEventJournal
 from countersign.adapters.sqlite.payout_event_store import SqlitePayoutEventStore
 from countersign.domain.payout import GaianStatus, PayoutEvent, PayoutState, StellarStatus
+from countersign.domain.xdr_guard import Check, GuardResult, TimeBounds
 
 
 def test_store_round_trips_every_field_in_append_order_per_payout(tmp_path):
@@ -38,6 +41,39 @@ def test_store_round_trips_every_field_in_append_order_per_payout(tmp_path):
     assert history[0].gaian_status is GaianStatus.PROCESSING
     assert store.history("other-payout") == [earlier]
     assert store.history("missing") == []
+
+
+def test_event_store_migrates_v1_and_restores_guard_value_types(tmp_path):
+    path = tmp_path / "payouts.sqlite3"
+    at = datetime(2026, 12, 11, 9, tzinfo=UTC)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE payout_events ("
+            "payout_id TEXT, seq INTEGER, step TEXT, stellar_status TEXT, gaian_status TEXT, "
+            "tx_hash TEXT, order_id TEXT, at TEXT, failure_reason TEXT, PRIMARY KEY (payout_id, seq))"
+        )
+        conn.execute(
+            "INSERT INTO payout_events VALUES ('payout', 1, 'ordered', 'none', "
+            "'awaiting_deposit', NULL, 'order', ?, NULL)",
+            (at.isoformat(),),
+        )
+    store = SqlitePayoutEventStore(path)
+    (ordered,) = store.history("payout")
+    assert ordered.step == PayoutState.ORDERED
+    assert ordered.guard_result is None
+
+    guard = GuardResult(
+        (
+            Check("amount", True, Decimal("1.2345678"), Decimal("1.2345678")),
+            Check("source", True, ("vault", "vault"), ("vault", "vault")),
+            Check("timebounds", False, 120, TimeBounds(0, 121)),
+        )
+    )
+    store.append("payout", replace(ordered, step=PayoutState.FAILED, guard_result=guard))
+    _, failed = SqlitePayoutEventStore(path).history("payout")
+    assert failed.guard_result == guard
+    assert map_payout_event("payout", failed).xdr_checks[-1].ok is False
+    assert map_payout_event("payout", failed, guard_result=GuardResult(())).xdr_checks == []
 
 
 def test_restarted_journal_replays_and_appends_to_the_same_history(tmp_path):

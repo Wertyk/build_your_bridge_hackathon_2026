@@ -10,7 +10,7 @@ from threading import Barrier
 import pytest
 
 from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
-from countersign.application.ports import PayoutConflict, VaultBusy
+from countersign.application.ports import PaymentIdentityConflict, PayoutConflict, VaultBusy
 from countersign.domain.payout import (
     GaianStatus,
     Order,
@@ -203,6 +203,50 @@ def test_sqlite_releases_payment_identity_after_unsuccessful_outcome(tmp_path, t
 
     assert repo.save(repeated).id == "other"
     assert repo.get(first.id) == failed
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "retryable"),
+    [
+        (StellarStatus.CONFIRMED, "Gaian payout failed", False),
+        (StellarStatus.SUBMITTED, "Gaian payout expired", False),
+        (StellarStatus.SUBMITTED, "Stellar payment expired", True),
+        (StellarStatus.FAILED, "Stellar rejected the payment", True),
+        (StellarStatus.EXPIRED, "Stellar payment expired", True),
+    ],
+)
+def test_migration_reserves_uncertain_or_confirmed_payment_intents(
+    tmp_path, status, reason, retryable
+):
+    path = tmp_path / "payouts.sqlite"
+    repo = SQLitePayoutRepository(path)
+    saved = repo.save(
+        replace(
+            payout(),
+            qr=payment_qr(),
+            state=PayoutState.REMAINDER_RETURNED,
+            outcome=PayoutState.EXPIRED if "expired" in reason else PayoutState.FAILED,
+            payment=SignedTransaction("signed", "payment-hash"),
+            stellar_status=status,
+            failure_reason=reason,
+        )
+    )
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP INDEX payouts_reserved_payment_identity")
+        conn.execute(
+            "CREATE UNIQUE INDEX payouts_active_payment_identity ON payouts(payment_identity) "
+            "WHERE COALESCE(json_extract(payload, '$.outcome'), '') NOT IN ('failed', 'expired', 'cancelled')"
+        )
+    reopened = SQLitePayoutRepository(path)
+    assert reopened.get(saved.id).can_retry() is retryable
+    repeated = replace(payout("other", "other-key"), qr=payment_qr(reencoded=True))
+    if retryable:
+        assert reopened.find_active_by_qr(saved.qr) is None
+        assert reopened.save(repeated).id == "other"
+    else:
+        assert reopened.find_active_by_qr(saved.qr).id == saved.id
+        with pytest.raises(PaymentIdentityConflict):
+            reopened.save(repeated)
 
 
 @pytest.mark.parametrize("duplicate", [False, True])

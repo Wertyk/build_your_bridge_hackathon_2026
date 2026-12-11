@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 import respx
 from pydantic import SecretStr
-from stellar_sdk import Network
+from stellar_sdk import Account, Asset, Keypair, Network, TransactionBuilder
 
 from countersign import bootstrap
 from countersign.adapters.fystack import FystackClient
@@ -26,7 +26,9 @@ from countersign.adapters.fystack.gateway import FystackCustodyGateway
 from countersign.adapters.http import auth
 from countersign.adapters.http.api_contract import create_contract_app
 from countersign.adapters.http.sse import PayoutEventJournal, current_event
+from countersign.adapters.stellar.envelope import parse_xdr
 from countersign.application.execute_payout import ExecutePayout
+from countersign.application.ports import PaymentIdentityConflict, PayoutConflict
 from countersign.domain.payout import (
     GaianStatus,
     LedgerStatus,
@@ -46,7 +48,7 @@ from countersign.domain.payout import (
 )
 from countersign.domain.qr import generate_vietqr, parse_qr
 from countersign.domain.vop import BankDetails
-from countersign.domain.xdr_guard import Check, GuardResult
+from countersign.domain.xdr_guard import Check, GuardResult, check_payment
 from countersign.entrypoints.app import create_app
 from countersign.entrypoints.settings import Settings
 
@@ -613,13 +615,15 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
             )
             assert evidence["vaultToGaianUrl"].endswith("/testnet/tx/payment-hash")
             assert evidence["fx"]["source"] == "none"
-            assert evidence["fx"]["gaianRate"] == "101250.0001"
+            assert evidence["fx"]["gaianRate"] is None
+            assert evidence["fx"]["effectiveRate"] == "101250.0001"
             csv_response = await client.get(f"/api/passports/{payout_id}/csv")
             assert csv_response.headers["content-type"].startswith("text/csv")
             assert csv_response.headers["content-disposition"].startswith("attachment; ")
             (row,) = csv.DictReader(io.StringIO(csv_response.text))
             assert json.loads(row["approvals"]) == evidence["approvals"]
-            assert row["fx.gaianRate"] == evidence["fx"]["gaianRate"]
+            assert row["fx.gaianRate"] == ""
+            assert row["fx.effectiveRate"] == evidence["fx"]["effectiveRate"]
             assert row["invoice_number"] == invoice["invoiceNumber"]
             assert row["supplier"] == invoice["supplierName"]
             assert row["paid_at"] == paid_at
@@ -1017,9 +1021,11 @@ def test_sse_stream_replays_in_order_and_delivers_live_events_after_keep_alive()
             "payout", "key", "qr", Decimal(1), "VND", Decimal(1), BankDetails("970407", "00123456")
         )
         initial = current_event(payout, datetime.now(UTC))
-        funded = replace(initial, step=PayoutState.VAULT_FUNDED)
+        funded = replace(
+            initial, step=PayoutState.VAULT_FUNDED, at=initial.at + timedelta(seconds=1)
+        )
         confirmed = replace(
-            initial, step=PayoutState.SUBMITTED, stellar_status=StellarStatus.CONFIRMED
+            funded, step=PayoutState.SUBMITTED, stellar_status=StellarStatus.CONFIRMED
         )
         complete = replace(
             confirmed, step=PayoutState.REMAINDER_RETURNED, gaian_status=GaianStatus.COMPLETED
@@ -1136,7 +1142,7 @@ def test_factory_mounts_the_web_build_at_app(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("decision", "limit"), [("cancel", "250"), ("reapprove", "250"), ("reapprove", "1.30")]
+    ("decision", "limit"), [("cancel", "250"), ("approve", "250"), ("approve", "1.30")]
 )
 def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch):
     settings, gateway = scenario
@@ -1159,9 +1165,10 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 payout_id,
                 None,
             )
-            decision_url = f"/api/payouts/{payout_id}/{decision}"
+            decision_url = f"/api/payouts/{payout_id}/decision"
+            request = {"action": decision, "round": 1, "quoteId": "quote"}
             assert (
-                await client.post(f"/api/payouts/missing/{decision}", headers=ALICE)
+                await client.post("/api/payouts/missing/decision", headers=ALICE, json=request)
             ).status_code == 404
             event_url = f"/api/payouts/{payout_id}/events"
             await _approve_batch(client, payout_id, ALICE)
@@ -1202,7 +1209,10 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 "state": "needs_reapproval",
                 "outcome": None,
                 "paidAt": None,
+                "holderName": "Orchid Supply",
                 "decision": {
+                    "round": 1,
+                    "quoteId": "quote",
                     "reason": "Quote exceeds the approved USDC ceiling",
                     "quoteUsdc": "1.3100001",
                     "ceilingAfterApprovalUsdc": "1.3362002",
@@ -1243,14 +1253,18 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                     return prepare(amount, treasury_address)
 
                 gateway.prepare_remainder = refund
-                assert (await client.post(decision_url, headers=ALICE)).status_code == 200
+                assert (
+                    await client.post(decision_url, headers=ALICE, json=request)
+                ).status_code == 200
                 for _ in range(100):
                     if "cancel-hash" in gateway.transactions:
                         break
                     await asyncio.sleep(0.005)
                 assert "cancel-hash" in gateway.transactions
                 assert services.payouts.get(payout_id).active_vault == RAIL.vault_address
-                assert (await client.post(decision_url, headers=BOB)).status_code == 409
+                assert (
+                    await client.post(decision_url, headers=BOB, json=request)
+                ).status_code == 409
                 indexed.set()
                 events = _events(await client.get(event_url))
                 assert events[: len(held_events)] == held_events
@@ -1278,7 +1292,9 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert services.payouts.get(other_batch).outcome == PayoutState.COMPLETED
             else:
                 for _ in range(2):
-                    assert (await client.post(decision_url, headers=ALICE)).status_code == 200
+                    assert (
+                        await client.post(decision_url, headers=ALICE, json=request)
+                    ).status_code == 200
                 held = services.payouts.get(payout_id)
                 assert held.state == PayoutState.NEEDS_REAPPROVAL
                 assert [vote.operator for vote in held.reapprovals] == ["Alice"]
@@ -1292,7 +1308,7 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 gateway.quote.side_effect = lambda *args: replace(
                     normal_quote(*args), usdc_amount=Decimal("1.3200001")
                 )
-                accepted = await client.post(decision_url, headers=BOB)
+                accepted = await client.post(decision_url, headers=BOB, json=request)
                 if limit == "1.30":
                     assert accepted.status_code == 422
                     assert "1.30 USDC" in accepted.json()["detail"]
@@ -1310,6 +1326,8 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert hold_event["step"] == "needs_reapproval"
                 assert hold_event["message"] == "Quote exceeds the funded USDC amount"
                 next_decision = (await client.get(summary_url)).json()["decision"]
+                assert (next_decision["round"], next_decision["quoteId"]) == (2, "quote")
+                request["round"] = next_decision["round"]
                 assert next_decision["approvals"] == []
                 assert next_decision["quoteUsdc"] == "1.3200001"
                 assert next_decision["ceilingUsdc"] == "1.3362002"
@@ -1327,9 +1345,13 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                     return SignedTransaction("remainder-hash", "remainder-hash")
 
                 gateway.prepare_remainder = refund
-                assert (await client.post(decision_url, headers=BOB)).status_code == 200
+                assert (
+                    await client.post(decision_url, headers=BOB, json=request)
+                ).status_code == 200
                 assert services.payouts.get(payout_id).state == PayoutState.NEEDS_REAPPROVAL
-                assert (await client.post(decision_url, headers=ALICE)).status_code == 200
+                assert (
+                    await client.post(decision_url, headers=ALICE, json=request)
+                ).status_code == 200
                 completed_events = _events(await client.get(event_url))
                 assert completed_events[: len(events)] == events
                 resumed_events = completed_events[len(events) :]
@@ -1428,5 +1450,254 @@ def test_http_payout_stops_when_the_fresh_quote_names_another_holder(scenario):
             summary = (await client.get(f"/api/payouts/{payout_id}")).json()
             assert summary["decision"]["holderName"] == "TRAN THI B"
             gateway.place_order.assert_not_called()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("action", ["approve", "cancel"])
+@pytest.mark.parametrize("stale_field", ["round", "quoteId", "concurrent"])
+def test_decision_is_bound_to_the_quote_shown(scenario, monkeypatch, action, stale_field):
+    settings, gateway = scenario
+    app = create_app(settings)
+
+    async def run():
+        async with app.router.lifespan_context(app), _client(app) as client:
+            services = app.state.api_services
+            invoice = (await _upload(client)).json()
+            payout_id = (await _create_batch(client, [invoice["id"]])).json()["id"]
+            await _approve_batch(client, payout_id, ALICE)
+            await _approve_batch(client, payout_id, BOB)
+            approved = services.start_payout(payout_id, "stale-test")
+            quote = gateway.quote(approved.qr, approved.fiat_amount, approved.fiat_currency)
+            current = services.payouts.save(
+                replace(
+                    approved,
+                    state=PayoutState.NEEDS_REAPPROVAL,
+                    quote=replace(quote, id="current-quote", usdc_amount=Decimal("1.31")),
+                    reapproval_round=2,
+                    failure_reason="Quote exceeds the approved USDC ceiling",
+                )
+            )
+            request = {"action": action, "round": 2, "quoteId": "current-quote"}
+            if stale_field == "concurrent":
+                save = services.payouts.save
+
+                def reprice_before_save(decision):
+                    nonlocal current
+                    if decision.reapproval_round == 2:
+                        current = save(
+                            replace(
+                                current, reapproval_round=3, quote=replace(quote, id="third-quote")
+                            )
+                        )
+                        raise PayoutConflict(payout_id)
+                    pytest.fail("The stale decision was applied to the new round")
+
+                monkeypatch.setattr(services.payouts, "save", reprice_before_save)
+            else:
+                request[stale_field] = {"round": 1, "quoteId": "previous-quote"}[stale_field]
+
+            url = f"/api/payouts/{payout_id}"
+            response = await client.post(url + "/decision", headers=ALICE, json=request)
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"] == (
+                "The price changed while this page was open. Review the new quote."
+            )
+            assert services.payouts.get(payout_id) == current
+            review = (await client.get(url)).json()["decision"]
+            assert (review["round"], review["quoteId"], review["approvals"]) == (
+                current.reapproval_round,
+                current.quote.id,
+                [],
+            )
+            for endpoint in ("decision", "cancel", "reapprove"):
+                # Every write path requires both keys.
+                missing_keys = await client.post(
+                    url + "/" + endpoint,
+                    headers=ALICE,
+                    json={"action": action} if endpoint == "decision" else {},
+                )
+                assert missing_keys.status_code == 422
+
+    asyncio.run(run())
+
+
+def test_retry_rejects_batch_after_gaian_fails_with_confirmed_payment(scenario, monkeypatch):
+    settings, gateway = scenario
+    app = create_app(settings)
+    monkeypatch.setattr(
+        gateway, "order_status", lambda _: OrderStatus(GaianStatus.FAILED, "payment-hash")
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoices = [
+                (await _upload(client, account=account)).json()
+                for account in ("00123456", "00123457")
+            ]
+            batch_id = (await _create_batch(client, [row["id"] for row in invoices])).json()["id"]
+            await _approve_batch(client, batch_id, ALICE)
+            await _approve_batch(client, batch_id, BOB)
+            first = (await _request_payout(client, batch_id)).json()["id"]
+            await asyncio.wait_for(client.get(f"/api/payouts/{batch_id}-2-1/events"), 5)
+            repo = app.state.api_services.payouts
+            previous = repo.get(first)
+            assert previous.state == PayoutState.REMAINDER_RETURNED
+            assert previous.outcome == PayoutState.FAILED
+            assert previous.stellar_status == StellarStatus.CONFIRMED
+            retry = await _request_payout(client, batch_id, {"X-Idempotency-Key": "retry-failed"})
+            assert retry.status_code == 409, retry.text
+            assert retry.json()["detail"] == (
+                "INV-001 was sent to Gaian on Stellar and then failed at Gaian. "
+                "Reconcile it with Gaian before paying again."
+            )
+            assert len(repo.list_for_batch(batch_id)) == 2
+            assert len(gateway.withdrawal_keys) == 2
+            assert repo.find_active_by_qr(previous.qr) == previous
+            with pytest.raises(PaymentIdentityConflict):
+                repo.save(
+                    replace(previous, id="another-attempt", idempotency_key="new-key", revision=0)
+                )
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("tampered", [False, True])
+def test_sse_keeps_xdr_guard_proof_across_reloads_and_restart(scenario, monkeypatch, tampered):
+    settings, gateway = scenario
+    place_order = gateway.place_order
+    vault, deposit, issuer = (Keypair.random().public_key for _ in range(3))
+    signed = Mock(wraps=gateway.sign_if_valid)
+    monkeypatch.setattr(gateway, "sign_if_valid", signed)
+    monkeypatch.setattr(bootstrap.ReflectorFxOracle, "usd_per_unit", lambda *_: None)
+
+    def order(*args):
+        value = place_order(*args)
+        xdr = (
+            TransactionBuilder(Account(vault, 1), RAIL.network_passphrase, 100)
+            .add_time_bounds(0, int(value.expires_at.timestamp()))
+            .add_text_memo("changed" if tampered else value.memo)
+            .append_payment_op(deposit, Asset("USDC", issuer), str(value.settlement_amount))
+            .build()
+            .to_xdr()
+        )
+        return replace(value, encoded_xdr=xdr)
+
+    def check(encoded, expected):
+        parsed = parse_xdr(encoded, expected.network_passphrase)
+        return check_payment(
+            replace(expected, source=vault, destination=deposit, usdc_issuer=issuer), parsed
+        )
+
+    def refund(value, destination):
+        assert (value, destination) == (Decimal("1.2592593"), RAIL.treasury_address)
+        return SignedTransaction("guard-refund", "guard-refund")
+
+    monkeypatch.setattr(gateway, "place_order", order)
+    monkeypatch.setattr(gateway, "check_xdr", check)
+    if tampered:
+        monkeypatch.setattr(gateway, "prepare_remainder", refund)
+
+    async def run():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoice = (await _upload(client)).json()
+            batch_id = (await _create_batch(client, [invoice["id"]])).json()["id"]
+            await _approve_batch(client, batch_id, ALICE)
+            await _approve_batch(client, batch_id, BOB)
+            await _request_payout(client, batch_id)
+            url = f"/api/payouts/{batch_id}/events"
+            first = [
+                event
+                for event in _events(await asyncio.wait_for(client.get(url), 5))
+                if event["step"] != "approved"
+            ]
+            guard = next(
+                event
+                for event in first
+                if event["step"] == ("failed" if tampered else "xdr_verified")
+            )
+            checks = guard["xdrChecks"]
+            assert len(checks) == 10
+            assert [check["name"] for check in checks if not check["ok"]] == (
+                ["memo"] if tampered else []
+            )
+            assert ("payment-hash" in gateway.transactions) is not tampered
+            assert signed.call_count == (0 if tampered else 1)
+            assert _events(await client.get(url)) == first
+
+        restarted = create_app(settings)
+        async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
+            assert _events(await client.get(url)) == first
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("same_step", [False, True])
+def test_sse_catches_up_to_a_saved_checkpoint_without_an_event(scenario, same_step):
+    settings, _ = scenario
+    app = create_app(settings)
+
+    async def run():
+        async with app.router.lifespan_context(app), _client(app) as client:
+            services = app.state.api_services
+            invoice = (await _upload(client)).json()
+            payout_id = (await _create_batch(client, [invoice["id"]])).json()["id"]
+            await _approve_batch(client, payout_id, ALICE)
+            await _approve_batch(client, payout_id, BOB)
+            payout = services.start_payout(payout_id, "catch-up-test")
+            if same_step:
+                payout = replace(payout, state=PayoutState.REMAINDER_RETURNED)
+            services.events.publish(payout_id, current_event(payout, services.clock.now()))
+            saved = services.payouts.save(
+                replace(
+                    payout,
+                    state=PayoutState.REMAINDER_RETURNED,
+                    outcome=PayoutState.COMPLETED,
+                    stellar_status=StellarStatus.CONFIRMED,
+                    gaian_status=GaianStatus.COMPLETED,
+                )
+            )
+            response = await asyncio.wait_for(client.get(f"/api/payouts/{payout_id}/events"), 1)
+            previous, snapshot = _events(response)
+            assert previous["gaianStatus"] == "none"
+            assert (snapshot["step"], snapshot["stellarStatus"], snapshot["gaianStatus"]) == (
+                saved.state,
+                saved.stellar_status,
+                saved.gaian_status,
+            )
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("provider_rate", [None, Decimal("26555.0123")])
+def test_live_passport_distinguishes_provider_and_effective_rate(
+    scenario, monkeypatch, provider_rate
+):
+    settings, gateway = scenario
+    original = gateway.quote
+    if provider_rate is not None:
+        monkeypatch.setattr(
+            gateway, "quote", lambda *args: replace(original(*args), rate=provider_rate)
+        )
+    monkeypatch.setattr(bootstrap.ReflectorFxOracle, "usd_per_unit", lambda *_: None)
+
+    async def run():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoice = (await _upload(client)).json()
+            payout_id = (await _create_batch(client, [invoice["id"]])).json()["id"]
+            await _approve_batch(client, payout_id, ALICE)
+            await _approve_batch(client, payout_id, BOB)
+            await _request_payout(client, payout_id)
+            await asyncio.wait_for(client.get(f"/api/payouts/{payout_id}/events"), 5)
+            passport = (await client.get(f"/api/passports/{payout_id}")).json()
+            assert passport["fx"]["gaianRate"] == (str(provider_rate) if provider_rate else None)
+            effective = Decimal(passport["fiatAmount"]) / Decimal(passport["usdcAmount"])
+            assert Decimal(passport["fx"]["effectiveRate"]) == effective.quantize(Decimal("0.0001"))
+            assert passport["holderName"] == "Orchid Supply"
+            summary = (await client.get(f"/api/payouts/{payout_id}")).json()
+            assert summary["holderName"] == passport["holderName"]
+            assert summary["paidAt"] == passport["paidAt"]
 
     asyncio.run(run())

@@ -22,7 +22,7 @@ class ReapprovePayout:
         self._clock = clock
         self._max_batch_usdc = max_batch_usdc
 
-    def __call__(self, payout_id: str, operator: str) -> Payout:
+    def __call__(self, payout_id: str, operator: str, round: int, quote_id: str) -> Payout:
         payout = self._payouts.get(payout_id)
         if payout is None:
             raise KeyError(payout_id)
@@ -30,10 +30,8 @@ class ReapprovePayout:
         if batch is None or not batch.approved:
             raise InvalidTransition("An approved batch is required to reapprove a payout")
 
-        review_round = payout.reapproval_round
         while True:
-            if payout.reapproval_round != review_round:
-                raise InvalidTransition("The payout now requires a decision on a different quote")
+            payout.require_decision_quote(round, quote_id)
             decision = payout.reapprove(operator, self._clock.now(), batch.required_approvals)
             if decision == payout:
                 return payout

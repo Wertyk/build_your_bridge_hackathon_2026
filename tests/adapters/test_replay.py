@@ -157,7 +157,7 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
                     value = json.loads(json.dumps(value).replace("+00:00", "Z"))
                 if field == "quote":
                     assert actual[field]["recipient_name"] is None
-                    value = {**value, "recipient_name": None}
+                    value = {**value, "recipient_name": None, "rate": None}
                 assert actual[field] == value, field
 
             before = services.invoices.list(), services.batches.get("batch-match"), saved
@@ -166,6 +166,7 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
                 "/api/batches",
                 "/api/batches/batch-match/approve",
                 "/api/batches/batch-match/payout",
+                "/api/payouts/batch-match/decision",
                 "/api/payouts/batch-match/reapprove",
                 "/api/payouts/batch-match/cancel",
             ):

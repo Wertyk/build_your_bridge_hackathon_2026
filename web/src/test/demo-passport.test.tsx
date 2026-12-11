@@ -64,7 +64,7 @@ it('lets a judge review the five recorded steps without sending a monetary reque
 
   const timeline = renderAt(timelinePath, api)
   expect(await screen.findByRole('note', { name: 'Replay mode' })).toBeVisible()
-  expect(await screen.findByText("Gaian reports 2,450,000 VND paid to Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
+  expect(await screen.findByText("Gaian reports 2,450,000 VND paid to the account held by TRAN MINH QUANG. The recorded Gaian status was last updated at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
   expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang · 2,450,000 VND · paid 95.84 USDC · ceiling 100.00 USDC')).toBeVisible()
   expect(document.title).toBe('Payout · INV-2026-0412 · Countersign')
   expect(screen.getByRole('link', { name: 'Open payment passport' })).toHaveAttribute('href', passportPath)
@@ -73,8 +73,10 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   renderAt(passportPath, api)
   expect(screen.getByRole('heading', { name: 'Payment passport', level: 1 })).toBeVisible()
   expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang')).toBeVisible()
-  expect(screen.getByText("Gaian reports 2,450,000 VND paid to Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
+  expect(screen.getByText("Gaian reports 2,450,000 VND paid to the account held by TRAN MINH QUANG. The recorded Gaian status was last updated at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
   expect(document.title).toBe('Payment passport · INV-2026-0412 · Countersign')
+  expect(screen.getByText('Gaian rate')).toBeVisible()
+  expect(screen.getByText('Effective rate (VND per USDC paid, fees included)')).toBeVisible()
   expect(await screen.findByText('No independent oracle rate for VND. Reflector covers PHP, BRL, ARS, PEN, COP.')).toBeVisible()
   expect(createBatch).not.toHaveBeenCalled()
   expect(approveBatch).not.toHaveBeenCalled()
@@ -242,4 +244,18 @@ it('uses the HTTP CSV endpoint for live data and treats HTTP 404 as an empty pas
 it('opens the review directly from the recorded Batch link', async () => {
   renderAt('/app/batches#batch-batch-match')
   expect(await screen.findByRole('dialog', { name: 'Recorded batch approval' })).toBeVisible()
+})
+
+it('uses the bank holder and status reception time in the live passport with only an effective rate', async () => {
+  renderAt(passportPath, {
+    ...fixturesApi,
+    getMeta: async () => ({ ...await fixturesApi.getMeta(), mode: 'live' }),
+    getPassport: async (id) => {
+      const passport = await fixturesApi.getPassport(id)
+      return { ...passport, fx: { ...passport.fx, gaianRate: null } }
+    },
+  })
+  expect(await screen.findByText('Gaian reports 2,450,000 VND paid to the account held by TRAN MINH QUANG. Countersign received this status at 10 Dec 2026, 18:32 UTC.')).toBeVisible()
+  expect(screen.getByText('Effective rate (VND per USDC paid, fees included)')).toBeVisible()
+  expect(screen.queryByText('Gaian rate')).not.toBeInTheDocument()
 })

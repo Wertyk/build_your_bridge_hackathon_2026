@@ -83,7 +83,18 @@ class PayoutEventJournal:
         offset = len(replay)
 
         try:
-            pending = replay or [snapshot]
+            if not replay:
+                replay.append(snapshot)
+            # The journal can advance between the route reading the payout and subscribing.
+            elif replay[-1].at <= snapshot.at:
+                last = replay[-1]
+                if (last.step, last.stellar_status, last.gaian_status) != (
+                    snapshot.step,
+                    snapshot.stellar_status,
+                    snapshot.gaian_status,
+                ):
+                    replay.append(snapshot)
+            pending = replay
             while True:
                 for event in pending:
                     yield f"data: {map_payout_event(payout_id, event).model_dump_json()}\n\n"

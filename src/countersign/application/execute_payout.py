@@ -34,6 +34,7 @@ from countersign.domain.payout import (
     XdrRejected,
     amount,
 )
+from countersign.domain.xdr_guard import GuardResult
 
 _WITHDRAWAL_KEY_RETENTION = timedelta(hours=24)
 _UNPAID = {GaianStatus.NONE, GaianStatus.PENDING, GaianStatus.AWAITING_DEPOSIT}
@@ -133,7 +134,14 @@ class ExecutePayout:
             # A concurrent worker committed a newer checkpoint.
             return self._get(payout.id)
 
-    def _persist(self, previous: Payout, payout: Payout, *, message: str | None = None) -> Payout:
+    def _persist(
+        self,
+        previous: Payout,
+        payout: Payout,
+        *,
+        message: str | None = None,
+        guard_result: GuardResult | None = None,
+    ) -> Payout:
         if payout == previous:
             return previous
         saved = self._repository.save(payout)
@@ -153,15 +161,27 @@ class ExecutePayout:
                     order_id=saved.order.id if saved.order else None,
                     at=completed_at or self._clock.now(),
                     failure_reason=message or saved.failure_reason,
+                    guard_result=guard_result,
                 ),
             )
         return saved
 
-    def _move(self, payout: Payout, state: PayoutState, **changes: object) -> Payout:
-        return self._persist(payout, payout.transition(state, **changes))
+    def _move(
+        self,
+        payout: Payout,
+        state: PayoutState,
+        *,
+        guard_result: GuardResult | None = None,
+        **changes: object,
+    ) -> Payout:
+        return self._persist(payout, payout.transition(state, **changes), guard_result=guard_result)
 
-    def _fail(self, payout: Payout, reason: str) -> Payout:
-        return self._move(payout, PayoutState.FAILED, failure_reason=reason)
+    def _fail(
+        self, payout: Payout, reason: str, *, guard_result: GuardResult | None = None
+    ) -> Payout:
+        return self._move(
+            payout, PayoutState.FAILED, failure_reason=reason, guard_result=guard_result
+        )
 
     def _request_withdrawal(self, payout: Payout) -> Payout:
         now = self._clock.now()
@@ -285,8 +305,8 @@ class ExecutePayout:
             if not result.ok:
                 raise XdrRejected(result)
         except XdrRejected as rejection:
-            return self._fail(payout, str(rejection))
-        return self._move(payout, PayoutState.XDR_VERIFIED)
+            return self._fail(payout, str(rejection), guard_result=rejection.result)
+        return self._move(payout, PayoutState.XDR_VERIFIED, guard_result=result)
 
     def _sign(self, payout: Payout) -> Payout:
         assert payout.order is not None
@@ -298,7 +318,7 @@ class ExecutePayout:
                 order.encoded_xdr, order.expected_payment(self._rail)
             )
         except XdrRejected as rejection:
-            return self._fail(payout, str(rejection))
+            return self._fail(payout, str(rejection), guard_result=rejection.result)
         return self._move(payout, PayoutState.SIGNED, payment=signed)
 
     def _broadcast(self, signed: SignedTransaction) -> None:
@@ -314,7 +334,12 @@ class ExecutePayout:
 
     def _ledger_failure(self, payout: Payout, status: LedgerStatus) -> Payout:
         if status == LedgerStatus.EXPIRED:
-            return self._move(payout, PayoutState.EXPIRED, failure_reason="Stellar payment expired")
+            return self._move(
+                payout,
+                PayoutState.EXPIRED,
+                stellar_status=StellarStatus.EXPIRED,
+                failure_reason="Stellar payment expired",
+            )
         return self._move(
             payout,
             PayoutState.FAILED,

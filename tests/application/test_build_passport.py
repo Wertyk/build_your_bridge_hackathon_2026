@@ -107,7 +107,8 @@ def test_build_payment_passport_uses_both_transactions_and_order_terms(completed
     assert passport.fiat_amount == Decimal(6280)
     assert passport.fiat_currency == "PHP"
     assert passport.usdc_amount == Decimal(100)
-    assert passport.gaian_rate == Decimal("62.8")
+    assert passport.gaian_rate is passport.fx.gaian_rate is None
+    assert passport.effective_rate == Decimal("62.8")
     assert passport.fx.spread_bps == Decimal("48.00")
     assert passport.stellar_source == evidence["stellar_source"]
     assert passport.gaian_source == evidence["gaian_source"]
@@ -144,6 +145,7 @@ def test_build_payment_passport_keeps_completed_outcome_and_recorded_rate(
     passport = BuildPaymentPassport(fx)(payout, gaian_rate=Decimal("62.75"), **evidence)
 
     assert passport.gaian_rate == passport.fx.gaian_rate == Decimal("62.75")
+    assert passport.effective_rate == Decimal("62.8")
     assert passport.fx.source == "none"
     assert passport.fx.oracle_rate is passport.fx.spread_bps is passport.fx.at is None
     assert passport.vault_to_gaian_url == f"https://stellar.expert/explorer/public/tx/{GAIAN_TX}"
@@ -151,14 +153,14 @@ def test_build_payment_passport_keeps_completed_outcome_and_recorded_rate(
 
 
 @pytest.mark.parametrize(("fiat", "expected"), [(24689, "1.2344"), (24691, "1.2346")])
-def test_computed_gaian_rate_rounds_midpoints_to_even(completed, evidence, fiat, expected):
+def test_effective_rate_rounds_midpoints_to_even(completed, evidence, fiat, expected):
     payout = replace(
         completed,
         fiat_amount=Decimal(fiat),
         order=replace(completed.order, settlement_amount=Decimal(20000)),
     )
     passport = BuildPaymentPassport(FixedOracle())(payout, **evidence)
-    assert str(passport.gaian_rate) == str(passport.fx.gaian_rate) == expected
+    assert str(passport.effective_rate) == expected
 
 
 @pytest.mark.parametrize(

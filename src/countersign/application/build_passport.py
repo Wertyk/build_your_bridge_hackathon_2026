@@ -1,7 +1,6 @@
 """Assemble evidence for a completed payout and compare its FX rate."""
 
 from collections.abc import Sequence
-from dataclasses import replace
 from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 
@@ -29,7 +28,7 @@ class BuildPaymentPassport:
         gaian_source: str,
         gaian_rate: Decimal | None = None,
     ) -> PaymentPassport:
-        """Use the recorded Gaian rate when supplied, or derive the effective settlement rate."""
+        """Keep the provider rate and derive the effective settlement rate."""
         if payout.state != PayoutState.COMPLETED and not (
             payout.state == PayoutState.REMAINDER_RETURNED
             and payout.outcome == PayoutState.COMPLETED
@@ -41,15 +40,13 @@ class BuildPaymentPassport:
             raise ValueError("A payment passport requires a Gaian order")
 
         usdc_amount = payout.order.settlement_amount
-        computed_rate = gaian_rate is None
+        if gaian_rate is None and payout.quote is not None:
+            gaian_rate = payout.quote.rate
         rate_context = Context(prec=40, rounding=ROUND_HALF_EVEN)
-        if computed_rate:
-            gaian_rate = rate_context.divide(payout.fiat_amount, usdc_amount)
-        assert gaian_rate is not None
-        fx = FxComparison.compare(gaian_rate, self._fx.usd_per_unit(payout.fiat_currency))
-        if computed_rate:
-            gaian_rate = rate_context.quantize(gaian_rate, Decimal("0.0001"))
-            fx = replace(fx, gaian_rate=gaian_rate)
+        effective_rate = rate_context.divide(payout.fiat_amount, usdc_amount)
+        fx = FxComparison.compare(
+            gaian_rate, self._fx.usd_per_unit(payout.fiat_currency), effective_rate=effective_rate
+        )
         # Replay projects custody approvals onto its batch so the recorded quorum is visible.
         evidence = []
         for approval in approvals:
@@ -87,6 +84,8 @@ class BuildPaymentPassport:
             fiat_currency=payout.fiat_currency,
             usdc_amount=usdc_amount,
             gaian_rate=gaian_rate,
+            effective_rate=rate_context.quantize(effective_rate, Decimal("0.0001")),
+            holder_name=payout.account_holder(vop.bank_name),
             fx=fx,
             stellar_source=stellar_source,
             gaian_source=gaian_source,

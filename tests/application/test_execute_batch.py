@@ -136,7 +136,9 @@ def test_a_row_on_hold_blocks_the_queue_until_cancellation_refunds_the_vault(bat
     assert len(gateways.started) == 2
     assert payouts.get(third_id).active_vault is None
 
-    cancelled = CancelPayout(payouts, gateways.clock)(held.id, "operator")
+    cancelled = CancelPayout(payouts, gateways.clock)(
+        held.id, "operator", held.reapproval_round, held.quote.id
+    )
     assert cancelled.state == PayoutState.CANCELLED
     assert execute.run(third_id) == cancelled
     gateways.balance = balance
@@ -163,7 +165,7 @@ def test_row_reapproval_keeps_other_rows_inside_the_batch_ceiling(batch_run):
     batches.get.return_value = batch
     reapprove = ReapprovePayout(payouts, batches, gateways.clock, max_batch_usdc=D(31))
     with pytest.raises(BatchLimitExceeded, match="31 USDC"):
-        reapprove(held.id, "operator")
+        reapprove(held.id, "operator", held.reapproval_round, held.quote.id)
 
     assert payouts.get(held.id) == held
     assert len(gateways.started) == 1

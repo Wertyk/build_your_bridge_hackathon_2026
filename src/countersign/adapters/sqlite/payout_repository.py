@@ -37,12 +37,16 @@ CREATE TABLE IF NOT EXISTS payouts (
     payment_identity TEXT
 )
 """
-# Failed, expired and cancelled payouts release the payment intent for a new attempt.
-_ACTIVE_INTENT = (
-    "COALESCE(json_extract(payload, '$.outcome'), '') NOT IN ('failed', 'expired', 'cancelled')"
-)
+# Keep payment intents reserved unless the failed attempt cannot have paid Gaian.
+_ACTIVE_INTENT = """NOT (
+    COALESCE(json_extract(payload, '$.outcome'), '') IN ('failed', 'expired', 'cancelled')
+    AND (
+        json_extract(payload, '$.payment') IS NULL
+        OR COALESCE(json_extract(payload, '$.stellar_status'), '') IN ('failed', 'expired')
+    )
+)"""
 _IDENTITY_INDEX = f"""
-CREATE UNIQUE INDEX IF NOT EXISTS payouts_active_payment_identity ON payouts(payment_identity)
+CREATE UNIQUE INDEX IF NOT EXISTS payouts_reserved_payment_identity ON payouts(payment_identity)
 WHERE {_ACTIVE_INTENT}
 """
 _INSERT = f"""
@@ -112,6 +116,8 @@ def _decode_snapshot(payload: str, revision: int) -> Payout:
         quote["usdc_amount"] = Decimal(quote["usdc_amount"])
         quote["fiat_amount"] = Decimal(quote["fiat_amount"])
         quote["expires_at"] = datetime.fromisoformat(quote["expires_at"])
+        if (rate := quote.get("rate")) is not None:
+            quote["rate"] = Decimal(rate)
         if (recipient := quote.get("recipient")) is not None:
             quote["recipient"] = BankDetails(**recipient)
         fields["quote"] = Quote(**quote)
@@ -156,6 +162,21 @@ class SQLitePayoutRepository:
                     "UPDATE payouts SET payment_identity = ? WHERE id = ?",
                     ((_payment_identity(qr), payout_id) for payout_id, qr in rows),
                 )
+            legacy_index = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' "
+                "AND name = 'payouts_active_payment_identity'"
+            ).fetchone()
+            if legacy_index:
+                # The old executor recorded proven Stellar expiry only in the failure message.
+                conn.execute(
+                    """
+                    UPDATE payouts SET payload = json_set(payload, '$.stellar_status', 'expired')
+                    WHERE json_extract(payload, '$.outcome') = 'expired'
+                      AND json_extract(payload, '$.stellar_status') IN ('none', 'submitted')
+                      AND json_extract(payload, '$.failure_reason') = 'Stellar payment expired'
+                    """
+                )
+                conn.execute("DROP INDEX payouts_active_payment_identity")
             try:
                 conn.execute(_IDENTITY_INDEX)
             except sqlite3.IntegrityError as error:

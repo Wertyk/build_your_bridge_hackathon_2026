@@ -261,6 +261,27 @@
         "title": "BatchStatus",
         "type": "string"
       },
+      "DecisionQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "quoteId": {
+            "minLength": 1,
+            "title": "Quoteid",
+            "type": "string"
+          },
+          "round": {
+            "minimum": 1.0,
+            "title": "Round",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "round",
+          "quoteId"
+        ],
+        "title": "DecisionQuote",
+        "type": "object"
+      },
       "DecisionVote": {
         "additionalProperties": false,
         "properties": {
@@ -354,6 +375,11 @@
             ],
             "title": "At"
           },
+          "effectiveRate": {
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Effectiverate",
+            "type": "string"
+          },
           "gaianRate": {
             "anyOf": [
               {
@@ -402,6 +428,7 @@
           "source",
           "rate",
           "gaianRate",
+          "effectiveRate",
           "spreadBps",
           "at"
         ],
@@ -641,6 +668,17 @@
           "fx": {
             "$ref": "#/components/schemas/Fx"
           },
+          "holderName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdername"
+          },
           "invoiceHash": {
             "title": "Invoicehash",
             "type": "string"
@@ -770,6 +808,7 @@
           "invoiceNumber",
           "supplierName",
           "paidAt",
+          "holderName",
           "vop",
           "approvals",
           "treasuryToVaultTx",
@@ -869,6 +908,36 @@
           "ceilingUsdc"
         ],
         "title": "PayoutDecision",
+        "type": "object"
+      },
+      "PayoutDecisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "approve",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "quoteId": {
+            "minLength": 1,
+            "title": "Quoteid",
+            "type": "string"
+          },
+          "round": {
+            "minimum": 1.0,
+            "title": "Round",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "round",
+          "quoteId",
+          "action"
+        ],
+        "title": "PayoutDecisionRequest",
         "type": "object"
       },
       "PayoutEvent": {
@@ -1016,6 +1085,17 @@
             "title": "Fiatcurrency",
             "type": "string"
           },
+          "holderName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdername"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1069,6 +1149,7 @@
           "state",
           "outcome",
           "paidAt",
+          "holderName",
           "decision"
         ],
         "title": "PayoutSummary",
@@ -1173,6 +1254,11 @@
             "title": "Quoteexpiresat",
             "type": "string"
           },
+          "quoteId": {
+            "minLength": 1,
+            "title": "Quoteid",
+            "type": "string"
+          },
           "quoteUsdc": {
             "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
             "title": "Quoteusdc",
@@ -1185,9 +1271,16 @@
           "requiredApprovals": {
             "title": "Requiredapprovals",
             "type": "integer"
+          },
+          "round": {
+            "minimum": 1.0,
+            "title": "Round",
+            "type": "integer"
           }
         },
         "required": [
+          "round",
+          "quoteId",
           "reason",
           "quoteUsdc",
           "quoteExpiresAt",
@@ -1322,6 +1415,17 @@
             ],
             "title": "Banknamesupplier"
           },
+          "bankNameSupplierAccountOnFile": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banknamesupplieraccountonfile"
+          },
           "blocked": {
             "title": "Blocked",
             "type": "boolean"
@@ -1370,6 +1474,7 @@
           "invoiceName",
           "bankName",
           "bankNameSupplier",
+          "bankNameSupplierAccountOnFile",
           "registeredAccounts",
           "nameDiff"
         ],
@@ -2381,6 +2486,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionQuote"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -2487,6 +2602,143 @@
         "summary": "Cancel Payout"
       }
     },
+    "/api/payouts/{id}/decision": {
+      "post": {
+        "operationId": "decide_payout_api_payouts__id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayoutDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoutDecision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout is not awaiting this decision."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The request is invalid or the batch ceiling exceeds the USDC limit."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The operator or IP has reached the write request limit.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider settings are missing."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Decide Payout"
+      }
+    },
     "/api/payouts/{id}/events": {
       "get": {
         "operationId": "payout_events_api_payouts__id__events_get",
@@ -2560,6 +2812,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionQuote"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

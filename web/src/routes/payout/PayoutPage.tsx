@@ -45,7 +45,7 @@ export function PayoutPage({ payoutId }: { payoutId: string }) {
 
         {paid && (
           <div className="mb-5 space-y-3">
-            {identity && fiat && <PaidConfirmation fiat={fiat} supplier={identity.supplier} time={paidTime} />}
+            {identity && fiat && <PaidConfirmation fiat={fiat} holder={details.summary?.holderName} time={paidTime} timeSource={live ? 'live' : recorded ? 'replay' : undefined} />}
             <a href={passportUrl(payoutId)} className={cn(buttonVariants(), 'min-h-11 rounded-md md:min-h-8 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2')}>
               Open payment passport
               <ArrowRight aria-hidden />

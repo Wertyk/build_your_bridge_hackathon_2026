@@ -39,6 +39,7 @@ def map_vop(result: domain_vop.VopResult) -> dto.VopResult:
         invoice_name=result.invoice_name,
         bank_name=result.bank_name,
         bank_name_supplier=result.bank_name_supplier,
+        bank_name_supplier_account_on_file=result.bank_name_supplier_account_on_file,
         registered_accounts=[_map_qr_details(details) for details in result.registered_accounts],
         name_diff=dto.NameDiff(
             invoice=[
@@ -129,6 +130,8 @@ def map_payout_summary(context: PayoutContext) -> dto.PayoutSummary:
     decision = None
     if review := context.decision:
         decision = dto.ReapprovalDetails(
+            round=transfer.reapproval_round,
+            quote_id=review.quote.id,
             reason=review.reason,
             quote_usdc=_money(review.quote.usdc_amount),
             quote_expires_at=review.quote.expires_at,
@@ -152,6 +155,7 @@ def map_payout_summary(context: PayoutContext) -> dto.PayoutSummary:
         state=transfer.state,
         outcome=transfer.outcome,
         paid_at=transfer.paid_at,
+        holder_name=transfer.account_holder(invoice.vop.bank_name),
         decision=decision,
     )
 
@@ -223,8 +227,11 @@ def map_payout_event(
     stellar_status = (
         dto.StellarStatus.FAILED
         if ledger_status == payout.LedgerStatus.FAILED
+        or event.stellar_status == payout.StellarStatus.EXPIRED
         else dto.StellarStatus(event.stellar_status.value)
     )
+    if guard_result is None:
+        guard_result = event.guard_result
     return dto.PayoutEvent(
         payout_id=payout_id,
         step=event.step,
@@ -257,6 +264,7 @@ def map_passport(
     stellar_source: str,
     gaian_source: str,
     reference_line: str,
+    holder_name: str | None = None,
     memo: str | None = None,
     treasury_to_vault_url: str | None = None,
     vault_to_gaian_url: str | None = None,
@@ -269,6 +277,7 @@ def map_passport(
         invoice_number=invoice_number,
         supplier_name=supplier_name,
         paid_at=paid_at,
+        holder_name=holder_name,
         vop=map_vop(vop),
         approvals=[
             dto.Approval(
@@ -327,6 +336,7 @@ def map_payment_passport(
         invoice_number=passport.invoice_number,
         supplier_name=passport.supplier_name,
         paid_at=passport.paid_at,
+        holder_name=passport.holder_name,
         vop=passport.vop,
         approvals=passport.approvals,
         treasury_to_vault_tx=passport.treasury_to_vault_tx,
@@ -338,7 +348,8 @@ def map_payment_passport(
         fx=dto.Fx(
             source=fx.source,
             rate=format(fx.oracle_rate, "f") if fx.oracle_rate is not None else None,
-            gaian_rate=format(fx.gaian_rate, "f"),
+            gaian_rate=format(fx.gaian_rate, "f") if fx.gaian_rate is not None else None,
+            effective_rate=format(passport.effective_rate, "f"),
             spread_bps=float(fx.spread_bps) if fx.spread_bps is not None else None,
             at=fx.at,
         ),

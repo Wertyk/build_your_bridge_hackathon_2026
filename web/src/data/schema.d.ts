@@ -233,6 +233,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/payouts/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Payout */
+        post: operations["decide_payout_api_payouts__id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/payouts/{id}/events": {
         parameters: {
             query?: never;
@@ -374,6 +391,13 @@ export interface components {
          * @enum {string}
          */
         BatchStatus: "awaiting_approval" | "approved" | "paying" | "paid" | "partially_paid" | "needs_decision" | "failed" | "cancelled";
+        /** DecisionQuote */
+        DecisionQuote: {
+            /** Quoteid */
+            quoteId: string;
+            /** Round */
+            round: number;
+        };
         /** DecisionVote */
         DecisionVote: {
             /**
@@ -410,6 +434,8 @@ export interface components {
         Fx: {
             /** At */
             at: string | null;
+            /** Effectiverate */
+            effectiveRate: string;
             /** Gaianrate */
             gaianRate: string | null;
             /** Rate */
@@ -501,6 +527,8 @@ export interface components {
             /** Fiatcurrency */
             fiatCurrency: string;
             fx: components["schemas"]["Fx"];
+            /** Holdername */
+            holderName: string | null;
             /** Invoicehash */
             invoiceHash: string;
             /** Invoicenumber */
@@ -563,6 +591,18 @@ export interface components {
             id: string;
             state: components["schemas"]["PayoutState"];
         };
+        /** PayoutDecisionRequest */
+        PayoutDecisionRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "cancel";
+            /** Quoteid */
+            quoteId: string;
+            /** Round */
+            round: number;
+        };
         /** PayoutEvent */
         PayoutEvent: {
             /**
@@ -603,6 +643,8 @@ export interface components {
             fiatAmount: string;
             /** Fiatcurrency */
             fiatCurrency: string;
+            /** Holdername */
+            holderName: string | null;
             /** Id */
             id: string;
             /** Invoiceid */
@@ -656,12 +698,16 @@ export interface components {
              * Format: date-time
              */
             quoteExpiresAt: string;
+            /** Quoteid */
+            quoteId: string;
             /** Quoteusdc */
             quoteUsdc: string;
             /** Reason */
             reason: string;
             /** Requiredapprovals */
             requiredApprovals: number;
+            /** Round */
+            round: number;
         };
         /** StatusSources */
         StatusSources: {
@@ -704,6 +750,8 @@ export interface components {
             bankName: string | null;
             /** Banknamesupplier */
             bankNameSupplier: string | null;
+            /** Banknamesupplieraccountonfile */
+            bankNameSupplierAccountOnFile: boolean | null;
             /** Blocked */
             blocked: boolean;
             /** Invoicename */
@@ -1416,7 +1464,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionQuote"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1494,6 +1546,97 @@ export interface operations {
             };
         };
     };
+    decide_payout_api_payouts__id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayoutDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutDecision"];
+                };
+            };
+            /** @description A valid operator token is required. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Payout not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Payout is not awaiting this decision. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid or the batch ceiling exceeds the USDC limit. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The operator or IP has reached the write request limit. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Provider settings are missing. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     payout_events_api_payouts__id__events_get: {
         parameters: {
             query?: never;
@@ -1544,7 +1687,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionQuote"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

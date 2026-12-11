@@ -33,6 +33,28 @@ def test_bank_name_supplier_uses_an_exact_normalized_registry_match(
     assert result.outcome == outcome
     assert result.bank_name_supplier == registered_bank_name
 
+    assert result.bank_name_supplier_account_on_file is (
+        None if bank_name == "A different name" else True
+    )
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_bank_named_supplier_account_check_is_separate_from_invoice_and_duplicate(duplicate):
+    account = BankDetails("990001", "0000000102")
+    result = verify_payee(
+        invoice_name=SUPPLIER.name,
+        bank_name="BANK SUPPLY",
+        bank_details=account,
+        suppliers=(SUPPLIER, Supplier("Bank Supply", (DETAILS,))),
+        invoice_hash="invoice",
+        seen_invoice_hashes={"invoice"} if duplicate else set(),
+    )
+    assert result.outcome is (
+        VopOutcome.DUPLICATE_INVOICE if duplicate else VopOutcome.DETAILS_CHANGED
+    )
+    assert result.bank_name_supplier == "Bank Supply"
+    assert result.bank_name_supplier_account_on_file is False
+
 
 def test_payment_keys_canonicalize_amount_and_purpose_without_rounding():
     def keys(**overrides):

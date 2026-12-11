@@ -80,6 +80,7 @@ class VopResult(WireModel):
     invoice_name: str
     bank_name: str | None
     bank_name_supplier: str | None
+    bank_name_supplier_account_on_file: bool | None = None
     registered_accounts: list[QrDetails]
     name_diff: NameDiff
 
@@ -183,6 +184,15 @@ class PayoutStarted(WireModel):
     id: str
 
 
+class DecisionQuote(WireModel):
+    round: int = Field(strict=True, ge=1)
+    quote_id: str = Field(strict=True, min_length=1)
+
+
+class PayoutDecisionRequest(DecisionQuote):
+    action: Literal["approve", "cancel"]
+
+
 class PayoutDecision(WireModel):
     id: str
     state: PayoutState
@@ -194,7 +204,7 @@ class DecisionVote(WireModel):
     at: AwareDatetime
 
 
-class ReapprovalDetails(WireModel):
+class ReapprovalDetails(DecisionQuote):
     reason: str
     quote_usdc: Money
     quote_expires_at: AwareDatetime
@@ -217,6 +227,7 @@ class PayoutSummary(WireModel):
     state: PayoutState
     outcome: PayoutState | None
     paid_at: AwareDatetime | None
+    holder_name: str | None
     decision: ReapprovalDetails | None
 
 
@@ -258,6 +269,7 @@ class Fx(WireModel):
     source: Literal["reflector", "none"]
     rate: Rate | None
     gaian_rate: Rate | None
+    effective_rate: Rate
     spread_bps: FiniteFloat | None
     at: AwareDatetime | None
 
@@ -273,6 +285,7 @@ class Passport(WireModel):
     invoice_number: str
     supplier_name: str
     paid_at: AwareDatetime | None
+    holder_name: str | None
     vop: VopResult
     approvals: list[Approval]
     treasury_to_vault_tx: str

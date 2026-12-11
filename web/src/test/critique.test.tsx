@@ -86,8 +86,8 @@ it('presents the loudest payout action in the decision with amounts before any v
     getPayout: async () => ({
       id: payoutId, invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, supplierName: invoice.supplierName,
       fiatAmount: invoice.amount, fiatCurrency: invoice.currency, approvedCeilingUsdc: '100.0000000',
-      paidAt: null, state: 'needs_reapproval', outcome: null,
-      decision: { reason: 'Quote exceeds ceiling', quoteUsdc: '105.0000000', ceilingUsdc: '100.0000000', ceilingAfterApprovalUsdc: '107.1000000',
+      paidAt: null, state: 'needs_reapproval', outcome: null, holderName: invoice.vop.bankName,
+      decision: { round: 1, quoteId: 'quote', reason: 'Quote exceeds ceiling', quoteUsdc: '105.0000000', ceilingUsdc: '100.0000000', ceilingAfterApprovalUsdc: '107.1000000',
         fundedUsdc: '110.0000000', quoteExpiresAt: new Date(Date.now() + 90_000).toISOString(),
         holderName: null, requiredApprovals: 2, approvals: [{ operator: 'Alice', at: '2026-12-10T07:19:00Z' }] },
     }),

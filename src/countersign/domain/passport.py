@@ -32,24 +32,31 @@ class FxComparison:
 
     source: Literal["reflector", "none"]
     oracle_rate: Decimal | None
-    gaian_rate: Decimal
+    gaian_rate: Decimal | None
     spread_bps: Decimal | None
     at: datetime | None
 
     @classmethod
-    def compare(cls, gaian_rate: Decimal, oracle: OracleRate | None) -> "FxComparison":
-        if not gaian_rate.is_finite() or gaian_rate <= 0:
-            raise ValueError("The Gaian rate must be finite and positive")
+    def compare(
+        cls,
+        gaian_rate: Decimal | None,
+        oracle: OracleRate | None,
+        *,
+        effective_rate: Decimal | None = None,
+    ) -> "FxComparison":
+        compared_rate = gaian_rate if gaian_rate is not None else effective_rate
+        if compared_rate is None or not compared_rate.is_finite() or compared_rate <= 0:
+            raise ValueError("The exchange rate must be finite and positive")
         if oracle is None:
             return cls("none", None, gaian_rate, None, None)
 
         oracle_rate = Context(prec=28, rounding=ROUND_HALF_EVEN).divide(
             Decimal(1), oracle.usd_per_unit
         )
-        # (Gaian - oracle) / oracle = Gaian * USD per fiat unit - 1.
-        # Allow for a 28-digit Gaian rate, the 39-digit i128 oracle price and rounding to bps.
+        # (Payout rate - oracle) / oracle = payout rate * USD per fiat unit - 1.
+        # Allow for the effective rate precision, the i128 oracle price and rounding to bps.
         context = Context(prec=80, rounding=ROUND_HALF_EVEN)
-        relative_spread = context.fma(gaian_rate, oracle.usd_per_unit, Decimal(-1))
+        relative_spread = context.fma(compared_rate, oracle.usd_per_unit, Decimal(-1))
         spread_bps = context.quantize(
             context.multiply(relative_spread, Decimal(10000)), Decimal("0.01")
         )
@@ -84,12 +91,14 @@ class PaymentPassport:
     fiat_amount: Decimal
     fiat_currency: str
     usdc_amount: Decimal
-    gaian_rate: Decimal
+    gaian_rate: Decimal | None
+    effective_rate: Decimal
     fx: FxComparison
     stellar_source: str
     gaian_source: str
     memo: str
     network_passphrase: str | None
+    holder_name: str | None = None
 
     @property
     def treasury_to_vault_url(self) -> str | None:

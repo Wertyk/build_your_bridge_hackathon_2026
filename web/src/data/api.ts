@@ -1,4 +1,4 @@
-import type { ApiMeta, Batch, Invoice, InvoiceUpload, OperatorIdentity, Passport, PassportSummary, PayoutDecision, PayoutEvent, PayoutStarted, PayoutSummary, SupplierName } from './types'
+import type { ApiMeta, Batch, DecisionQuote, Invoice, InvoiceUpload, OperatorIdentity, Passport, PassportSummary, PayoutDecision, PayoutEvent, PayoutStarted, PayoutSummary, SupplierName } from './types'
 
 export class ApiResponseError extends Error {
   readonly status: number
@@ -32,8 +32,8 @@ export interface CountersignApi {
   approveBatch(id: string): Promise<Batch>
   // The caller reuses the same key when retrying the same payout intent.
   startPayout(batchId: string, idempotencyKey: string): Promise<PayoutStarted>
-  reapprovePayout(id: string): Promise<PayoutDecision>
-  cancelPayout(id: string): Promise<PayoutDecision>
+  reapprovePayout(id: string, quote: DecisionQuote): Promise<PayoutDecision>
+  cancelPayout(id: string, quote: DecisionQuote): Promise<PayoutDecision>
   subscribePayout(
     id: string,
     onEvent: (event: PayoutEvent) => void,

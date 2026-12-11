@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from datetime import datetime
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from shutil import copy2
@@ -155,6 +156,12 @@ def test_batch_and_passport_use_the_matching_invoice_and_recorded_payment_terms(
         "source": "none",
         "rate": None,
         "gaian_rate": gaian["exchangeRate"],
+        "effective_rate": format(
+            (Decimal(passport.fiat_amount) / Decimal(passport.usdc_amount)).quantize(
+                Decimal("0.0001")
+            ),
+            "f",
+        ),
         "spread_bps": None,
         "at": None,
     }

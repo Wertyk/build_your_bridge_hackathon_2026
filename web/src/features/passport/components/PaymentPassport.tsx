@@ -41,7 +41,7 @@ export function PaymentPassport({ view, copyMessage, onCopy, onCopyIdentifier, o
 }) {
   return (
     <div className="space-y-4 text-sm print:space-y-3">
-      <PaidConfirmation fiat={view.fiat} supplier={view.supplier} time={view.paidTime} />
+      <PaidConfirmation fiat={view.fiat} holder={view.holder} time={view.paidTime} timeSource={view.timeSource} />
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
         <strong className="text-xl font-semibold">{view.fiat}</strong>
         <span className="font-medium text-muted-foreground">{view.usdc}</span>
@@ -103,14 +103,15 @@ export function PaymentPassport({ view, copyMessage, onCopy, onCopyIdentifier, o
           <h2 className={heading}>Exchange rate</h2>
           {view.fx.absence && <p className="mb-1 text-muted-foreground">{view.fx.absence}</p>}
           <dl className="space-y-2 tabular-nums">
-            <Field label="Gaian rate">{view.fx.gaian ?? '—'}</Field>
+            {view.fx.gaian && <Field label="Gaian rate">{view.fx.gaian}</Field>}
+            <Field label={view.fx.effectiveLabel}>{view.fx.effective}</Field>
             {!view.fx.absence && (
               <>
                 <Field label="Reflector rate">{view.fx.reflector ?? '—'}</Field>
                 <Field label="Reflector observed at">
                   {view.fx.at ? <time dateTime={view.fx.at}>{view.fx.observed}</time> : '—'}
                 </Field>
-                <Field label="Spread">{view.fx.spread ?? '—'}</Field>
+                <Field label={view.fx.spreadLabel}>{view.fx.spread ?? '—'}</Field>
               </>
             )}
           </dl>

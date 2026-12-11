@@ -22,6 +22,7 @@
       "invoiceName": "Tran Minh Quang",
       "bankName": "TRAN MINH QUANG",
       "bankNameSupplier": null,
+      "bankNameSupplierAccountOnFile": true,
       "registeredAccounts": [
         {
           "bankBin": "970407",
@@ -69,6 +70,7 @@
       "invoiceName": "Tran Minh Quang Design Studio",
       "bankName": "TRAN MINH QUANG",
       "bankNameSupplier": "Tran Minh Quang",
+      "bankNameSupplierAccountOnFile": false,
       "registeredAccounts": [],
       "nameDiff": {
         "invoice": [
@@ -115,6 +117,7 @@
       "invoiceName": "Saigon Precision Parts Co., Ltd",
       "bankName": "TRAN MINH QUANG",
       "bankNameSupplier": "Tran Minh Quang",
+      "bankNameSupplierAccountOnFile": false,
       "registeredAccounts": [
         {
           "bankBin": "970436",

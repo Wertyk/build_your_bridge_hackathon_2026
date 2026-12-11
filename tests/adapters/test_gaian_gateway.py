@@ -75,6 +75,7 @@ def test_quote_and_order_are_bound_to_stellar_usdc(gateway, respx_mock, response
         "VND",
     )
     assert quote.expires_at == datetime(2026, 12, 9, 12, 2, tzinfo=UTC)
+    assert quote.rate == Decimal(responses["quote"]["data"]["exchangeRate"])
     assert (order.status, order.memo, order.encoded_xdr) == (
         GaianStatus.AWAITING_DEPOSIT,
         "TEST_MEMO",

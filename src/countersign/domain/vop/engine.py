@@ -114,6 +114,7 @@ class VopResult:
     name_diff: NameDiff
     duplicate_warning: DuplicateWarning | None = None
     bank_name_supplier: str | None = None
+    bank_name_supplier_account_on_file: bool | None = None
 
 
 def _find_duplicate(
@@ -248,15 +249,18 @@ def verify_payee(
         if duplicate == VopOutcome.POSSIBLE_DUPLICATE and _APPROVALS[outcome] > 0:
             outcome = duplicate
     approvals = _APPROVALS[outcome]
-    bank_name_supplier = next(
-        (
-            supplier.name
-            for supplier in suppliers
-            if bank
-            and normalize_name(supplier.name) == bank
-            and (outcome != VopOutcome.MATCH or bank != invoice)
-        ),
-        None,
+    bank_suppliers = [
+        supplier for supplier in suppliers if bank and normalize_name(supplier.name) == bank
+    ]
+    bank_account_on_file = (
+        any(bank_details in supplier.accounts for supplier in bank_suppliers)
+        if bank_suppliers
+        else None
+    )
+    bank_name_supplier = (
+        bank_suppliers[0].name
+        if bank_suppliers and (outcome != VopOutcome.MATCH or bank != invoice)
+        else None
     )
 
     return VopResult(
@@ -271,4 +275,5 @@ def verify_payee(
         name_diff=_diff_names(invoice, bank),
         duplicate_warning=warning if outcome == VopOutcome.POSSIBLE_DUPLICATE else None,
         bank_name_supplier=bank_name_supplier,
+        bank_name_supplier_account_on_file=bank_account_on_file,
     )

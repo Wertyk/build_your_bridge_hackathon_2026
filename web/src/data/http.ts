@@ -1,6 +1,6 @@
 import { ApiResponseError, type CountersignApi } from './api'
 import { getOperatorToken, hasOperatorToken, setOperatorToken } from './operator'
-import type { PayoutEvent } from './types'
+import type { PayoutDecision, PayoutDecisionRequest, PayoutEvent } from './types'
 
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   const token = getOperatorToken()
@@ -24,6 +24,14 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
     throw new ApiResponseError(response.status, message)
   }
   return response.json()
+}
+
+function postDecision(id: string, decision: PayoutDecisionRequest): Promise<PayoutDecision> {
+  return requestJson(`/api/payouts/${encodeURIComponent(id)}/decision`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(decision),
+  })
 }
 
 export const httpApi: CountersignApi = {
@@ -76,11 +84,11 @@ export const httpApi: CountersignApi = {
       headers: { 'X-Idempotency-Key': idempotencyKey },
     })
   },
-  reapprovePayout(id) {
-    return requestJson(`/api/payouts/${encodeURIComponent(id)}/reapprove`, { method: 'POST' })
+  reapprovePayout(id, quote) {
+    return postDecision(id, { action: 'approve', ...quote })
   },
-  cancelPayout(id) {
-    return requestJson(`/api/payouts/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+  cancelPayout(id, quote) {
+    return postDecision(id, { action: 'cancel', ...quote })
   },
   subscribePayout(id, onEvent, handlers = {}) {
     const stream = new EventSource(`/api/payouts/${encodeURIComponent(id)}/events`)

@@ -1,6 +1,6 @@
 """Payout terms, provider references, and the legal payment lifecycle."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Context, Decimal, InvalidOperation
 from enum import StrEnum
@@ -94,6 +94,7 @@ class StellarStatus(StrEnum):
     SUBMITTED = "submitted"
     CONFIRMED = "confirmed"
     FAILED = "failed"
+    EXPIRED = "expired"
 
 
 class LedgerStatus(StrEnum):
@@ -210,11 +211,14 @@ class Quote:
     expires_at: datetime
     recipient: BankDetails | None = None
     recipient_name: str | None = None
+    rate: Decimal | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "usdc_amount", _positive_amount(self.usdc_amount))
         object.__setattr__(self, "fiat_amount", _positive_amount(self.fiat_amount))
         object.__setattr__(self, "expires_at", _utc(self.expires_at))
+        if self.rate is not None and (not self.rate.is_finite() or self.rate <= 0):
+            raise ValueError("The quote rate must be finite and positive")
 
     def is_expired(self, now: datetime) -> bool:
         return _utc(now) >= self.expires_at
@@ -391,6 +395,12 @@ class Payout:
             raise InvalidTransition("Payout has no quote to resolve")
         return self.quote
 
+    def require_decision_quote(self, round: int, quote_id: str) -> None:
+        if self.reapproval_round != round or self.quote is None or self.quote.id != quote_id:
+            raise InvalidTransition(
+                "The price changed while this page was open. Review the new quote."
+            )
+
     def reapprove(self, operator: str, at: datetime, required: int) -> "Payout":
         quote = self._decision_quote()
         voters = {vote.operator for vote in self.reapprovals if vote.round == self.reapproval_round}
@@ -421,6 +431,12 @@ class Payout:
             failure_reason=None,
         )
 
+    def account_holder(self, bank_name: str | None) -> str | None:
+        # A fresh quote can identify a different holder after explicit reapproval.
+        return (
+            self.reapproved_name or bank_name or (self.quote.recipient_name if self.quote else None)
+        )
+
     def bank_holder_changed(self, quote: Quote) -> bool:
         approved_name = self.reapproved_name or self.verified_name
         return bool(
@@ -437,6 +453,16 @@ class Payout:
 
     def accepts_order_amount(self, order: Order, quote: Quote) -> bool:
         return order.settlement_amount == quote.usdc_amount and self.accepts_price(quote)
+
+    @property
+    def refunded_failure(self) -> bool:
+        return self.state == PayoutState.REMAINDER_RETURNED and self.outcome in RETRYABLE_OUTCOMES
+
+    def can_retry(self) -> bool:
+        return self.refunded_failure and (
+            self.payment is None
+            or self.stellar_status in {StellarStatus.FAILED, StellarStatus.EXPIRED}
+        )
 
     def remainder_due(self) -> Decimal:
         if self.withdrawal_tx_hash is None:
@@ -456,3 +482,5 @@ class PayoutEvent:
     order_id: str | None
     at: datetime
     failure_reason: str | None
+    # The v1 recordings compare lifecycle fields and carry the guard evidence separately.
+    guard_result: GuardResult | None = field(default=None, compare=False)

@@ -1,3 +1,4 @@
+import { toVerdictView } from '@/features/verdict/model'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
@@ -150,4 +151,26 @@ it('starts an approved multi-invoice batch and renders payout and passport links
   const dialog = within(await screen.findByRole('dialog'))
   expect(await dialog.findByText('Needs a decision')).toBeVisible()
   expect(dialog.getByRole('link', { name: 'Open passport for INV-2026-0412' })).toHaveAttribute('href', `/app/passports/${paid.payoutId}`)
+})
+
+it.each([
+  ['DETAILS_CHANGED', true, 'The bank names Tran Minh Quang, and this account is on file for them, not for Mekong Print.'],
+  ['DETAILS_CHANGED', false, 'The bank names Tran Minh Quang, a supplier already in your registry, but this account is not on file for them.'],
+  ['DETAILS_CHANGED', null, null],
+  ['DUPLICATE_INVOICE', false, null],
+  ['POSSIBLE_DUPLICATE', false, null],
+  ['NEW_PAYEE', true, null],
+  ['NEW_PAYEE', false, 'The bank names Tran Minh Quang, already in your registry under different accounts. Two approvers must confirm this is a new account for them.'],
+] as const)('uses the verified bank account fact for %s (%s)', async (outcome, onFile, expected) => {
+  const invoice = await fixturesApi.getInvoice('details_changed')
+  expect(toVerdictView({
+    ...invoice,
+    supplierName: 'Mekong Print',
+    vop: {
+      ...invoice.vop,
+      outcome,
+      blocked: outcome === 'DETAILS_CHANGED' || outcome === 'DUPLICATE_INVOICE',
+      bankNameSupplierAccountOnFile: onFile,
+    },
+  }).bankNameFact).toBe(expected)
 })

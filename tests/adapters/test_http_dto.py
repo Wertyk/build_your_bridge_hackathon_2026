@@ -70,6 +70,7 @@ def test_vop_maps_every_outcome(overrides, outcome, approvals, blocked):
         "invoiceName": domain_result.invoice_name,
         "bankName": domain_result.bank_name,
         "bankNameSupplier": domain_result.bank_name_supplier,
+        "bankNameSupplierAccountOnFile": domain_result.bank_name_supplier_account_on_file,
         "registeredAccounts": registered_accounts,
         "nameDiff": {
             side: [{"kind": segment.kind, "text": segment.text} for segment in segments]
@@ -330,7 +331,14 @@ def test_passport_maps_exact_amounts_and_preserves_audit_references():
         fiat_amount=Decimal(25000),
         fiat_currency="VND",
         usdc_amount=Decimal("1.2345678"),
-        fx=Fx(source="none", rate=None, gaian_rate="20250.1", spread_bps=None, at=None),
+        fx=Fx(
+            source="none",
+            rate=None,
+            gaian_rate="20250.1",
+            effective_rate="20250.0015",
+            spread_bps=None,
+            at=None,
+        ),
         stellar_source="Horizon",
         gaian_source="verify",
         reference_line="order-id treasury-hash payment-hash 25000 VND completed",
@@ -359,6 +367,7 @@ def test_passport_maps_exact_amounts_and_preserves_audit_references():
         "source": "none",
         "rate": None,
         "gaianRate": "20250.1",
+        "effectiveRate": "20250.0015",
         "spreadBps": None,
         "at": None,
     }

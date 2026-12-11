@@ -89,6 +89,7 @@ class GaianOffRampGateway:
             expires_at=datetime.fromisoformat(response["expiresAt"]),
             recipient=_bank_details(qr_info),
             recipient_name=name.strip() or None if isinstance(name, str) else None,
+            rate=Decimal(str(rate)) if (rate := response.get("exchangeRate")) is not None else None,
         )
 
     def place_order(self, quote_id: str, payer_address: str, idempotency_key: str) -> Order:
