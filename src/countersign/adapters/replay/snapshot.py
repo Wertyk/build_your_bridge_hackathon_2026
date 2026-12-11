@@ -7,7 +7,6 @@ from typing import Literal, Self
 from pydantic import AwareDatetime, BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from countersign.adapters.http.dto import InjectedText
 from countersign.adapters.sqlite.payout_event_store import SqlitePayoutEventStore
 from countersign.domain.payout import PayoutEvent
 
@@ -16,12 +15,13 @@ from .journal import stream_replay_events
 
 
 class ReplaySnapshot(BaseModel):
+    """Format 2 metadata. Invoice annotations come from the SQLite rows."""
+
     format: Literal[2]
     name: str = Field(min_length=1)
     recorded_at: AwareDatetime = Field(alias="recordedAt")
     network: Literal["testnet"]
     reflector: dict[str, list[dict]]
-    annotations: dict[str, list[InjectedText]]
 
     @classmethod
     def load(cls, path: Path) -> Self:

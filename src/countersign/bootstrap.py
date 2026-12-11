@@ -534,11 +534,6 @@ def _build_snapshot_services(
         supplier_registry=JsonSupplierRegistry(
             Path(__file__).resolve().parents[2] / "demo/registry.json"
         ),
-        invoice_annotations={
-            invoice.id: snapshot.annotations[invoice.invoice_number]
-            for invoice in invoices.list()
-            if invoice.invoice_number in snapshot.annotations
-        },
     )
 
 
