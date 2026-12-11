@@ -638,11 +638,12 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
 
         restarted = create_app(settings)
         async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
-            (snapshot,) = _events(await asyncio.wait_for(client.get(events_url), timeout=5))
-            assert snapshot["step"] == "remainder_returned"
-            assert snapshot["stellarStatus"] == "confirmed"
-            assert snapshot["gaianStatus"] == "completed"
-            assert snapshot["txHash"] == "remainder-hash"
+            restarted_events = _events(await asyncio.wait_for(client.get(events_url), timeout=5))
+            assert restarted_events == replayed
+            assert restarted_events[-1]["step"] == "remainder_returned"
+            assert restarted_events[-1]["stellarStatus"] == "confirmed"
+            assert restarted_events[-1]["gaianStatus"] == "completed"
+            assert restarted_events[-1]["txHash"] == "remainder-hash"
             summary = await client.get(f"/api/payouts/{payout_id}")
             assert summary.json()["paidAt"] == paid_at
 
@@ -1033,8 +1034,14 @@ def test_sse_stream_replays_in_order_and_delivers_live_events_after_keep_alive()
             json.loads((await asyncio.wait_for(anext(stream), 1))[6:])["stellarStatus"]
             == "confirmed"
         )
-        await stream.aclose()
-        journal.publish(payout.id, complete)
+        await asyncio.to_thread(journal.publish, payout.id, complete)
+        assert json.loads((await asyncio.wait_for(anext(stream), 1))[6:])["step"] == (
+            "remainder_returned"
+        )
+        assert await asyncio.wait_for(anext(stream), 1) == "event: end\ndata: {}\n\n"
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(anext(stream), 1)
+
         frames = [frame async for frame in journal.stream(payout.id, initial)]
         assert frames.pop() == "event: end\ndata: {}\n\n"
         replay = [json.loads(frame[6:]) for frame in frames]
@@ -1166,7 +1173,17 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
             place_order = gateway.place_order
             gateway.place_order = Mock(wraps=place_order)
             assert (await _request_payout(client, payout_id)).status_code == 200
-            assert _events(await client.get(event_url))[-1]["step"] == "needs_reapproval"
+            held_events = [
+                event
+                for event in _events(await client.get(event_url))
+                if event["step"] != "approved"
+            ]
+            assert [event["step"] for event in held_events] == [
+                "withdrawal_requested",
+                "vault_funded",
+                "quoted",
+                "needs_reapproval",
+            ]
             gateway.place_order.assert_not_called()
             assert services.payouts.get(payout_id).active_vault == RAIL.vault_address
             held_batch = (await client.get(f"/api/batches/{payout_id}")).json()
@@ -1236,7 +1253,8 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert (await client.post(decision_url, headers=BOB)).status_code == 409
                 indexed.set()
                 events = _events(await client.get(event_url))
-                assert [event["step"] for event in events][-2:] == [
+                assert events[: len(held_events)] == held_events
+                assert [event["step"] for event in events[len(held_events) :]] == [
                     "cancelled",
                     "remainder_returned",
                 ]
@@ -1284,10 +1302,13 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert accepted.status_code == 200
                 assert accepted.json()["ceilingUsdc"] == "1.3362002"
                 events = _events(await client.get(event_url))
-                assert events[0]["step"] == "vault_funded"
-                assert events[0]["message"] == "New price approved by 2 operators"
-                assert events[-1]["step"] == "needs_reapproval"
-                assert events[-1]["message"] == "Quote exceeds the funded USDC amount"
+                assert events[: len(held_events)] == held_events
+                decision_event, quote_event, hold_event = events[len(held_events) :]
+                assert decision_event["step"] == "vault_funded"
+                assert decision_event["message"] == "New price approved by 2 operators"
+                assert quote_event["step"] == "quoted"
+                assert hold_event["step"] == "needs_reapproval"
+                assert hold_event["message"] == "Quote exceeds the funded USDC amount"
                 next_decision = (await client.get(summary_url)).json()["decision"]
                 assert next_decision["approvals"] == []
                 assert next_decision["quoteUsdc"] == "1.3200001"
@@ -1309,7 +1330,23 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert (await client.post(decision_url, headers=BOB)).status_code == 200
                 assert services.payouts.get(payout_id).state == PayoutState.NEEDS_REAPPROVAL
                 assert (await client.post(decision_url, headers=ALICE)).status_code == 200
-                assert _events(await client.get(event_url))[-1]["step"] == "remainder_returned"
+                completed_events = _events(await client.get(event_url))
+                assert completed_events[: len(events)] == events
+                resumed_events = completed_events[len(events) :]
+                assert resumed_events[0]["message"] == "New price approved by 2 operators"
+                assert [event["step"] for event in resumed_events] == [
+                    "vault_funded",
+                    "quoted",
+                    "ordered",
+                    "xdr_verified",
+                    "signed",
+                    "submitted",
+                    "submitted",
+                    "gaian_verified",
+                    "gaian_verified",
+                    "completed",
+                    "remainder_returned",
+                ]
                 payout = services.payouts.get(payout_id)
                 assert payout.outcome == PayoutState.COMPLETED
                 assert payout.approved_ceiling == Decimal("1.3464002")
@@ -1336,14 +1373,19 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                     "reapproval",
                     "reapproval",
                 ]
+                assert [
+                    vote["approver"]
+                    for vote in passport["approvals"]
+                    if vote["kind"] == "reapproval"
+                ] == ["Alice", "Bob", "Bob", "Alice"]
                 assert [vote["at"] for vote in passport["approvals"]] == sorted(
                     vote["at"] for vote in passport["approvals"]
                 )
                 assert gateway.withdrawal_keys == [KEY["X-Idempotency-Key"]]
 
-        if decision == "cancel":
-            restarted = create_app(settings)
-            async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
+        restarted = create_app(settings)
+        async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
+            if decision == "cancel":
                 listing = await client.get("/api/batches")
                 assert listing.status_code == 200
                 assert {item["id"]: item["status"] for item in listing.json()} == {
@@ -1355,6 +1397,8 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert detail.json()["status"] == "cancelled"
                 cancelled_invoice = (await client.get(f"/api/invoices/{invoice['id']}")).json()
                 assert cancelled_invoice["status"] == "cancelled"
+            else:
+                assert _events(await client.get(event_url)) == completed_events
 
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 

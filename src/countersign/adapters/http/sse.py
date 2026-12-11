@@ -1,12 +1,13 @@
 """Replay or stream payout events published by the execution use case."""
 
 import asyncio
-from collections import defaultdict
 from collections.abc import AsyncIterator
 from datetime import datetime
 from threading import Lock
+from typing import Protocol
 
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from countersign.application.execute_payout import payout_event_tx_hash
 from countersign.domain.payout import Payout, PayoutEvent, stops_polling
@@ -32,20 +33,47 @@ class PayoutStreamResponse(StreamingResponse):
     media_type = "text/event-stream"
 
 
+class PayoutEventStore(Protocol):
+    """Durable history of a payout's events, in publication order."""
+
+    def append(self, payout_id: str, event: PayoutEvent) -> None: ...
+
+    def history(self, payout_id: str) -> list[PayoutEvent]: ...
+
+
 class PayoutEventJournal:
-    def __init__(self, *, keep_alive: float = 15) -> None:
+    def __init__(self, *, keep_alive: float = 15, store: PayoutEventStore | None = None) -> None:
         self._keep_alive = keep_alive
+        self._store = store
+        self._publish_lock = Lock()
         self._lock = Lock()
-        self._history: dict[str, list[PayoutEvent]] = defaultdict(list)
+        self._history: dict[str, list[PayoutEvent]] = {}
         self._subscribers: dict[str, dict[asyncio.Event, asyncio.AbstractEventLoop]] = {}
 
-    def publish(self, payout_id: str, event: PayoutEvent) -> None:
+    def _load_history(self, payout_id: str) -> None:
+        if self._store is None:
+            return
         with self._lock:
-            self._history[payout_id].append(event)
-            for wake, loop in self._subscribers.get(payout_id, {}).items():
-                loop.call_soon_threadsafe(wake.set)
+            if payout_id in self._history:
+                return
+        history = self._store.history(payout_id)
+        with self._lock:
+            self._history.setdefault(payout_id, history)
+
+    def publish(self, payout_id: str, event: PayoutEvent) -> None:
+        # Serialize writes and their delivery without holding the subscriber lock during SQLite I/O.
+        with self._publish_lock:
+            if self._store is not None:
+                self._load_history(payout_id)
+                self._store.append(payout_id, event)
+            with self._lock:
+                self._history.setdefault(payout_id, []).append(event)
+                for wake, loop in self._subscribers.get(payout_id, {}).items():
+                    loop.call_soon_threadsafe(wake.set)
 
     async def stream(self, payout_id: str, snapshot: PayoutEvent) -> AsyncIterator[str]:
+        if self._store is not None:
+            await run_in_threadpool(self._load_history, payout_id)
         loop = asyncio.get_running_loop()
         wake = asyncio.Event()
         with self._lock:
@@ -59,19 +87,22 @@ class PayoutEventJournal:
             while True:
                 for event in pending:
                     yield f"data: {map_payout_event(payout_id, event).model_dump_json()}\n\n"
-                    if stops_polling(event.step):
-                        yield END_EVENT
-                        return
 
+                # Events can arrive while a batch is being sent. End only at the journal tail.
                 with self._lock:
                     wake.clear()
-                    pending = self._history.get(payout_id, [])[offset:]
-                    offset += len(pending)
-                if not pending:
+                    unread = self._history.get(payout_id, [])[offset:]
+                if unread:
+                    offset += len(unread)
+                elif pending and stops_polling(pending[-1].step):
+                    yield END_EVENT
+                    return
+                else:
                     try:
                         await asyncio.wait_for(wake.wait(), self._keep_alive)
                     except TimeoutError:
                         yield ": keep-alive\n\n"
+                pending = unread
         finally:
             with self._lock:
                 subscribers = self._subscribers[payout_id]
