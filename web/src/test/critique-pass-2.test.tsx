@@ -52,8 +52,8 @@ it('filters the inbox and points a held invoice to its own payout', async () => 
     getInvoice: (id) => id === held.id ? Promise.resolve(held) : fixturesApi.getInvoice(id),
   })
   const filter = await screen.findByRole('group', { name: 'Invoice status' })
-  expect(within(filter).getByRole('button', { name: 'To review 0' })).toHaveAttribute('aria-pressed', 'true')
-  await userEvent.click(within(filter).getByRole('button', { name: 'In payout 1' }))
+  expect(within(filter).getByRole('button', { name: 'To review 0' })).toHaveAttribute('aria-pressed', 'false')
+  expect(within(filter).getByRole('button', { name: 'In payout 1' })).toHaveAttribute('aria-pressed', 'true')
   const table = within(await screen.findByRole('table', { name: 'Invoices' }))
   expect(table.getByText('Needs a decision')).toBeVisible()
   expect(table.getByRole('link', { name: 'Open payout' })).toHaveAttribute('href', '/app/payouts/held-row')

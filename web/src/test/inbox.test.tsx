@@ -46,6 +46,17 @@ describe('useInbox', () => {
     })
   })
 
+  it('opens the first non-empty filter when nothing is left to review', async () => {
+    const listInvoices = async () => (await fixturesApi.listInvoices()).filter((invoice) => invoice.status !== 'open' && invoice.status !== 'in_batch')
+    const { result } = renderHook(useInbox, { wrapper: withApi({ ...fixturesApi, listInvoices }) })
+
+    await waitFor(() => {
+      expect(result.current).toMatchObject({ status: 'ready', filter: 'paid', selectedId: 'match' })
+    })
+    if (result.current.status !== 'ready') throw new Error('Inbox did not load')
+    expect(result.current.filters.map(({ count }) => count)).toEqual([0, 0, 1, 1])
+  })
+
   it('honors deep links and updates the selection on browser navigation', async () => {
     window.history.replaceState(null, '', '/app/?invoice=new_payee')
     const { result } = renderHook(useInbox, { wrapper: withApi(fixturesApi) })

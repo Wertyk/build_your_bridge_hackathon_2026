@@ -133,9 +133,10 @@ export function useInbox() {
   ]
 
   const requested = rows.find((row) => row.id === invoiceParam)
-  const filter = filterOverride ?? (requested ? rowFilter(requested.status) : 'review')
   const groups: Record<InboxFilter, InboxRow[]> = { review: [], payout: [], paid: [], blocked: [] }
   for (const row of rows) groups[rowFilter(row.status)].push(row)
+  const firstNonEmpty = (Object.keys(inboxFilters) as InboxFilter[]).find((id) => groups[id].length > 0) ?? 'review'
+  const filter = filterOverride ?? (requested ? rowFilter(requested.status) : firstNonEmpty)
   const visibleRows = groups[filter]
   const selectedId = visibleRows.find((row) => row.id === invoiceParam)?.id ?? visibleRows[0]?.id
   const filters = (Object.keys(inboxFilters) as InboxFilter[]).map((id) => ({
