@@ -7,7 +7,7 @@ export function PaidConfirmation({ fiat, supplier, time }: { fiat: string; suppl
         <CircleCheck aria-hidden className="size-8 shrink-0 text-foreground" />
         Paid
       </h2>
-      <p className="text-sm">{fiat} reached {supplier}&apos;s account{time && ` at ${time}`}.</p>
+      <p className="text-sm">Gaian reports {fiat} paid to {supplier}&apos;s account{time && ` at ${time}`}.</p>
     </section>
   )
 }

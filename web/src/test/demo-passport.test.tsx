@@ -64,7 +64,7 @@ it('lets a judge review the five recorded steps without sending a monetary reque
 
   const timeline = renderAt(timelinePath, api)
   expect(await screen.findByRole('note', { name: 'Replay mode' })).toBeVisible()
-  expect(await screen.findByText("2,450,000 VND reached Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
+  expect(await screen.findByText("Gaian reports 2,450,000 VND paid to Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
   expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang · 2,450,000 VND · paid 95.84 USDC · ceiling 100.00 USDC')).toBeVisible()
   expect(document.title).toBe('Payout · INV-2026-0412 · Countersign')
   expect(screen.getByRole('link', { name: 'Open payment passport' })).toHaveAttribute('href', passportPath)
@@ -73,7 +73,7 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   renderAt(passportPath, api)
   expect(screen.getByRole('heading', { name: 'Payment passport', level: 1 })).toBeVisible()
   expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang')).toBeVisible()
-  expect(screen.getByText("2,450,000 VND reached Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
+  expect(screen.getByText("Gaian reports 2,450,000 VND paid to Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
   expect(document.title).toBe('Payment passport · INV-2026-0412 · Countersign')
   expect(await screen.findByText('No independent oracle rate for VND. Reflector covers PHP, BRL, ARS, PEN, COP.')).toBeVisible()
   expect(createBatch).not.toHaveBeenCalled()
