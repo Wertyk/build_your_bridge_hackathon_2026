@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid5
 
@@ -46,6 +47,7 @@ from countersign.adapters.replay.gateways import (
 )
 from countersign.adapters.replay.journal import ReplayEventJournal
 from countersign.adapters.replay.recording import ReplayRecording
+from countersign.adapters.replay.snapshot import ReplaySnapshot, SnapshotEventJournal
 from countersign.adapters.sqlite.batch_repository import SQLiteBatchRepository
 from countersign.adapters.sqlite.invoice_repository import SQLiteInvoiceRepository
 from countersign.adapters.sqlite.payout_event_store import SqlitePayoutEventStore
@@ -511,6 +513,35 @@ def _build_replay_services(
     )
 
 
+def _build_snapshot_services(
+    snapshot: ReplaySnapshot, source: Path, db_path: Path, speedup: float
+) -> ApiServices:
+    copyfile(source, db_path)
+    invoices = SQLiteInvoiceRepository(db_path)
+    batches = SQLiteBatchRepository(db_path)
+    payouts = SQLitePayoutRepository(db_path)
+    clock = ReplayClock(snapshot.recorded_at)
+    return ApiServices(
+        invoices=invoices,
+        batches=batches,
+        payouts=payouts,
+        events=SnapshotEventJournal(SqlitePayoutEventStore(db_path), speedup),
+        clock=clock,
+        approve_batch=ApproveBatch(batches, clock),
+        start_payout=StartPayout(batches, invoices, payouts),
+        build_passport=BuildPaymentPassport(ReplayFxOracle(snapshot.reflector)),
+        read_payouts=ReadPayouts(invoices, batches, payouts),
+        supplier_registry=JsonSupplierRegistry(
+            Path(__file__).resolve().parents[2] / "demo/registry.json"
+        ),
+        invoice_annotations={
+            invoice.id: snapshot.annotations[invoice.invoice_number]
+            for invoice in invoices.list()
+            if invoice.invoice_number in snapshot.annotations
+        },
+    )
+
+
 def build_app(settings: Settings | None = None, *, web_dist: Path | None = None) -> FastAPI:
     from countersign.adapters.http.routes import PayoutDecisionJournal
     from countersign.application.cancel_payout import CancelPayout
@@ -518,22 +549,34 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
 
     settings = settings if settings is not None else Settings()
     _configure_logging(settings)
-    recording = None
+    recording: ReplayRecording | ReplaySnapshot | None = None
+    snapshot_path = settings.replay_snapshot
     if settings.countersign_mode == "replay":
-        bundled = Path(__file__).resolve().parents[2] / _REPLAY_RECORDING
-        recording = ReplayRecording.load(bundled if bundled.is_file() else _REPLAY_RECORDING)
+        if snapshot_path is not None:
+            recording = ReplaySnapshot.load(snapshot_path)
+        else:
+            bundled = Path(__file__).resolve().parents[2] / _REPLAY_RECORDING
+            recording = ReplayRecording.load(bundled if bundled.is_file() else _REPLAY_RECORDING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         with ExitStack() as clients:
             if recording is not None:
                 directory = clients.enter_context(TemporaryDirectory(prefix="countersign-replay-"))
-                app.state.api_services = await run_in_threadpool(
-                    _build_replay_services,
-                    recording,
-                    Path(directory) / "replay.sqlite3",
-                    settings.replay_speedup,
-                )
+                db_path = Path(directory) / "replay.sqlite3"
+                if isinstance(recording, ReplaySnapshot):
+                    assert snapshot_path is not None
+                    app.state.api_services = await run_in_threadpool(
+                        _build_snapshot_services,
+                        recording,
+                        snapshot_path.with_suffix(".sqlite3"),
+                        db_path,
+                        settings.replay_speedup,
+                    )
+                else:
+                    app.state.api_services = await run_in_threadpool(
+                        _build_replay_services, recording, db_path, settings.replay_speedup
+                    )
                 try:
                     yield
                 finally:
@@ -626,7 +669,9 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
         lifespan=lifespan,
         meta=ApiMeta(
             mode=settings.countersign_mode,
-            network=settings.stellar_network,
+            network=recording.network
+            if isinstance(recording, ReplaySnapshot)
+            else settings.stellar_network,
             recorded_at=recording.recorded_at if recording else None,
             recording=recording.name if recording else None,
         ),
