@@ -1,4 +1,4 @@
-import { Circle, CircleAlert, CircleCheck, CircleMinus, CircleX } from 'lucide-react'
+import { Circle, CircleAlert, CircleCheck, CircleMinus, CircleX, Clock } from 'lucide-react'
 
 import { TransactionLink } from '@/components/transaction-link'
 import { formatUtcDateTime } from '@/lib/time'
@@ -14,7 +14,7 @@ const markers = {
 }
 
 function StageRow({ stage }: { stage: TimelineStage }) {
-  const { label, current, state, pendingText, at, time, orderId, transaction, sameTransaction, terminal, requotes, checks } = stage
+  const { label, current, state, pendingText, at, time, orderId, transaction, sameTransaction, terminal, notice, requotes, checks } = stage
   const pending = state === 'pending'
   const { Icon, color } = markers[state]
 
@@ -28,13 +28,22 @@ function StageRow({ stage }: { stage: TimelineStage }) {
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h3 className={`text-sm leading-4 ${pending ? 'text-muted-foreground' : 'font-medium'}`}>{label}</h3>
           <div className="ml-auto flex flex-wrap items-baseline justify-end gap-x-4 gap-y-1">
-            {at && <time dateTime={at} className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{time}</time>}
+            {at && at !== notice?.at && <time dateTime={at} className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{time}</time>}
             {pendingText && <span className="sr-only">{pendingText}</span>}
             {state === 'warning' && <span className="text-xs text-warning">Waiting for an operator decision</span>}
             {state === 'unreported' && <span className="text-xs text-muted-foreground">Not reported</span>}
             {state === 'done' && <span className="w-9 text-xs text-foreground">Done</span>}
           </div>
         </div>
+        {notice && (
+          <p className="mt-1 flex items-start gap-2 text-xs leading-4 text-muted-foreground">
+            <Clock aria-hidden className="size-4 shrink-0 text-warning" />
+            <span className="min-w-0 wrap-anywhere">
+              {notice.message}
+              <time dateTime={notice.at} className="block tabular-nums">{notice.time}</time>
+            </span>
+          </p>
+        )}
         {terminal && (
           <div className="mt-1 text-sm text-danger">
             <p className="font-medium">{terminal.label}</p>
