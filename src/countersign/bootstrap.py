@@ -29,7 +29,7 @@ from countersign.adapters.http.health import router as health_router
 from countersign.adapters.http.log_redaction import install_log_redaction
 from countersign.adapters.http.routes import ApiServices
 from countersign.adapters.http.sse import current_event
-from countersign.adapters.http.static import WEB_DIST, mount_web_app
+from countersign.adapters.http.static import LANDING_DIR, WEB_DIST, mount_landing, mount_web_app
 from countersign.adapters.http.webhooks import WebhookServices
 from countersign.adapters.http.webhooks import router as webhook_router
 from countersign.adapters.llm.factory import build_invoice_field_extractor
@@ -503,7 +503,12 @@ def _build_replay_services(
     )
 
 
-def build_app(settings: Settings | None = None, *, web_dist: Path | None = None) -> FastAPI:
+def build_app(
+    settings: Settings | None = None,
+    *,
+    web_dist: Path | None = None,
+    landing_dir: Path | None = None,
+) -> FastAPI:
     from countersign.adapters.http.routes import PayoutDecisionJournal
     from countersign.application.cancel_payout import CancelPayout
     from countersign.application.reapprove_payout import ReapprovePayout
@@ -622,4 +627,5 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
     app.include_router(health_router)
     app.include_router(webhook_router)
     mount_web_app(app, web_dist if web_dist is not None else WEB_DIST)
+    mount_landing(app, landing_dir if landing_dir is not None else LANDING_DIR)
     return app

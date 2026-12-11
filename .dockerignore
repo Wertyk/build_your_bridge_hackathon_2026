@@ -1,7 +1,5 @@
-# Only pyproject.toml, uv.lock, LICENSE, src/, demo/ and the entrypoint go into the image.
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
 .venv
 **/__pycache__
 **/*.pyc
@@ -10,9 +8,13 @@
 .pytest_cache
 .ruff_cache
 .import_linter_cache
-tests
+# API recordings are web build inputs. The final image only copies the web dist.
+tests/*
+!tests/fixtures/
+tests/fixtures/*
+!tests/fixtures/api/
 scripts
 web/node_modules
 web/dist
-landing
+landing/**/.*
 fly.toml
