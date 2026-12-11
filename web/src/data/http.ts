@@ -29,6 +29,12 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
 export const httpApi: CountersignApi = {
   setOperatorToken,
   hasOperatorToken,
+  async getOperator(candidate) {
+    const token = candidate ?? getOperatorToken()
+    const response = await fetch('/api/operator', { headers: new Headers(token ? { Authorization: `Bearer ${token}` } : {}) })
+    if (!response.ok) throw new ApiResponseError(response.status, 'Could not verify the operator token.')
+    return response.json()
+  },
   getMeta() {
     return requestJson('/api/meta')
   },
@@ -96,6 +102,12 @@ export const httpApi: CountersignApi = {
       handlers.onError?.({ retrying: stream.readyState !== EventSource.CLOSED })
     }
     return detach
+  },
+  getPayout(id) {
+    return requestJson(`/api/payouts/${encodeURIComponent(id)}`)
+  },
+  listPassports() {
+    return requestJson('/api/passports')
   },
   getPassport(id) {
     return requestJson(`/api/passports/${encodeURIComponent(id)}`)

@@ -7,9 +7,10 @@ import { useOperator } from '@/features/operator/hooks/useOperator'
 
 const emptyDraft = { file: null as File | null, supplierName: '', invoiceNumber: '' }
 
-export function useUploadInvoice(onUploaded: (invoice: Invoice) => void) {
+export function useUploadInvoice(onUploaded: (invoice: Invoice, fileName: string) => void) {
   const api = useApi()
   const operator = useOperator()
+  const fileInput = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(emptyDraft)
   const [pending, setPending] = useState(false)
@@ -36,7 +37,7 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice) => void) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const { file, supplierName, invoiceNumber } = draft
-    if (!file || inFlight.current) return
+    if (!file || !supplierName.trim() || inFlight.current) return
 
     operator.run(async () => {
       if (inFlight.current) return
@@ -47,10 +48,10 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice) => void) {
       try {
         const invoice = await api.uploadInvoice({
           file,
-          supplierName: supplierName.trim() || undefined,
+          supplierName: supplierName.trim(),
           invoiceNumber: invoiceNumber.trim() || undefined,
         })
-        onUploaded(invoice)
+        onUploaded(invoice, file.name)
         setOpen(false)
         setDraft(emptyDraft)
         setUploaded(true)
@@ -61,7 +62,7 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice) => void) {
         inFlight.current = false
         setPending(false)
       }
-    })
+    }, { upload: true })
   }
 
   return {
@@ -74,6 +75,10 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice) => void) {
     error,
     uploaded,
     draft,
+    fileInput,
+    chooseFile: () => fileInput.current?.click(),
+    canSubmit: Boolean(draft.file && draft.supplierName.trim() && !pending),
+    fileSummary: draft.file && `${draft.file.name} · ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(draft.file.size / 1024)} KB`,
     setFile: (file: File | null) => setDraft((current) => ({ ...current, file })),
     setSupplierName: (supplierName: string) => setDraft((current) => ({ ...current, supplierName })),
     setInvoiceNumber: (invoiceNumber: string) => setDraft((current) => ({ ...current, invoiceNumber })),

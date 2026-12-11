@@ -1,19 +1,29 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { ApiResponseError } from '@/data/api'
 import type { Batch, DuplicateWarning, Invoice } from '@/data/types'
 import { useApi } from '@/data/useApi'
 import { useAppMode } from '@/features/demo/hooks/useAppMode'
 import { useOperator } from '@/features/operator/hooks/useOperator'
-import { formatMoney } from '@/lib/money'
-import { formatUtcDateTime } from '@/lib/time'
+import { alreadyApproved, approvalLabel } from '@/lib/approvals'
+import { invoiceIdentity } from '@/lib/invoice'
+import { outcomeMeta } from '@/lib/outcomes'
+import { batchUrl, passportUrl } from '@/lib/records'
+import { formatMoney, usdcUnits } from '@/lib/money'
+import { formatUtcDateTime, formatUtcTime } from '@/lib/time'
 import { useQuoteCountdown } from './useQuoteCountdown'
 import { useStartPayout } from './useStartPayout'
 
 export type BatchInvoice = {
   id: string
   invoiceNumber: string
+  accessibleName: string
   supplier: string
+  currency: string
+  outcome: Invoice['vop']['outcome']
+  bankName: string | null
+  requiredApprovals: number
+  reviewReason: string
   amount: string
   blocked: boolean
   duplicateWarning?: DuplicateWarning | null
@@ -21,24 +31,25 @@ export type BatchInvoice = {
 
 type ApprovalState =
   | { step: 'closed' | 'creating'; batch?: undefined }
+  | { step: 'conflict'; message: string; links: { href: string; label: string }[]; batch?: undefined }
   | { step: 'create-error'; message: string; batch?: undefined }
   | { step: 'review' | 'approving' | 'signed'; batch: Batch }
   | { step: 'approve-error'; message: string; batch: Batch }
 
-export function toBatchInvoice(invoice: Invoice): BatchInvoice {
+export function toBatchInvoice(invoice: Invoice, fileName?: string): BatchInvoice {
+  const { vop } = invoice
   return {
     id: invoice.id,
-    invoiceNumber: invoice.invoiceNumber,
-    supplier: invoice.supplierName,
+    ...invoiceIdentity(invoice.invoiceNumber, invoice.supplierName, invoice.id, fileName),
+    currency: invoice.currency,
+    outcome: vop.outcome,
+    bankName: vop.bankName,
+    requiredApprovals: vop.requiredApprovals,
+    reviewReason: vop.blocked ? 'Blocked' : `Needs ${vop.requiredApprovals}: ${outcomeMeta[vop.outcome].label.toLowerCase()}`,
     amount: formatMoney(invoice.amount, invoice.currency),
     blocked: invoice.vop.blocked,
     duplicateWarning: invoice.duplicateWarning,
   }
-}
-
-// The wire contract represents every amount as a decimal with seven fractional digits.
-function usdcUnits(amount: string) {
-  return BigInt(amount.replace('.', ''))
 }
 
 function aboveApprovedCeiling(batch: Batch | undefined) {
@@ -55,6 +66,7 @@ export function useApproveBatch(
   selectedIds: string[],
   existingBatch?: Batch,
   onBatchChanged?: () => void,
+  initiallyOpen = false,
 ) {
   const api = useApi()
   const mode = useAppMode()
@@ -62,24 +74,38 @@ export function useApproveBatch(
   const operator = useOperator()
   const { live } = operator
   const recordedReview = Boolean(existingBatch && readOnly)
-  const [state, setState] = useState<ApprovalState>({ step: 'closed' })
+  const [state, setState] = useState<ApprovalState>(() =>
+    initiallyOpen && existingBatch && recordedReview
+      ? { step: 'review', batch: existingBatch }
+      : { step: 'closed' },
+  )
   const [existingInvoices, setExistingInvoices] = useState<BatchInvoice[]>([])
   const requestInFlight = useRef(false)
   const batchChanged = useRef(false)
   const { step, batch } = state
 
-  const countdown = useQuoteCountdown(batch?.quote?.expiresAt)
+  const countdown = useQuoteCountdown(recordedReview ? undefined : batch?.quote?.expiresAt)
+  const [recordedQuote, setRecordedQuote] = useState<{ payoutId: string; at: string }>()
+  const recordedPayoutId = recordedReview && batch?.status === 'paid' ? batch.payoutId : null
+  useEffect(() => {
+    if (!recordedPayoutId) return
+    return api.subscribePayout(recordedPayoutId, (event) => {
+      if (event.step === 'quoted' && !event.message?.startsWith('New price approved by')) {
+        setRecordedQuote({ payoutId: recordedPayoutId, at: event.at })
+      }
+    })
+  }, [api, recordedPayoutId])
   const canOpen = recordedReview || (live && Boolean(existingBatch || selectedIds.length))
   const available = existingBatch && live ? existingInvoices : rows
   const invoices = batch?.invoiceIds.flatMap((id) => available.find((row) => row.id === id) ?? []) ?? []
   const invoiceDataMissing = batch !== undefined && invoices.length !== batch.invoiceIds.length
   const hasBlockedInvoices = invoices.some(({ blocked }) => blocked)
   const aboveCeiling = aboveApprovedCeiling(batch)
-  const exact = Boolean(aboveCeiling && batch?.quote
-    && formatMoney(batch.quote.usdcAmount, 'USDC') === formatMoney(batch.ceilingUsdc, 'USDC'))
   const awaitingApproval = batch?.status === 'awaiting_approval' && batch.approvals.length < batch.requiredApprovals
+  const ownApproval = operator.name && batch?.approvals.find(({ approver, source }) => approver === operator.name && source === 'countersign')
   const canApprove = (step === 'review' || step === 'approve-error' || step === 'signed')
     && awaitingApproval
+    && !ownApproval
     && invoices.length > 0
     && !hasBlockedInvoices
     && !invoiceDataMissing
@@ -98,15 +124,40 @@ export function useApproveBatch(
       if (existingBatch) {
         const latest = await api.getBatch(existingBatch.id)
         const invoices = await Promise.all(latest.invoiceIds.map((id) => api.getInvoice(id)))
-        setExistingInvoices(invoices.map(toBatchInvoice))
+        setExistingInvoices(invoices.map((invoice) => toBatchInvoice(invoice)))
         setState({ step: 'review', batch: latest })
       } else {
-        setState({ step: 'review', batch: await api.createBatch(selectedIds) })
+        const created = await api.createBatch(selectedIds)
+        batchChanged.current = true
+        setState({ step: 'review', batch: created })
       }
     } catch (error) {
       if (error instanceof ApiResponseError && error.status === 401 && !existingBatch) {
         setState({ step: 'closed' })
         throw error
+      }
+      if (error instanceof ApiResponseError && error.status === 409 && !existingBatch) {
+        const latest = await Promise.allSettled(selectedIds.map((id) => api.getInvoice(id)))
+        const conflicts = latest.flatMap((item) => {
+          if (item.status !== 'fulfilled') return []
+          const invoice = item.value
+          const paid = invoice.status === 'paid'
+          if (!paid && !invoice.batchId) return []
+          const { accessibleName: name } = rows.find(({ id }) => id === invoice.id) ?? toBatchInvoice(invoice)
+          const href = paid && invoice.payoutId ? passportUrl(invoice.payoutId)
+            : invoice.batchId ? batchUrl(invoice.batchId) : null
+          return [{
+            message: `${name} is already ${paid ? 'paid' : 'in a batch'}.`,
+            link: href ? { href, label: paid && invoice.payoutId ? 'Open passport' : 'Open batch' } : null,
+          }]
+        })
+        batchChanged.current = true
+        setState({
+          step: 'conflict',
+          message: conflicts.map(({ message }) => message).join(' ') || error.message,
+          links: conflicts.flatMap(({ link }) => link ?? []).filter(({ href }, index, links) => links.findIndex((link) => link.href === href) === index),
+        })
+        return
       }
       setState({
         step: 'create-error',
@@ -127,7 +178,8 @@ export function useApproveBatch(
   function approve() {
     if (!batch || !canApprove || requestInFlight.current) return
 
-    operator.run(async () => {
+    operator.run(async (name) => {
+      if (batch.approvals.some(({ approver, source }) => approver === name && source === 'countersign')) return
       if (requestInFlight.current) return
       requestInFlight.current = true
       setState({ step: 'approving', batch })
@@ -174,23 +226,28 @@ export function useApproveBatch(
     pending,
     readOnly,
     payout: payoutBatch ? payout : null,
-    switchOperator: live && step === 'signed' && awaitingApproval && operator.signedIn ? operator.openSignIn : null,
+    switchOperator: live && awaitingApproval && ownApproval ? operator.openSignIn : null,
+    switchNotice: operator.switchNotice,
+    approvedByYou: awaitingApproval && ownApproval ? alreadyApproved(ownApproval.at) : null,
+    conflictLinks: step === 'conflict' ? state.links : [],
+    quoteUsedAt: recordedPayoutId && recordedQuote?.payoutId === recordedPayoutId ? formatUtcTime(recordedQuote.at) : null,
     review: batch && {
       invoices,
       invoiceDataMissing,
       hasBlockedInvoices,
       quorum: `${batch.approvals.length} of ${batch.requiredApprovals}`,
-      signatures: batch.approvals.map(({ approver, at }) => ({
-        approver,
-        at,
-        label: formatUtcDateTime(at),
+      signatures: batch.approvals.map((approval) => ({
+        approver: approval.approver,
+        at: approval.at,
+        label: formatUtcDateTime(approval.at),
+        kind: approvalLabel(approval),
       })),
-      ceiling: formatMoney(batch.ceilingUsdc, 'USDC', { exact }),
+      ceiling: formatMoney(batch.ceilingUsdc, 'USDC'),
       aboveCeiling,
       awaitingApproval,
       multiInvoice: live && batch.status === 'approved' && batch.invoiceIds.length > 1,
       quote: batch.quote && {
-        usdc: formatMoney(batch.quote.usdcAmount, 'USDC', { exact }),
+        usdc: formatMoney(batch.quote.usdcAmount, 'USDC'),
         fiat: formatMoney(batch.quote.fiatAmount, batch.quote.fiatCurrency),
         countdown,
       },

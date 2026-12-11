@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { EyeOff, ShieldX } from 'lucide-react'
 
+import { Details } from '@/components/ui/details'
 import { OutcomeBadge } from '@/components/outcome-badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -12,9 +13,9 @@ const code: CSSProperties = { fontFamily: 'var(--font-mono)' }
 
 type Segment = VerdictView['invoiceSegments'][number]
 
-function MarkedName({ segments, tone }: { segments: Segment[]; tone: string }) {
+function MarkedName({ segments, tone, empty = 'No name returned' }: { segments: Segment[]; tone: string; empty?: string }) {
   if (segments.length === 0) {
-    return <span className="text-muted-foreground">No name returned</span>
+    return <span className="text-muted-foreground">{empty}</span>
   }
   return (
     <>
@@ -91,10 +92,10 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
   )
 }
 
-export function VerdictPanel({ verdict }: { verdict: VerdictView }) {
+export function VerdictPanel({ verdict, sandbox = false }: { verdict: VerdictView; sandbox?: boolean }) {
   const tone = verdict.blocked ? 'var(--danger)' : 'var(--warning)'
   return (
-    <section aria-label={`Verification of ${verdict.invoiceNumber}`} className="bg-background">
+    <section aria-label={`Verification of ${verdict.accessibleName}`} className="bg-background">
       {verdict.blocked ? <BlockedField verdict={verdict} /> : <PassableHeader verdict={verdict} />}
 
       <div className="space-y-6 px-4 pt-4 pb-5">
@@ -103,7 +104,7 @@ export function VerdictPanel({ verdict }: { verdict: VerdictView }) {
           <div className="space-y-1">
             <p className="text-xs font-medium text-muted-foreground">On the invoice</p>
             <p className="text-xl leading-tight font-semibold tracking-[-0.01em]" style={display}>
-              <MarkedName segments={verdict.invoiceSegments} tone={tone} />
+              <MarkedName segments={verdict.invoiceSegments} tone={tone} empty="No name on the invoice" />
             </p>
           </div>
           <div className="space-y-1">
@@ -113,6 +114,11 @@ export function VerdictPanel({ verdict }: { verdict: VerdictView }) {
             </p>
           </div>
         </div>
+
+        {verdict.bankNameSupplier && (
+          <p className="text-sm">This name belongs to {verdict.bankNameSupplier}, another supplier in your registry. The account in this QR is not on file for them.</p>
+        )}
+        {verdict.blockedGuidance && <p className="text-sm font-medium">{verdict.blockedGuidance}</p>}
 
         <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 border-t pt-4 text-xs">
           <Fact term="Account in this QR">
@@ -155,7 +161,11 @@ export function VerdictPanel({ verdict }: { verdict: VerdictView }) {
           </div>
         ) : null}
 
-        <p className="text-xs text-muted-foreground">Account holder name from Gaian parseQr (sandbox).</p>
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">Name from the bank via Gaian{sandbox && ' (sandbox)'}</p>
+          {sandbox && <p className="text-xs text-muted-foreground">Sandbox: Gaian returns the same holder name for every account.</p>}
+          <Details><p className="text-xs text-muted-foreground">Gaian returns the holder name from its <code>parseQr</code> endpoint.</p></Details>
+        </div>
       </div>
     </section>
   )

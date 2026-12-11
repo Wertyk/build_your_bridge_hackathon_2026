@@ -3,16 +3,20 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiResponseError } from '@/data/api'
 import type { PayoutEvent } from '@/data/types'
 import { useApi } from '@/data/useApi'
+import { useQuoteCountdown } from '@/features/approve/hooks/useQuoteCountdown'
 import { useAppMode } from '@/features/demo/hooks/useAppMode'
 import { useOperator } from '@/features/operator/hooks/useOperator'
-import { formatMoney } from '@/lib/money'
+import { alreadyApproved } from '@/lib/approvals'
+import { formatMoney, formatUsdcCeiling, formatUsdcDifference } from '@/lib/money'
+import { formatUtcTime } from '@/lib/time'
 import { decisionView } from '../model'
+import type { usePayoutSummary } from './usePayoutSummary'
 
 type Action = 'reapprove' | 'cancel'
 type Submission = { holdKey: string; action: Action } & (
   | { status: 'pending' }
   | { status: 'error'; message: string }
-  | { status: 'done'; message: string; waitingForQuorum: boolean }
+  | { status: 'done'; message: string | null; waitingForQuorum: boolean; ceiling?: string }
 )
 
 function decisionError(error: unknown) {
@@ -22,17 +26,25 @@ function decisionError(error: unknown) {
   return error.message
 }
 
-export function usePayoutDecision(payoutId: string, events: readonly PayoutEvent[], onDecided: () => void) {
+export function usePayoutDecision(
+  payoutId: string,
+  events: readonly PayoutEvent[],
+  details: ReturnType<typeof usePayoutSummary>,
+  onDecided: () => void,
+) {
   const api = useApi()
   const mode = useAppMode()
   const operator = useOperator()
   const view = decisionView(events, mode.status === 'ready' ? mode.meta.mode : undefined, operator.signedIn)
   const holdKey = view.visible ? view.holdKey : null
+  const review = view.visible ? details.summary?.decision : null
+  const countdown = useQuoteCountdown(operator.live ? review?.quoteExpiresAt : undefined)
   const [stored, setSubmission] = useState<Submission>()
-  const [lastCeiling, setLastCeiling] = useState<{ holdKey: string; value: string }>()
+  const [resolvedNames, setResolvedNames] = useState<Record<string, string[]>>({})
   const [confirmationKey, setConfirmationKey] = useState<string | null>(null)
   const inFlight = useRef(false)
   const activeHold = useRef(holdKey)
+  const ownVote = review?.approvals.find(({ operator: name }) => name === operator.name)
 
   useEffect(() => {
     activeHold.current = holdKey
@@ -43,14 +55,15 @@ export function usePayoutDecision(payoutId: string, events: readonly PayoutEvent
   const pendingAction = stored?.status === 'pending' ? stored.action : null
   const blocked = !view.visible || Boolean(view.disabledReason) || pendingAction !== null
     || (submission?.status === 'done' && !submission.waitingForQuorum)
+  const approveBlocked = blocked || Boolean(ownVote) || !review
   const completed = stored?.status === 'done' && (!stored.waitingForQuorum || stored.holdKey === holdKey)
     ? stored
     : undefined
-  const ceilingIsCurrent = lastCeiling?.holdKey === holdKey || (holdKey === null && completed?.action === 'reapprove')
 
   function decide(action: Action) {
-    if (!holdKey || blocked || inFlight.current) return
-    operator.run(async () => {
+    if (!holdKey || (action === 'reapprove' ? approveBlocked : blocked) || inFlight.current) return
+    operator.run(async (name) => {
+      if (action === 'reapprove' && review?.approvals.some(({ operator }) => operator === name)) return
       if (inFlight.current || activeHold.current !== holdKey) return
       inFlight.current = true
       setSubmission({ holdKey, action, status: 'pending' })
@@ -62,12 +75,17 @@ export function usePayoutDecision(payoutId: string, events: readonly PayoutEvent
         const message = action === 'cancel'
           ? 'Cancellation recorded.'
           : waitingForQuorum
-            ? 'One approval recorded. Waiting for another operator.'
+            ? null
             : 'Approved. The payout continues with a new quote.'
-        if (action === 'reapprove') {
-          setLastCeiling({ holdKey, value: formatMoney(result.ceilingUsdc, 'USDC', { exact: true }) })
+        if (action === 'reapprove' && !waitingForQuorum && review) {
+          const names = [...new Set([...review.approvals.map((vote) => vote.operator), name])]
+          if (names.length === review.requiredApprovals) setResolvedNames((previous) => ({ ...previous, [holdKey]: names }))
         }
-        setSubmission({ holdKey, action, status: 'done', waitingForQuorum, message })
+        setSubmission({
+          holdKey, action, status: 'done', waitingForQuorum, message,
+          ceiling: action === 'reapprove' && !waitingForQuorum ? formatUsdcCeiling(result.ceilingUsdc) : undefined,
+        })
+        details.refresh()
         onDecided()
       } catch (error) {
         if (activeHold.current !== holdKey) return
@@ -76,7 +94,10 @@ export function usePayoutDecision(payoutId: string, events: readonly PayoutEvent
           throw error
         }
         setSubmission({ holdKey, action, status: 'error', message: decisionError(error) })
-        if (error instanceof ApiResponseError && error.status === 409) onDecided()
+        if (error instanceof ApiResponseError && error.status === 409) {
+          details.refresh()
+          onDecided()
+        }
       } finally {
         inFlight.current = false
         if (activeHold.current !== holdKey) {
@@ -89,11 +110,30 @@ export function usePayoutDecision(payoutId: string, events: readonly PayoutEvent
   return {
     view,
     blocked,
+    approveBlocked,
     pendingAction,
-    feedback: submission?.status === 'error' ? submission : completed,
-    ceiling: lastCeiling && completed?.action !== 'cancel' ? {
-      label: ceilingIsCurrent ? 'Current USDC ceiling' : 'Last reported USDC ceiling',
-      value: lastCeiling.value,
+    resolvedNames,
+    approvedByYou: ownVote && alreadyApproved(ownVote.at),
+    review: review && {
+      reason: review.reason,
+      quote: formatMoney(review.quoteUsdc, 'USDC'),
+      fiat: details.fiat,
+      ceiling: formatUsdcCeiling(review.ceilingUsdc),
+      ceilingAfterApproval: formatUsdcCeiling(review.ceilingAfterApprovalUsdc),
+      difference: formatUsdcDifference(review.quoteUsdc, review.ceilingUsdc),
+      holderName: review.holderName,
+      bankAtApproval: details.bankAtApproval,
+      quorum: `${review.approvals.length} of ${review.requiredApprovals}`,
+      votes: review.approvals.map(({ operator, at }) => ({ operator, at, time: formatUtcTime(at) })),
+    },
+    summaryFailed: view.visible && (details.summary === null || (details.summary && !review)),
+    retrySummary: details.refresh,
+    countdown,
+    showCountdown: operator.live,
+    feedback: submission?.status === 'error' ? submission : completed?.message ? completed : undefined,
+    ceiling: completed?.ceiling ? {
+      label: completed.holdKey === holdKey ? 'Current USDC ceiling' : 'Last reported USDC ceiling',
+      value: completed.ceiling,
     } : undefined,
     confirmationOpen: view.visible && !blocked && confirmationKey === holdKey,
     onConfirmationChange: (open: boolean) => setConfirmationKey(open ? holdKey : null),

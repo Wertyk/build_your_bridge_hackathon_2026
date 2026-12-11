@@ -1144,6 +1144,7 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 "decision": {
                     "reason": "Quote exceeds the approved USDC ceiling",
                     "quoteUsdc": "1.3100001",
+                    "ceilingAfterApprovalUsdc": "1.3362002",
                     "quoteExpiresAt": quote.expires_at.isoformat().replace("+00:00", "Z"),
                     "ceilingUsdc": "1.2592593",
                     "fundedUsdc": "1.2592593",
@@ -1242,6 +1243,7 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert next_decision["approvals"] == []
                 assert next_decision["quoteUsdc"] == "1.3200001"
                 assert next_decision["ceilingUsdc"] == "1.3362002"
+                assert next_decision["ceilingAfterApprovalUsdc"] == "1.3464002"
                 assert next_decision["fundedUsdc"] == "1.2592593"
                 gateway.place_order.assert_not_called()
 

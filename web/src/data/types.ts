@@ -28,3 +28,7 @@ export type XdrTimeBounds = Schemas['XdrTimeBounds']
 export type Fx = Schemas['Fx']
 export type StatusSources = Schemas['StatusSources']
 export type Passport = Schemas['Passport']
+
+export type OperatorIdentity = Schemas['OperatorIdentity']
+export type PayoutSummary = Schemas['PayoutSummary']
+export type PassportSummary = Schemas['PassportSummary']

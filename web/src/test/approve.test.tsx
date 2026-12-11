@@ -16,6 +16,9 @@ const liveApi: CountersignApi = {
   ...fixturesApi,
   setOperatorToken: httpApi.setOperatorToken,
   hasOperatorToken: httpApi.hasOperatorToken,
+  getOperator: async () => ({ name: 'Treasurer' }),
+  listInvoices: async () => (await fixturesApi.listInvoices()).map((invoice) => invoice.id === 'match'
+    ? { ...invoice, status: 'open', batchId: null, payoutId: null } : invoice),
   async getMeta() {
     return { mode: 'live', network: 'testnet', recordedAt: null, recording: null }
   },
@@ -43,7 +46,7 @@ afterEach(() => {
 })
 
 describe('Batch approval at /app/', () => {
-  it('marks Batches as current only while batch approval is open', async () => {
+  it('keeps Inbox current while batch approval is open', async () => {
     const user = userEvent.setup()
     renderInbox(liveApi)
     const nav = screen.getByRole('navigation', { name: 'Main navigation' })
@@ -53,7 +56,7 @@ describe('Batch approval at /app/', () => {
     await user.click(await matchCheckbox())
     await user.click(openButton())
     const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
-    expect(active()).toHaveTextContent('Batches')
+    expect(active()).toHaveTextContent('Inbox')
 
     await user.click(dialog.getByRole('button', { name: 'Cancel' }))
     expect(active()).toHaveTextContent('Inbox')
@@ -101,9 +104,16 @@ describe('Batch approval at /app/', () => {
 
     expect(dialog.getByText('2:00')).toBeInTheDocument()
     expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '120')
+    expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuetext', '2:00 remaining')
+    expect(dialog.getByRole('progressbar')).toHaveAccessibleDescription('2:00 remaining')
     act(() => vi.advanceTimersByTime(1_000))
     expect(dialog.getByText('1:59')).toBeInTheDocument()
-    act(() => vi.advanceTimersByTime(119_000))
+    expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuetext', '1:59 remaining')
+    act(() => vi.advanceTimersByTime(59_000))
+    expect(dialog.getByText('60 seconds remaining for this quote.')).toHaveAttribute('role', 'status')
+    act(() => vi.advanceTimersByTime(30_000))
+    expect(dialog.getByText('30 seconds remaining for this quote.')).toHaveAttribute('role', 'status')
+    act(() => vi.advanceTimersByTime(30_000))
     expect(dialog.getByText(/Quote expired.*fresh quote is taken after the vault is funded/)).toBeInTheDocument()
     expect(dialog.queryByRole('alert')).toBeNull()
     expect(dialog.getByRole('button', { name: 'Approve' })).toBeEnabled()
@@ -121,8 +131,7 @@ describe('Batch approval at /app/', () => {
     expect(await dialog.findByRole('alert')).toHaveTextContent(
       'The quote is above the approved ceiling. The batch goes back for approval.',
     )
-    expect(dialog.getByText('100.0000000 USDC')).toBeInTheDocument()
-    expect(dialog.getByText('100.0000001 USDC')).toBeInTheDocument()
+    expect(dialog.getAllByText('100.00 USDC')).toHaveLength(2)
     expect(dialog.getByRole('button', { name: 'Approve' })).toBeDisabled()
     expect(approveBatch).toHaveBeenCalledOnce()
   })
@@ -158,14 +167,14 @@ describe('Batch approval at /app/', () => {
       approve.click()
     })
     expect(approveBatch).toHaveBeenCalledExactlyOnceWith(batch.id)
-    expect(dialog.getByRole('status')).toHaveTextContent('Recording approval')
+    expect(dialog.getByText('Recording approval…')).toHaveAttribute('role', 'status')
     expect(approve).toBeDisabled()
 
     await act(async () => finish({ ...batch, status: 'approved', approvals: [{ approver: 'Treasurer', at, source: 'countersign', kind: 'batch', ceilingUsdc: batch.ceilingUsdc }] }))
     expect(dialog.getByText('1 of 1')).toBeInTheDocument()
     expect(dialog.getByText('Treasurer')).toBeInTheDocument()
-    expect(dialog.getByText(/UTC/)).toHaveAttribute('datetime', at)
-    expect(dialog.getByRole('status')).toHaveTextContent('Batch approved')
+    expect(dialog.getByText(/Dec 2026.*UTC/)).toHaveAttribute('datetime', at)
+    expect(dialog.getByText('Batch approved')).toHaveAttribute('role', 'status')
   })
 
   it('shows a friendly approval error and lets the user retry the same batch', async () => {
@@ -194,7 +203,7 @@ describe('Batch approval at /app/', () => {
       const batch = await fixturesApi.getBatch('batch-match')
       const at = batch.quote!.expiresAt
       const multi = { ...batch, requiredApprovals: 2, invoiceIds: ['match', 'new_payee'] }
-      const listInvoices = async () => (await fixturesApi.listInvoices()).map((invoice) => (
+      const listInvoices = async () => (await liveApi.listInvoices()).map((invoice) => (
         invoice.id === 'new_payee' ? { ...invoice, vop: { ...invoice.vop, outcome } } : invoice
       ))
       const createBatch = vi.fn<CountersignApi['createBatch']>().mockResolvedValue(multi)
@@ -214,7 +223,7 @@ describe('Batch approval at /app/', () => {
       expect(dialog.getByText('INV-2026-0418')).toBeInTheDocument()
       await user.click(dialog.getByRole('button', { name: 'Approve' }))
       expect(await dialog.findByText('1 of 2')).toBeInTheDocument()
-      expect(dialog.getByRole('status')).toHaveTextContent('Waiting for another approver')
+      expect(dialog.getByText(/Waiting for another approver/)).toHaveAttribute('role', 'status')
       expect(approveBatch).toHaveBeenCalledOnce()
     },
   )
@@ -227,7 +236,7 @@ describe('Batch approval at /app/', () => {
       .mockResolvedValueOnce(batch)
     const dialog = await openBatch({ ...liveApi, createBatch })
 
-    expect(dialog.getByRole('status')).toHaveTextContent('Preparing batch')
+    expect(dialog.getByText('Preparing batch…').closest('[role=status]')).toBeInTheDocument()
     await act(async () => fail(new Error('raw response body')))
     expect(dialog.getByRole('alert')).toHaveTextContent('We could not create the batch.')
     await userEvent.click(dialog.getByRole('button', { name: 'Try again' }))

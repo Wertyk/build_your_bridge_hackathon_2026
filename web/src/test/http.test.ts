@@ -9,7 +9,7 @@ afterEach(() => {
 })
 
 describe('httpApi', () => {
-  it('sends the operator token only on writes and builds multipart invoice data', async () => {
+  it('adds the operator token to writes but leaves public reads unauthenticated and builds multipart invoice data', async () => {
     const fetchMock = vi.fn((_url: string, _options?: RequestInit) => Promise.resolve(Response.json({ id: 'record' })))
     vi.stubGlobal('fetch', fetchMock)
     httpApi.setOperatorToken('test-operator')
@@ -32,6 +32,21 @@ describe('httpApi', () => {
     expect(new Headers(requests[1][1]?.headers).has('Content-Type')).toBe(false)
     expect(sessionStorage.getItem('countersign.operator-token')).toBe('test-operator')
     expect(localStorage.length).toBe(0)
+  })
+
+  it('verifies a candidate through GET /api/operator without replacing an active token on 401', async () => {
+    httpApi.setOperatorToken('previous-test-operator')
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ name: 'Alice' }))
+      .mockResolvedValueOnce(Response.json({ detail: 'invalid' }, { status: 401 }))
+    vi.stubGlobal('fetch', request)
+    await expect(httpApi.getOperator()).resolves.toEqual({ name: 'Alice' })
+    await expect(httpApi.getOperator('rejected-test-operator')).rejects.toMatchObject({ status: 401 })
+    expect(request.mock.calls.map(([url, options]) => [url, options.method, options.headers.get('Authorization')])).toEqual([
+      ['/api/operator', undefined, 'Bearer previous-test-operator'],
+      ['/api/operator', undefined, 'Bearer rejected-test-operator'],
+    ])
+    expect(sessionStorage.getItem('countersign.operator-token')).toBe('previous-test-operator')
   })
 
   it('clears a rejected token and throws an ApiResponseError with status 401', async () => {
@@ -57,6 +72,8 @@ describe('httpApi', () => {
   it.each([
     ['/api/meta', () => httpApi.getMeta(), { mode: 'live', network: 'testnet', recordedAt: null, recording: null }],
     ['/api/batches', () => httpApi.listBatches(), []],
+    ['/api/passports', () => httpApi.listPassports(), []],
+    ['/api/payouts/p%2F1', () => httpApi.getPayout('p/1'), { id: 'p/1' }],
     ['/api/invoices', () => httpApi.listInvoices(), []],
     ['/api/invoices/inv%2F1', () => httpApi.getInvoice('inv/1'), { id: 'inv/1' }],
     ['/api/passports/p%201', () => httpApi.getPassport('p 1'), { id: 'p 1' }],

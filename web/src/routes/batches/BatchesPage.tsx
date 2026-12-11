@@ -1,5 +1,5 @@
 import { CircleAlert, Clock, FileText } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { AppShell } from '@/components/app-shell/AppShell'
 import { Alert, AlertTitle } from '@/components/ui/alert'
@@ -9,24 +9,32 @@ import { BatchPayoutAction } from '@/features/approve/BatchPayoutAction'
 import { ExistingBatchApproval } from '@/features/approve/ExistingBatchApproval'
 import { canStartBatchPayout } from '@/features/approve/hooks/useApproveBatch'
 import { BatchTable } from '@/features/batches/components/BatchTable'
+import { batchUrl } from '@/lib/records'
+import { usePageTitle } from '@/lib/usePageTitle'
 import { useBatches } from '@/features/batches/hooks/useBatches'
 import { useAppMode } from '@/features/demo/hooks/useAppMode'
 import { OperatorControls } from '@/features/operator/OperatorControls'
 
-export function BatchesPage({ paidOnly = false }: { paidOnly?: boolean }) {
+export function BatchesPage() {
   const [revision, setRevision] = useState(0)
-  return <BatchesView key={revision} paidOnly={paidOnly} refresh={() => setRevision((value) => value + 1)} />
+  return <BatchesView key={revision} refresh={() => setRevision((value) => value + 1)} />
 }
 
-function BatchesView({ paidOnly, refresh }: { paidOnly: boolean; refresh: () => void }) {
-  const batches = useBatches(paidOnly)
+function BatchesView({ refresh }: { refresh: () => void }) {
+  const batches = useBatches()
   const mode = useAppMode()
-  const title = paidOnly ? 'Passports' : 'Batches'
-  const canReview = !paidOnly && mode.status === 'ready'
+  const title = 'Batches'
+  usePageTitle(title)
+  useEffect(() => {
+    if (batches.status !== 'ready' || !window.location.hash.startsWith('#batch-')) return
+    const row = batches.rows.find(({ batch }) => batchUrl(batch.id) === window.location.pathname + window.location.hash)
+    if (row) document.getElementById(`batch-${row.batch.id}`)?.scrollIntoView?.({ block: 'center' })
+  }, [batches])
+  const canReview = mode.status === 'ready'
   const replay = mode.status === 'ready' && mode.meta.mode === 'replay'
 
   return (
-    <AppShell current={paidOnly ? 'passports' : 'batches'}>
+    <AppShell current="batches">
       <div className="px-4 pt-6 pb-8 md:px-6 md:pt-8">
         <header className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <h1 className="text-2xl leading-[1.15] font-bold tracking-[-0.02em] [font-stretch:var(--headline-stretch)]">{title}</h1>
@@ -41,7 +49,7 @@ function BatchesView({ paidOnly, refresh }: { paidOnly: boolean; refresh: () => 
         {batches.status === 'empty' && (
           <p role="status" className="flex items-center gap-2 border-y py-4 text-sm text-muted-foreground">
             <FileText aria-hidden className="size-4 shrink-0" />
-            {paidOnly ? 'No payment passports yet.' : 'No batches yet.'}
+            No batches yet.
           </p>
         )}
         {batches.status === 'error' && (
@@ -60,7 +68,12 @@ function BatchesView({ paidOnly, refresh }: { paidOnly: boolean; refresh: () => 
             renderReview={canReview ? ({ batch, approvalInvoices }) => {
               if (!replay && canStartBatchPayout(batch)) return <BatchPayoutAction batchId={batch.id} />
               if (replay || batch.status === 'awaiting_approval' || batch.status === 'approved') {
-                return <ExistingBatchApproval batch={batch} invoices={approvalInvoices} onBatchChanged={refresh} />
+                return <ExistingBatchApproval
+                  batch={batch}
+                  invoices={approvalInvoices}
+                  onBatchChanged={refresh}
+                  initiallyOpen={replay && batchUrl(batch.id) === window.location.pathname + window.location.hash}
+                />
               }
               return null
             } : undefined}

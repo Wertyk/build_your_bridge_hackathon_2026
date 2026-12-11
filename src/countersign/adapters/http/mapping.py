@@ -125,6 +125,7 @@ def map_payout_summary(context: PayoutContext) -> dto.PayoutSummary:
             quote_usdc=_money(review.quote.usdc_amount),
             quote_expires_at=review.quote.expires_at,
             ceiling_usdc=_money(transfer.approved_ceiling),
+            ceiling_after_approval_usdc=_money(payout.approval_ceiling(review.quote.usdc_amount)),
             funded_usdc=_money(review.funded_usdc),
             required_approvals=review.required_approvals,
             approvals=[

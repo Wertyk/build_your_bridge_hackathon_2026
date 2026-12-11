@@ -1,8 +1,10 @@
-import { CircleCheck, Copy, Download, ExternalLink, Printer, UserRound } from 'lucide-react'
+import { Copy, Download, Printer, UserRound } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { OutcomeBadge } from '@/components/outcome-badge'
-import { Badge } from '@/components/ui/badge'
+import { PaidConfirmation } from '@/components/paid-confirmation'
+import { TransactionLink } from '@/components/transaction-link'
+import { Details } from '@/components/ui/details'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 
@@ -12,15 +14,11 @@ const heading = 'mb-2 text-base font-semibold'
 const code = 'font-mono text-xs wrap-anywhere'
 const outlineButton = 'rounded-md border-input focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
 
-export function PassportHeading({ completed = false }: { completed?: boolean }) {
+export function PassportHeading({ view }: { view?: PassportView }) {
+  const title = view ? `${view.invoiceNumber} · ${view.supplier}` : 'Payment passport'
   return (
-    <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h1 className="text-2xl leading-[1.15] font-bold tracking-[-0.02em] [font-stretch:var(--headline-stretch)]">Payment passport</h1>
-      {completed && (
-        <Badge variant="outline" className="h-6 rounded-md border-success/35 bg-success/10 text-success">
-          <CircleCheck aria-hidden />Completed
-        </Badge>
-      )}
+    <header className="mb-3">
+      <h1 className="text-2xl leading-[1.15] font-bold tracking-[-0.02em] wrap-anywhere [font-stretch:var(--headline-stretch)]">{title}</h1>
     </header>
   )
 }
@@ -34,22 +32,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function Transaction({ value }: { value: PassportView['treasuryToVault'] }) {
-  return value.url ? (
-    <a
-      aria-label={value.hash}
-      title={value.hash}
-      href={value.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={`${code} inline-flex items-center gap-1.5 rounded-sm text-info underline decoration-info/40 underline-offset-4 hover:decoration-info focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 print:text-foreground print:no-underline`}
-    >
-      {value.shortHash}
-      <ExternalLink aria-hidden className="size-3 shrink-0 print:hidden" />
-    </a>
-  ) : <code className={code} title={value.hash}>{value.shortHash}</code>
-}
-
 export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
   view: PassportView
   copyMessage?: string
@@ -58,6 +40,7 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
 }) {
   return (
     <div className="space-y-4 text-sm print:space-y-3">
+      <PaidConfirmation fiat={view.fiat} supplier={view.supplier} time={view.paidTime} />
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
         <strong className="text-xl font-semibold">{view.fiat}</strong>
         <span className="font-medium text-muted-foreground">{view.usdc}</span>
@@ -71,7 +54,7 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
             <OutcomeBadge outcome={view.payee.outcome} />
           </div>
           <dl className="space-y-2">
-            <Field label="On the invoice">{view.payee.invoiceName}</Field>
+            <Field label="On the invoice">{view.payee.invoiceName || 'No name on the invoice'}</Field>
             <Field label="At the bank">{view.payee.bankName ?? '—'}</Field>
           </dl>
         </section>
@@ -100,8 +83,8 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
       <section className="break-inside-avoid">
         <h2 className={heading}>Stellar transactions</h2>
         <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-2 print:grid-cols-2">
-          <Field label="Treasury → vault"><Transaction value={view.treasuryToVault} /></Field>
-          <Field label="Vault → Gaian"><Transaction value={view.vaultToGaian} /></Field>
+          <Field label="Treasury → vault"><TransactionLink {...view.treasuryToVault} /></Field>
+          <Field label="Vault → Gaian"><TransactionLink {...view.vaultToGaian} /></Field>
           <Field label="Memo"><code className={code}>{view.memo ?? '—'}</code></Field>
           <Field label="Gaian order ID"><code className={code}>{view.orderId}</code></Field>
         </dl>
@@ -136,13 +119,12 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
 
       <Separator />
       <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-2 print:grid-cols-2">
-        <Field label="Invoice QR hash"><code className={code}>{view.invoiceHash}</code></Field>
+        <Field label="Invoice QR hash"><TransactionLink hash={view.invoiceHash} /></Field>
         <Field label="Payout ID"><code className={code}>{view.payoutId}</code></Field>
       </dl>
-      <details className="text-xs text-muted-foreground print:hidden">
-        <summary className="w-fit cursor-pointer rounded-sm font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Details</summary>
+      <Details className="text-xs text-muted-foreground print:hidden">
         <pre className="mt-2 overflow-auto rounded-md border bg-muted p-3 font-mono">{view.details}</pre>
-      </details>
+      </Details>
 
       <section className="break-inside-avoid border-y bg-muted px-3 py-3 print:bg-background print:px-0">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -151,7 +133,7 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
             <Copy aria-hidden />Copy reference
           </Button>
         </div>
-        <p className={code}><code>{view.referenceLine}</code></p>
+        <p className={`${code} max-w-[72ch]`}><code>{view.referenceLine}</code></p>
         {copyMessage && <p role="status" className="mt-2 text-xs text-muted-foreground print:hidden">{copyMessage}</p>}
       </section>
       <div className="flex flex-wrap gap-2 print:hidden">

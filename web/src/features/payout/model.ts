@@ -1,5 +1,6 @@
-import type { ApiMeta, GaianStatus, PayoutEvent, PayoutState, StellarStatus, XdrCheck } from '@/data/types'
-import { createStepTimeFormatter } from '@/lib/time'
+import type { ApiMeta, GaianStatus, PayoutEvent, PayoutState, StellarStatus, XdrCheck, Approval } from '@/data/types'
+import { stellarTransactionUrl } from '@/lib/records'
+import { formatUtcDateTime } from '@/lib/time'
 
 const stageLabels: Record<PayoutState, string> = {
   approved: 'Batch approved',
@@ -12,17 +13,21 @@ const stageLabels: Record<PayoutState, string> = {
   signed: 'Signed by the vault',
   submitted: 'Sent to Stellar',
   gaian_verified: 'Gaian verified the deposit',
-  completed: 'Paid to the bank account',
+  completed: 'Paid',
   remainder_returned: 'Unused USDC returned to the treasury',
   failed: 'Payout failed',
   expired: 'Payout expired',
   cancelled: 'Cancelled by an operator',
 }
 
-const plannedStages: PayoutState[] = [
+const plannedStages = [
   'withdrawal_requested', 'vault_funded', 'quoted', 'ordered', 'xdr_verified',
-  'signed', 'submitted', 'gaian_verified', 'completed', 'remainder_returned',
-]
+  'signed', 'submitted', 'stellar_confirmed', 'gaian_verified', 'completed', 'remainder_returned',
+] as const
+
+type PlannedStage = typeof plannedStages[number]
+type Requote = { at: string; label: string }
+type TerminalStep = { label: string; at: string; message?: string | null }
 
 const xdrCheckLabels = new Map([
   ['network', 'Network is the expected Stellar network'],
@@ -59,7 +64,7 @@ const gaianStatuses: Record<GaianStatus, Status> = {
   verified: { label: 'Deposit verified', tone: 'success' },
   queued: { label: 'Queued', tone: 'info' },
   processing: { label: 'Processing', tone: 'info' },
-  completed: { label: 'Completed', tone: 'success' },
+  completed: { label: 'Paid', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
   cancelled: { label: 'Cancelled', tone: 'danger' },
   expired: { label: 'Expired', tone: 'danger' },
@@ -72,41 +77,27 @@ export type TimelineStage = {
   label: string
   state: 'pending' | 'reached' | 'confirmed' | 'success' | 'failed' | 'warning'
   current?: boolean
+  pendingText?: string
   at?: string
   time?: string
-  transaction?: { href: string; hash: string; shortHash: string }
+  transaction?: { url: string; hash: string }
   orderId?: string | null
-  message?: string | null
-  previousStage?: string
+  requotes?: Requote[]
+  terminal?: TerminalStep
   checks?: (XdrCheck & { label: string })[]
 }
 
-const localTime = createStepTimeFormatter()
-
 function didFail(step: PayoutState | undefined) {
-  return step === 'failed' || step === 'expired'
+  return step === 'failed' || step === 'expired' || step === 'cancelled'
 }
 
-function isStellarConfirmation(event: PayoutEvent) {
-  return event.step === 'submitted' && event.stellarStatus === 'confirmed'
-}
-
-function stageLabel(event: PayoutEvent, wasCancelled = false) {
-  if (wasCancelled && event.step === 'remainder_returned') return 'All USDC returned to the treasury'
-  return isStellarConfirmation(event) ? 'Confirmed on Stellar' : stageLabels[event.step]
-}
-
-function stageState(event: PayoutEvent): TimelineStage['state'] {
-  if (didFail(event.step) || event.step === 'cancelled') return 'failed'
-  if (event.step === 'needs_reapproval') return 'warning'
-  if (isStellarConfirmation(event)) return 'confirmed'
-  if (event.step === 'completed' || event.step === 'remainder_returned') return 'success'
-  return 'reached'
+function stepKey(event: PayoutEvent) {
+  return event.step === 'submitted' && event.stellarStatus === 'confirmed' ? 'stellar_confirmed' : event.step
 }
 
 export function payoutEventKey(event: PayoutEvent) {
-  // The recording can send and confirm on Stellar at the same timestamp.
-  return `${isStellarConfirmation(event) ? 'stellar_confirmed' : event.step}:${event.at}`
+  // A submitted event and its Stellar confirmation can share a timestamp.
+  return `${stepKey(event)}:${event.at}:${event.message ?? ''}`
 }
 
 export function decisionView(events: readonly PayoutEvent[], mode: ApiMeta['mode'] | undefined, hasOperator: boolean) {
@@ -121,48 +112,116 @@ export function decisionView(events: readonly PayoutEvent[], mode: ApiMeta['mode
   return { visible: true, holdKey: payoutEventKey(last), reason: last.message, disabledReason } as const
 }
 
-export function presentTimeline(events: readonly PayoutEvent[]) {
-  const last = events.at(-1)
-  const cancellationIndex = events.findIndex(({ step }) => step === 'cancelled')
-  const wasCancelled = cancellationIndex !== -1
-  const statuses: SettlementStatuses | undefined = last && {
-    stellar: stellarStatuses[last.stellarStatus],
-    gaian: gaianStatuses[last.gaianStatus],
+export function requoteApprovalCount(event: PayoutEvent) {
+  const match = /^New price approved by (\d+) operators?$/.exec(event.message ?? '')
+  return match ? Number(match[1]) : 0
+}
+
+export function recordedRequoteSigners(events: readonly PayoutEvent[], approvals: readonly Approval[]) {
+  const votes = approvals.filter(({ kind }) => kind === 'reapproval')
+    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at))
+  let previousResolution = -Infinity
+  const signers: Record<string, string[]> = {}
+  for (const event of events) {
+    const count = requoteApprovalCount(event)
+    if (!count) continue
+    const resolution = Date.parse(event.at)
+    const names = votes
+      .filter(({ at }) => Date.parse(at) > previousResolution && Date.parse(at) <= resolution)
+      .slice(-count)
+      .map(({ approver }) => approver)
+    if (new Set(names).size === count) signers[payoutEventKey(event)] = names
+    previousResolution = resolution
   }
-  const stages = events.map<TimelineStage>((event, index) => {
-    const { step, at, txHash, orderId, message, xdrChecks } = event
-    const previous = events[index - 1]
+  return signers
+}
+
+export function hasCompletedPayout(events: readonly PayoutEvent[]) {
+  return !events.some(({ step }) => step === 'cancelled')
+    && events.some(({ step, gaianStatus }) => step === 'completed' || gaianStatus === 'completed')
+}
+
+export function presentTimeline(events: readonly PayoutEvent[], resolvedNames: Record<string, string[]> = {}, network?: string) {
+  const reached = new Map<string, PayoutEvent>()
+  const requotes: Requote[] = []
+  let holdKey: string | undefined
+  let terminal: PayoutEvent | undefined
+  let terminalStage: PlannedStage = 'withdrawal_requested'
+  let checkEvent: PayoutEvent | undefined
+  let orderId: string | null = null
+  let currentStage: PlannedStage = 'withdrawal_requested'
+  const last = events.at(-1)
+
+  for (const event of events) {
+    if (event.orderId) orderId = event.orderId
+    if (event.xdrChecks?.length) checkEvent = event
+
+    const resolved = requoteApprovalCount(event)
+    if (resolved) {
+      const names = holdKey && resolvedNames[holdKey]
+      const fallback = resolvedNames[payoutEventKey(event)]
+      const known = names || fallback
+      requotes.push({
+        at: event.at,
+        label: known?.length === resolved
+          ? `Re-quoted · approved by ${known.join(', ')}`
+          : `Re-quoted · ${event.message}`,
+      })
+      holdKey = undefined
+      currentStage = 'quoted'
+      continue
+    }
+
+    if (event.step === 'needs_reapproval') {
+      holdKey = payoutEventKey(event)
+      currentStage = 'quoted'
+    } else if (didFail(event.step)) {
+      terminal = event
+      terminalStage = event.xdrChecks?.length ? 'xdr_verified' : currentStage
+      currentStage = terminalStage
+    } else {
+      const key = stepKey(event)
+      if (key !== 'approved') {
+        reached.set(key, event)
+        currentStage = key as PlannedStage
+      }
+    }
+  }
+
+  const hasPassport = hasCompletedPayout(events)
+  const wasCancelled = terminal?.step === 'cancelled'
+  const stopped = Boolean(terminal || last?.step === 'needs_reapproval' || last?.step === 'remainder_returned')
+  const stages = plannedStages.map<TimelineStage>((id) => {
+    const event = reached.get(id)
+    const current = Boolean(last && id === currentStage)
+    const label = id === 'stellar_confirmed' ? 'Confirmed on Stellar'
+      : id === 'remainder_returned' && wasCancelled && event ? 'All USDC returned to the treasury'
+      : stageLabels[id]
+    const problem = id === terminalStage && terminal
+    const state = problem ? 'failed' : id === 'quoted' && holdKey ? 'warning'
+      : event || (id === 'quoted' && requotes.length > 0) ? id === 'completed' || id === 'remainder_returned' ? 'success'
+        : id === 'stellar_confirmed' ? 'confirmed' : 'reached'
+      : 'pending'
+    const at = event?.at
+    const hash = event?.txHash
     return {
-      id: payoutEventKey(event),
-      label: stageLabel(event, wasCancelled && index > cancellationIndex),
-      state: stageState(event),
-      current: index === events.length - 1,
-      at,
-      time: localTime.format(new Date(at)),
-      transaction: txHash ? {
-        href: `https://stellar.expert/explorer/testnet/tx/${encodeURIComponent(txHash)}`,
-        hash: txHash,
-        shortHash: `${txHash.slice(0, 8)}…${txHash.slice(-6)}`,
-      } : undefined,
-      orderId,
-      message: didFail(step) || step === 'cancelled' || (step === 'needs_reapproval' && index !== events.length - 1)
-        ? message
-        : undefined,
-      previousStage: didFail(step) && previous && !didFail(previous.step) ? stageLabel(previous) : undefined,
-      checks: xdrChecks?.map((check) => ({ ...check, label: xdrCheckLabels.get(check.name) ?? check.name })),
+      id, label, state, current, at, time: at && formatUtcDateTime(at, true),
+      pendingText: state === 'pending' ? terminal ? 'No event recorded' : 'Awaiting update' : undefined,
+      transaction: hash ? { hash, url: stellarTransactionUrl(hash, network) } : undefined,
+      orderId: id === 'ordered' ? orderId : null,
+      terminal: problem ? { label: stageLabels[problem.step], at: problem.at, message: problem.message } : undefined,
+      requotes: id === 'quoted' ? requotes : undefined,
+      checks: id === 'xdr_verified' ? checkEvent?.xdrChecks?.map((check) => ({
+        ...check, label: xdrCheckLabels.get(check.name) ?? check.name,
+      })) : undefined,
     }
   })
 
-  const hasPassport = !wasCancelled && events.some(({ step, gaianStatus }) =>
-    step === 'completed' || (step === 'remainder_returned' && gaianStatus === 'completed'),
-  )
-  const stopped = wasCancelled || didFail(last?.step) || last?.step === 'needs_reapproval' || last?.step === 'remainder_returned'
-  if (!stopped && !hasPassport) {
-    const lastPlannedIndex = Math.max(-1, ...events.map(({ step }) => plannedStages.indexOf(step)))
-    for (const step of plannedStages.slice(lastPlannedIndex + 1)) {
-      stages.push({ id: step, label: stageLabels[step], state: 'pending' })
-    }
+  return {
+    stages, hasPassport, stopped, outcome: wasCancelled ? cancelled : undefined,
+    statuses: {
+      stellar: stellarStatuses[last?.stellarStatus ?? 'none'],
+      gaian: gaianStatuses[last?.gaianStatus ?? 'none'],
+    },
   }
-
-  return { stages, statuses, hasPassport, stopped, outcome: wasCancelled ? cancelled : undefined }
 }

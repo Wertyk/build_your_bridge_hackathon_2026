@@ -1,5 +1,8 @@
 import { CircleAlert, Clock, FileText } from 'lucide-react'
 
+import { PayoutBreadcrumb } from '@/components/payout-breadcrumb'
+import { OperatorControls } from '@/features/operator/OperatorControls'
+import { usePageTitle } from '@/lib/usePageTitle'
 import { AppShell } from '@/components/app-shell/AppShell'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -9,12 +12,17 @@ import { usePassport } from '@/features/passport/hooks/usePassport'
 
 export function PassportPage({ payoutId }: { payoutId: string }) {
   const passport = usePassport(payoutId)
+  const view = passport.status === 'ready' ? passport.view : undefined
+  usePageTitle(view ? `Payment passport · ${view.invoiceNumber}` : 'Payment passport')
 
   return (
     <AppShell current="passports">
       <article className="w-full max-w-3xl px-4 pt-6 pb-8 md:px-6 md:pt-8 print:max-w-none print:p-0">
-        {/* The GET passport endpoint only returns a document for a completed payout. */}
-        <PassportHeading completed={passport.status === 'ready'} />
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2 print:hidden">
+          <PayoutBreadcrumb invoice={view?.invoiceNumber} />
+          <OperatorControls />
+        </div>
+        <PassportHeading view={view} />
         {passport.status === 'loading' && (
           <div role="status" className="space-y-3 border-y py-4 text-sm text-muted-foreground">
             <p className="flex items-center gap-2"><Clock aria-hidden className="size-4" />Loading payment passport…</p>

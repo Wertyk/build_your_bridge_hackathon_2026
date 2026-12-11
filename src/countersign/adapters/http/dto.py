@@ -194,6 +194,7 @@ class ReapprovalDetails(WireModel):
     quote_usdc: Money
     quote_expires_at: AwareDatetime
     ceiling_usdc: Money
+    ceiling_after_approval_usdc: Money
     funded_usdc: Money
     required_approvals: int
     approvals: list[DecisionVote]

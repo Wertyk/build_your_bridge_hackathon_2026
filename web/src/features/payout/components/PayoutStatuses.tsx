@@ -29,7 +29,7 @@ export function PayoutStatuses({ statuses }: { statuses: SettlementStatuses }) {
   return (
     <section aria-label="Settlement statuses">
       <Card className="gap-0 rounded-md border py-0 ring-0" aria-live="polite" aria-atomic="true">
-        <StatusRow service="Stellar" status={statuses.stellar} />
+        <StatusRow service="Stellar payment to Gaian" status={statuses.stellar} />
         <Separator />
         <StatusRow service="Gaian payout" status={statuses.gaian} />
       </Card>

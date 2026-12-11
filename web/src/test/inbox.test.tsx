@@ -66,7 +66,7 @@ describe('Inbox at /app/', () => {
     renderInbox()
 
     expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page')
+    expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('shows recorded amounts, check badges and approval requirements', async () => {
@@ -77,8 +77,8 @@ describe('Inbox at /app/', () => {
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(3)
     const expected = [
-      ['Tran Minh Quang', '2,450,000 VND', 'Match', '1 approval'],
-      ['Tran Minh Quang Design Studio', '1,180,000 VND', 'New payee', '2 approvals'],
+      ['Tran Minh Quang', '2,450,000 VND', 'Match', 'Paid 10 Dec'],
+      ['Tran Minh Quang Design Studio', '1,180,000 VND', 'New payee', 'Needs 2'],
       ['Saigon Precision Parts Co., Ltd', '3,920,000 VND', 'Details changed', 'Blocked'],
     ]
     for (const [index, [supplier, amount, outcome, approvals]] of expected.entries()) {
@@ -91,7 +91,7 @@ describe('Inbox at /app/', () => {
 
     expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeInTheDocument()
     expect(screen.getByText('The bank says this account belongs to TRAN MINH QUANG.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page')
+    expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: 'Batches' })).toHaveAttribute('href', '/app/batches')
     expect(screen.getByRole('link', { name: 'Passports' })).toHaveAttribute('href', '/app/passports')
   })
@@ -118,7 +118,7 @@ describe('Inbox at /app/', () => {
 
   it('shows loading skeletons while waiting for the list', () => {
     const listInvoices = vi.fn<CountersignApi['listInvoices']>(() => new Promise(() => {}))
-    const { container } = renderInbox({ ...fixturesApi, listInvoices })
+    const { container } = renderInbox({ ...fixturesApi, listInvoices, getMeta: async () => ({ ...(await fixturesApi.getMeta()), mode: 'live' }) })
 
     expect(screen.getByText('Loading invoices…')).toBeInTheDocument()
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0)
@@ -137,7 +137,7 @@ describe('Inbox at /app/', () => {
     const listInvoices = vi.fn<CountersignApi['listInvoices']>()
       .mockRejectedValueOnce(new Error('offline'))
       .mockImplementationOnce(fixturesApi.listInvoices)
-    renderInbox({ ...fixturesApi, listInvoices })
+    renderInbox({ ...fixturesApi, listInvoices, getMeta: async () => ({ ...(await fixturesApi.getMeta()), mode: 'live' }) })
 
     expect(await screen.findByRole('alert')).toHaveTextContent('could not load invoices')
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))

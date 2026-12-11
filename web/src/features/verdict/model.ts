@@ -1,4 +1,5 @@
 import type { DiffSegment, DuplicateWarning, InjectedText, Invoice, VopOutcome } from '@/data/types'
+import { invoiceIdentity } from '@/lib/invoice'
 import { formatMoney } from '@/lib/money'
 
 export interface AccountView {
@@ -9,6 +10,9 @@ export interface AccountView {
 export interface VerdictView {
   invoiceId: string
   invoiceNumber: string
+  accessibleName: string
+  bankNameSupplier: string | null
+  blockedGuidance: string | null
   outcome: VopOutcome
   blocked: boolean
   requiredApprovals: number
@@ -69,20 +73,24 @@ function sentenceFor(invoice: Invoice): string {
   }
 }
 
-export function toVerdictView(invoice: Invoice): VerdictView {
+export function toVerdictView(invoice: Invoice, fileName?: string): VerdictView {
   const marks = markNames(invoice)
   const vop = invoice.vop
   return {
     invoiceId: invoice.id,
-    invoiceNumber: invoice.invoiceNumber,
+    ...invoiceIdentity(invoice.invoiceNumber, invoice.supplierName, invoice.id, fileName),
+    bankNameSupplier: vop.bankNameSupplier,
+    blockedGuidance: vop.blocked
+      ? `Call ${invoice.supplierName.trim() || 'the supplier'} on the number you have on file. Countersign will not pay this QR.`
+      : null,
     outcome: vop.outcome,
     blocked: vop.blocked,
     requiredApprovals: vop.requiredApprovals,
     sentence: sentenceFor(invoice),
     invoiceName: vop.invoiceName,
     bankName: vop.bankName,
-    invoiceSegments: marks.invoice,
-    bankSegments: marks.bank,
+    invoiceSegments: vop.invoiceName.trim() ? marks.invoice : [],
+    bankSegments: vop.bankName?.trim() ? marks.bank : [],
     amount: formatMoney(invoice.amount, invoice.currency),
     qrAccount: { bankBin: invoice.qr.bankBin, account: invoice.qr.account },
     registeredAccounts: vop.registeredAccounts.map(({ bankBin, account }) => ({ bankBin, account })),

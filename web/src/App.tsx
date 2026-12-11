@@ -5,6 +5,7 @@ import { OperatorProvider } from "@/features/operator/OperatorProvider"
 import { BatchesPage } from "@/routes/batches/BatchesPage"
 import { InboxPage } from "@/routes/inbox/InboxPage"
 import { InvoicePage } from "@/routes/invoice/InvoicePage"
+import { PassportsPage } from '@/routes/passport/PassportsPage'
 import { PassportPage } from "@/routes/passport/PassportPage"
 import { PayoutPage } from "@/routes/payout/PayoutPage"
 import { PreviewPage } from "@/routes/preview/PreviewPage"
@@ -23,7 +24,7 @@ function appPage(path: string) {
     return <InboxPage />
   }
   if (path === "/app/batches") return <BatchesPage />
-  if (path === "/app/passports") return <BatchesPage paidOnly />
+  if (path === "/app/passports") return <PassportsPage />
 
   const passport = /^\/app\/passports\/([^/]+)$/.exec(path)
   if (passport) {

@@ -8,6 +8,9 @@ export const fixturesApi: CountersignApi = {
   hasOperatorToken() {
     return false
   },
+  async getOperator() {
+    throw new ApiResponseError(401, 'Replay has no signed-in operator.')
+  },
   async getMeta() {
     return fixtureData.meta
   },
@@ -58,6 +61,13 @@ export const fixturesApi: CountersignApi = {
     }
     handlers.onEnd?.()
     return () => {}
+  },
+  async getPayout(id) {
+    if (fixtureData.payoutSummary.id !== id) throw new ApiResponseError(404, 'Payout fixture was not found.')
+    return fixtureData.payoutSummary
+  },
+  async listPassports() {
+    return [...fixtureData.passportList]
   },
   async getPassport(id) {
     const entry = fixtureData.passports.get(id)

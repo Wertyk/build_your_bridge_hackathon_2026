@@ -42,29 +42,34 @@ export function UploadInvoice({ upload }: { upload: ReturnType<typeof useUploadI
             <div className="space-y-2">
               <Label htmlFor="invoice-file" className="text-xs">Invoice file</Label>
               <Input
+                ref={upload.fileInput}
                 id="invoice-file"
                 type="file"
                 accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
                 onChange={(event) => upload.setFile(event.currentTarget.files?.[0] ?? null)}
                 disabled={upload.pending}
-                className={`${field} h-auto py-1`}
+                hidden
               />
-              {upload.draft.file && (
-                <p className="text-xs wrap-anywhere text-muted-foreground">{upload.draft.file.name}</p>
-              )}
+              <div className="flex min-w-0 items-center gap-2">
+                <Button type="button" variant="outline" className="shrink-0 border-input" disabled={upload.pending} onClick={upload.chooseFile}>Choose file</Button>
+                {upload.fileSummary && <p className="truncate text-xs text-muted-foreground" title={upload.fileSummary}>{upload.fileSummary}</p>}
+              </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="invoice-supplier" className="text-xs">
-                Supplier name <span className="font-normal text-muted-foreground">(optional)</span>
+                Supplier name as printed on the invoice
               </Label>
               <Input
                 id="invoice-supplier"
+                required
+                aria-describedby="invoice-supplier-help"
                 value={upload.draft.supplierName}
                 onChange={(event) => upload.setSupplierName(event.currentTarget.value)}
                 disabled={upload.pending}
                 className={field}
               />
             </div>
+            <p id="invoice-supplier-help" className="text-xs text-muted-foreground">Compared with the name the bank returns</p>
             <div className="space-y-2">
               <Label htmlFor="invoice-number" className="text-xs">
                 Invoice number <span className="font-normal text-muted-foreground">(optional)</span>
@@ -96,7 +101,7 @@ export function UploadInvoice({ upload }: { upload: ReturnType<typeof useUploadI
               >
                 Cancel
               </DialogClose>
-              <Button type="submit" className={focus} disabled={!upload.draft.file || upload.pending}>
+              <Button type="submit" className={focus} disabled={!upload.canSubmit}>
                 Upload invoice
               </Button>
             </div>

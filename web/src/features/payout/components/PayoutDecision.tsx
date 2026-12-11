@@ -4,13 +4,15 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { ReviewAlertDialogContent } from '@/components/ui/review-dialog'
+import { QuoteCountdown } from '@/features/approve/components/QuoteCountdown'
+import { ceilingHelp } from '@/lib/approvals'
 import { Button } from '@/components/ui/button'
 
 import type { usePayoutDecision } from '../hooks/usePayoutDecision'
@@ -47,8 +49,9 @@ export function PayoutDecisionNotice({ feedback, ceiling }: Pick<Decision, 'feed
 }
 
 export function PayoutDecision({ decision }: { decision: Decision }) {
-  const { view, blocked, pendingAction, confirmationOpen, onConfirmationChange } = decision
+  const { view, blocked, approveBlocked, review, pendingAction, confirmationOpen, onConfirmationChange } = decision
   if (!view.visible) return null
+  const voteLabel = review && `New price · ${review.quote} · ceiling ${review.ceilingAfterApproval}`
 
   return (
     <section aria-labelledby="payout-decision-title" className="mt-4 space-y-3 border-y py-3">
@@ -56,7 +59,42 @@ export function PayoutDecision({ decision }: { decision: Decision }) {
         <CircleAlert aria-hidden className="size-4 shrink-0 text-warning" />
         Operator decision
       </h2>
-      {view.reason && <p className="text-sm break-words whitespace-pre-wrap text-warning">{view.reason}</p>}
+      {(review?.reason ?? view.reason) && <p className="text-sm wrap-anywhere whitespace-pre-wrap text-warning">{review?.reason ?? view.reason}</p>}
+      {review && (
+        <div className="space-y-2 text-sm tabular-nums">
+          {review.holderName && review.bankAtApproval && (
+            <dl className="grid gap-2 sm:grid-cols-2">
+              <div><dt className="text-xs text-muted-foreground">Bank name at approval</dt><dd className="wrap-anywhere">{review.bankAtApproval}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Bank name now</dt><dd className="wrap-anywhere">{review.holderName}</dd></div>
+            </dl>
+          )}
+          <p>New quote {review.quote}{review.fiat && ` for ${review.fiat}`}</p>
+          <p>Ceiling after approval {review.ceilingAfterApproval} <span className="text-muted-foreground">(quote + 2% margin)</span></p>
+          <p className="flex flex-wrap gap-x-2 gap-y-1">
+            <span>Approved ceiling {review.ceiling}</span>
+            <span className="font-medium whitespace-nowrap">{review.difference}</span>
+          </p>
+          <p className="text-xs text-muted-foreground">{ceilingHelp}</p>
+          {decision.showCountdown && <QuoteCountdown countdown={decision.countdown} expiredText="Quote expired. After approval, Countersign takes a fresh quote and checks it against the ceiling." />}
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <p className="font-medium">Approvals: {review.quorum}{review.votes.length > 0 && ' —'}</p>
+            {review.votes.length > 0 && (
+              <ul aria-label="Votes on the new price" className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {review.votes.map((vote) => <li key={vote.operator} title={voteLabel || undefined}>{vote.operator} <time dateTime={vote.at}>{vote.time}</time></li>)}
+                <li className="w-full font-medium">{voteLabel}</li>
+              </ul>
+            )}
+          </div>
+          {decision.countdown?.expired && <Button variant="outline" type="button" onClick={decision.retrySummary}>Refresh decision</Button>}
+        </div>
+      )}
+      {!review && (decision.summaryFailed ? (
+        <div className="space-y-2">
+          <p role="alert" className="flex items-center gap-2 text-sm text-danger"><CircleAlert aria-hidden className="size-4 shrink-0" />Could not load the current decision.</p>
+          <Button type="button" variant="outline" onClick={decision.retrySummary}>Refresh decision</Button>
+        </div>
+      ) : <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Clock aria-hidden className="size-4 shrink-0" />Loading the current decision…</p>)}
+      {decision.approvedByYou && <p role="status" className="flex items-start gap-2 text-sm"><CircleCheck aria-hidden className="size-4 shrink-0 text-success" />{decision.approvedByYou}</p>}
       {view.disabledReason && (
         <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <Lock aria-hidden className="mt-0.5 size-4 shrink-0" />
@@ -64,19 +102,19 @@ export function PayoutDecision({ decision }: { decision: Decision }) {
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" className={focus} disabled={blocked} onClick={decision.approve}>
+        <Button type="button" variant={approveBlocked ? 'outline' : 'default'} className={focus} disabled={approveBlocked} onClick={decision.approve}>
           {pendingAction === 'reapprove' && <Clock aria-hidden />}
-          {pendingAction === 'reapprove' ? 'Recording approval…' : 'Approve new price'}
+          {pendingAction === 'reapprove' ? 'Recording approval…' : review ? `Approve ${review.quote}` : 'Approve new price'}
         </Button>
         <AlertDialog open={confirmationOpen} onOpenChange={onConfirmationChange}>
           <AlertDialogTrigger
             disabled={blocked}
-            render={<Button type="button" variant="outline" className={`${focus} border-input text-danger hover:text-danger`} />}
+            render={<Button type="button" variant="ghost" className={`${focus} text-danger hover:text-danger`} />}
           >
             {pendingAction === 'cancel' ? <Clock aria-hidden /> : <CircleX aria-hidden />}
             {pendingAction === 'cancel' ? 'Cancelling payout…' : 'Cancel and return funds'}
           </AlertDialogTrigger>
-          <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-md border p-4 shadow-[0_8px_24px_-8px_color-mix(in_srgb,var(--foreground)_25%,transparent)] ring-0 motion-reduce:animate-none">
+          <ReviewAlertDialogContent>
             <AlertDialogHeader className="place-items-start text-left">
               <AlertDialogTitle className="text-lg/6 font-semibold">Cancel this payout?</AlertDialogTitle>
               <AlertDialogDescription className="text-pretty">
@@ -89,10 +127,10 @@ export function PayoutDecision({ decision }: { decision: Decision }) {
                 Cancel payout
               </AlertDialogAction>
             </AlertDialogFooter>
-          </AlertDialogContent>
+          </ReviewAlertDialogContent>
         </AlertDialog>
       </div>
-      <PayoutDecisionNotice feedback={decision.feedback} ceiling={decision.ceiling} />
+      <PayoutDecisionNotice feedback={decision.feedback} ceiling={review ? undefined : decision.ceiling} />
     </section>
   )
 }

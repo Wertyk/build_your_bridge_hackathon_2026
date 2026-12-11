@@ -32,3 +32,30 @@ export function formatRate(rate: string, currency: string): string {
   const [whole, fraction] = rate.split('.')
   return `${groupWhole(whole)}${fraction ? `.${fraction}` : ''} ${currency} per USDC`
 }
+
+/** Compare API decimal amounts without losing precision near the approved ceiling. */
+export function usdcUnits(amount: string): bigint {
+  const [whole, fraction = ''] = amount.split('.')
+  return BigInt(whole + fraction.padEnd(USDC_DECIMALS, '0'))
+}
+
+/** Show a non-negative API ceiling rounded to the nearest cent, preserving exact comparisons elsewhere. */
+export function formatUsdcCeiling(amount: string) {
+  const unitsPerCent = 10n ** BigInt(USDC_DECIMALS - 2)
+  const cents = (usdcUnits(amount) + unitsPerCent / 2n) / unitsPerCent
+  return formatMoney(`${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`, 'USDC')
+}
+
+export function formatUsdcDifference(quote: string, ceiling: string) {
+  const cap = usdcUnits(ceiling)
+  const difference = usdcUnits(quote) - cap
+  const sign = difference > 0n ? '+' : difference < 0n ? '-' : ''
+  const absolute = difference < 0n ? -difference : difference
+  const whole = absolute / 10_000_000n
+  const fraction = String(absolute % 10_000_000n).padStart(USDC_DECIMALS, '0')
+  const amount = sign + formatMoney(`${whole}.${fraction}`, 'USDC')
+  if (cap === 0n) return amount
+  const percent = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    .format(Number(absolute * 10_000n / cap) / 100)
+  return `${amount} (${sign}${percent}%)`
+}

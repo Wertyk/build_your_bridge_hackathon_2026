@@ -1,21 +1,23 @@
 import { CircleAlert, CircleCheck, Clock, FileText, Info, TriangleAlert, UserRound } from 'lucide-react'
 
 import { Alert, AlertTitle } from '@/components/ui/alert'
+import { OutcomeBadge } from '@/components/outcome-badge'
+import { ReviewDialogContent } from '@/components/ui/review-dialog'
+import { ceilingHelp } from '@/lib/approvals'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogClose,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DuplicateWarning } from '@/features/verdict/components/DuplicateWarning'
 
 import type { useApproveBatch } from '../hooks/useApproveBatch'
+import { QuoteCountdown } from './QuoteCountdown'
 import { StartPayoutButton, StartPayoutStatus } from './StartPayout'
 
 type Approval = ReturnType<typeof useApproveBatch>
@@ -39,7 +41,7 @@ function BatchLoading() {
   )
 }
 
-function BatchReview({ review, recorded }: { review: Review; recorded: boolean }) {
+function BatchReview({ review, recorded, quoteUsedAt }: { review: Review; recorded: boolean; quoteUsedAt: string | null }) {
   const { invoices, quote, signatures } = review
   return (
     <>
@@ -56,6 +58,11 @@ function BatchReview({ review, recorded }: { review: Review; recorded: boolean }
               </span>
               <span className="min-w-0 wrap-anywhere">{invoice.supplier}</span>
               <span className="max-w-36 text-right font-medium tabular-nums wrap-anywhere">{invoice.amount}</span>
+              <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <OutcomeBadge outcome={invoice.outcome} />
+                <span className="text-xs text-muted-foreground">{invoice.reviewReason}</span>
+              </div>
+              <p className="col-span-2 text-xs text-muted-foreground">At the bank · {invoice.bankName ?? 'No name returned'}</p>
               {invoice.duplicateWarning && (
                 <div className="col-span-2 mt-1">
                   <DuplicateWarning {...invoice.duplicateWarning} />
@@ -79,6 +86,7 @@ function BatchReview({ review, recorded }: { review: Review; recorded: boolean }
           <dt className="font-medium">Ceiling</dt>
           <dd className="max-w-52 text-right font-semibold tabular-nums wrap-anywhere">{review.ceiling}</dd>
         </dl>
+        <p className="text-xs text-muted-foreground">{ceilingHelp}</p>
         {signatures.length > 0 && (
           <ul aria-label="Recorded approvals" className="divide-y border-y">
             {signatures.map((signature) => (
@@ -88,6 +96,7 @@ function BatchReview({ review, recorded }: { review: Review; recorded: boolean }
                 <time dateTime={signature.at} className="ml-auto text-xs text-muted-foreground tabular-nums">
                   {signature.label}
                 </time>
+                <span className="w-full pl-6 text-xs text-muted-foreground">{signature.kind}</span>
               </li>
             ))}
           </ul>
@@ -95,35 +104,19 @@ function BatchReview({ review, recorded }: { review: Review; recorded: boolean }
       </section>
 
       <section aria-label="Indicative quote" className="space-y-2 rounded-md border bg-muted p-3">
-        <h3 className="font-semibold">Indicative quote</h3>
+        <h3 className="font-semibold">{recorded ? 'Recorded quote' : 'Indicative quote'}</h3>
         {quote ? (
           <>
             <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums wrap-anywhere">
               <strong className="font-semibold">{quote.usdc}</strong>
               <span className="text-muted-foreground">for <span>{quote.fiat}</span></span>
             </p>
-            {quote.countdown && !quote.countdown.expired ? (
-              <Progress
-                value={quote.countdown.value}
-                max={quote.countdown.max}
-                aria-label="Quote time remaining"
-                aria-valuetext={quote.countdown.label}
-                className="gap-1.5 [&_[data-slot=progress-indicator]]:bg-foreground [&_[data-slot=progress-indicator]]:motion-reduce:transition-none [&_[data-slot=progress-track]]:rounded-sm [&_[data-slot=progress-track]]:bg-border"
-              >
-                <span className="flex w-full items-center gap-2 text-xs text-muted-foreground">
-                  <Clock className="size-4" aria-hidden />
-                  Time remaining
-                  <span className="ml-auto font-medium text-foreground tabular-nums">{quote.countdown.label}</span>
-                </span>
-              </Progress>
-            ) : (
+            {recorded ? (
               <p className="flex items-start gap-2 text-xs text-muted-foreground">
-                <Clock className="size-4 shrink-0" aria-hidden />
-                {quote.countdown
-                  ? recorded ? 'Quote expired.' : 'Quote expired — a fresh quote is taken after the vault is funded.'
-                  : 'Quote expiry is unavailable.'}
+                <Clock aria-hidden className="size-4 shrink-0" />
+                Quote used for this payout{quoteUsedAt && `, ${quoteUsedAt}`}
               </p>
-            )}
+            ) : <QuoteCountdown countdown={quote.countdown} expiredText="Quote expired — a fresh quote is taken after the vault is funded." />}
           </>
         ) : (
           <p className="flex items-start gap-2 text-muted-foreground">
@@ -155,7 +148,7 @@ function BatchReview({ review, recorded }: { review: Review; recorded: boolean }
   )
 }
 
-export function BatchApproval({ approval }: { approval: Approval }) {
+export function BatchApproval({ approval, selectionLabel }: { approval: Approval; selectionLabel?: string }) {
   const { step, review } = approval
   const failed = step === 'create-error' || step === 'approve-error'
   const canRetry = failed && !approval.readOnly
@@ -171,15 +164,13 @@ export function BatchApproval({ approval }: { approval: Approval }) {
         </DialogTrigger>
       ) : (
         <div className="mb-3 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-          <DialogTrigger render={<Button className={dialogButton} />} disabled={!approval.canOpen}>
+          <span id="batch-selection" className="text-xs text-muted-foreground">{selectionLabel}</span>
+          <DialogTrigger aria-describedby="batch-selection" render={<Button variant={approval.open || approval.suspended || !approval.canOpen ? 'outline' : 'default'} className={dialogButton} />} disabled={!approval.canOpen}>
             Approve batch
           </DialogTrigger>
         </div>
       )}
-      <DialogContent
-        showCloseButton={false}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-md border p-4 shadow-[0_8px_24px_-8px_color-mix(in_srgb,var(--foreground)_25%,transparent)] ring-0 sm:max-w-[34rem] sm:p-6"
-      >
+      <ReviewDialogContent className="sm:max-w-[34rem]">
         <DialogHeader className="gap-1.5">
           <DialogTitle className="text-lg/6 font-semibold">
             {recordedReview ? 'Recorded batch approval' : 'Approve batch'}
@@ -195,12 +186,15 @@ export function BatchApproval({ approval }: { approval: Approval }) {
         </DialogHeader>
 
         {step === 'creating' && <BatchLoading />}
-        {review && <BatchReview review={review} recorded={recordedReview} />}
+        {review && <BatchReview review={review} recorded={recordedReview} quoteUsedAt={approval.quoteUsedAt} />}
 
-        {failed && (
+        {(failed || step === 'conflict') && (
           <Alert variant="destructive" className="rounded-md">
             <CircleAlert aria-hidden />
             <AlertTitle>{approval.error}</AlertTitle>
+            {approval.conflictLinks.map(({ href, label }) => (
+              <a key={href} href={href} className="col-start-2 text-info underline underline-offset-4">{label}</a>
+            ))}
           </Alert>
         )}
         {step === 'approving' && (
@@ -215,6 +209,8 @@ export function BatchApproval({ approval }: { approval: Approval }) {
             {review.approvalConfirmation}
           </p>
         )}
+        {approval.approvedByYou && <p className="flex items-start gap-2 text-sm"><CircleCheck aria-hidden className="size-4 shrink-0 text-success" />{approval.approvedByYou}</p>}
+        <p role="status" className="empty:hidden text-xs text-muted-foreground">{approval.switchNotice}</p>
         {payout && <StartPayoutStatus payout={payout} />}
 
         <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
@@ -225,20 +221,20 @@ export function BatchApproval({ approval }: { approval: Approval }) {
             {recordedReview || step === 'signed' ? 'Close' : 'Cancel'}
           </DialogClose>
           {approval.switchOperator && (
-            <Button type="button" variant="outline" className={`${dialogButton} border-input`} onClick={approval.switchOperator}>
+            <Button type="button" className={dialogButton} onClick={approval.switchOperator}>
               Switch operator
             </Button>
           )}
           {canRetry ? (
             <Button className={dialogButton} onClick={approval.retry}>Try again</Button>
           ) : showApprove && (
-            <Button className={dialogButton} onClick={approval.approve} disabled={!approval.canApprove}>
+            <Button variant={approval.canApprove ? 'default' : 'outline'} className={dialogButton} onClick={approval.approve} disabled={!approval.canApprove}>
               Approve
             </Button>
           )}
           {payout && <StartPayoutButton payout={payout} />}
         </div>
-      </DialogContent>
+      </ReviewDialogContent>
     </Dialog>
   )
 }

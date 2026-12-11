@@ -617,6 +617,8 @@ export interface components {
         ReapprovalDetails: {
             /** Approvals */
             approvals: components["schemas"]["DecisionVote"][];
+            /** Ceilingafterapprovalusdc */
+            ceilingAfterApprovalUsdc: string;
             /** Ceilingusdc */
             ceilingUsdc: string;
             /** Fundedusdc */

@@ -14,6 +14,9 @@ const liveApi = {
   getMeta: async () => ({ mode: 'live', network: 'testnet', recordedAt: null, recording: null } as const),
   setOperatorToken: httpApi.setOperatorToken,
   hasOperatorToken: httpApi.hasOperatorToken,
+  getOperator: async (token = sessionStorage.getItem(tokenKey)) => ({ name: token?.startsWith('second') ? 'Second approver' : 'First approver' }),
+  listInvoices: async () => (await fixturesApi.listInvoices()).map((invoice) => invoice.id === 'match'
+    ? { ...invoice, status: 'open' as const, batchId: null, payoutId: null } : invoice),
 }
 
 function renderAt(path: string, api: CountersignApi = liveApi) {
@@ -48,10 +51,12 @@ it('opens sign-in before creating a batch, resumes the action and switches opera
   const review = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
   expect(createBatch).toHaveBeenCalledExactlyOnceWith(['match'])
   await user.click(review.getByRole('button', { name: 'Cancel' }))
-  expect(screen.getByText('Signed in as operator')).toBeVisible()
+  expect(screen.getByText('Signed in as First approver')).toBeVisible()
 
   await user.click(screen.getByRole('button', { name: 'Switch operator' }))
   await signIn(user, 'second-test-operator')
+  expect(await screen.findByText('Second approver is signing now')).toHaveAttribute('role', 'status')
+  expect(screen.getByText('Signed in as Second approver')).toBeVisible()
   expect(sessionStorage.getItem(tokenKey)).toBe('second-test-operator')
   expect(localStorage.length).toBe(0)
   expect(window.location.href).not.toContain('test-operator')
@@ -71,7 +76,7 @@ it('prompts after a 401 and retries the same action with the replacement token',
 
   await user.click(await screen.findByRole('checkbox', { name: 'Include INV-2026-0412 in batch' }))
   await user.click(await screen.findByRole('button', { name: 'Approve batch' }))
-  expect(await screen.findByText(/Sign in again/)).toBeVisible()
+  expect(await screen.findByText('That token was not accepted.')).toBeVisible()
   expect(sessionStorage.getItem(tokenKey)).toBeNull()
   await signIn(user, 'valid-test-operator')
   expect(await screen.findByRole('dialog', { name: 'Approve batch' })).toBeVisible()
@@ -92,6 +97,7 @@ it('keeps one payout key through a double click, a network failure and a fresh r
   const first = renderAt('/app/batches', api)
 
   const start = await screen.findByRole('button', { name: 'Start payout' })
+  await screen.findByText('Signed in as First approver')
   act(() => {
     start.click()
     start.click()
@@ -147,6 +153,9 @@ it('resumes an awaiting batch and starts payout from its dialog after a second o
   await user.click(await review().findByRole('button', { name: 'Approve' }))
   expect(await review().findByText('1 of 2')).toBeVisible()
   expect(review().queryByRole('button', { name: 'Start payout' })).not.toBeInTheDocument()
+  expect(review().getByRole('button', { name: 'Approve' })).toBeDisabled()
+  expect(review().getByText(/You approved at 18:31 UTC/)).toBeVisible()
+  expect(review().getByRole('button', { name: 'Switch operator' })).toHaveClass('bg-primary')
 
   await user.click(review().getByRole('button', { name: 'Switch operator' }))
   await signIn(user, 'second-test-operator')
@@ -176,7 +185,13 @@ it('uploads an invoice from an empty inbox, reports API detail and selects the r
   const dialog = within(await screen.findByRole('dialog', { name: 'Upload invoice' }))
   const file = new File(['mock document'], 'invoice.pdf', { type: 'application/pdf' })
   await user.upload(dialog.getByLabelText('Invoice file'), file)
-  await user.type(dialog.getByLabelText(/Supplier name/), invoice.supplierName)
+  expect(dialog.getByRole('button', { name: 'Choose file' })).toBeVisible()
+  expect(dialog.getByText(/invoice.pdf · .* KB/)).toBeVisible()
+  const supplier = dialog.getByLabelText('Supplier name as printed on the invoice')
+  expect(supplier).toBeRequired()
+  expect(supplier).toHaveAccessibleDescription('Compared with the name the bank returns')
+  expect(dialog.getByRole('button', { name: 'Upload invoice' })).toBeDisabled()
+  await user.type(supplier, invoice.supplierName)
   await user.type(dialog.getByLabelText(/Invoice number/), invoice.invoiceNumber)
   await user.click(dialog.getByRole('button', { name: 'Upload invoice' }))
   expect(await dialog.findByRole('alert')).toHaveTextContent('No VietQR found in the invoice')
@@ -218,4 +233,26 @@ it('shows a possible duplicate and the same earlier invoice in the verdict and a
   const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
   expect(await dialog.findByRole('link', { name: 'Earlier invoice' })).toHaveAttribute('href', '/app/invoices/match')
   expect(dialog.getByText(duplicate.duplicateWarning.reason)).toBeVisible()
+})
+
+it('keeps a pending upload after a rejected token and resumes it with the verified operator', async () => {
+  const user = userEvent.setup()
+  const file = new File(['mock document'], 'draft.pdf', { type: 'application/pdf' })
+  const invoice = await fixturesApi.getInvoice('new_payee')
+  const uploadInvoice = vi.fn<CountersignApi['uploadInvoice']>()
+    .mockRejectedValueOnce(new ApiResponseError(401, 'Invalid operator'))
+    .mockResolvedValueOnce(invoice)
+  sessionStorage.setItem(tokenKey, 'expired-test-operator')
+  renderAt('/app/', { ...liveApi, uploadInvoice })
+  await screen.findByText('Signed in as First approver')
+  await user.click(screen.getByRole('button', { name: 'Upload invoice' }))
+  const upload = within(await screen.findByRole('dialog', { name: 'Upload invoice' }))
+  await user.upload(upload.getByLabelText('Invoice file'), file)
+  await user.type(upload.getByLabelText('Supplier name as printed on the invoice'), invoice.supplierName)
+  await user.click(upload.getByRole('button', { name: 'Upload invoice' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('That token was not accepted. Your upload will continue after sign-in.')
+  await signIn(user, 'second-test-operator')
+  expect(await screen.findByText('Invoice uploaded.')).toBeVisible()
+  expect(uploadInvoice).toHaveBeenCalledTimes(2)
+  expect(uploadInvoice.mock.calls[0]).toEqual(uploadInvoice.mock.calls[1])
 })

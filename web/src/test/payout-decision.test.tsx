@@ -6,9 +6,9 @@ import App from '@/App'
 import { ApiResponseError, type CountersignApi } from '@/data/api'
 import { fixturesApi } from '@/data/fixtures'
 import { httpApi } from '@/data/http'
-import type { PayoutDecision, PayoutEvent } from '@/data/types'
+import type { PayoutDecision, PayoutEvent, PayoutSummary } from '@/data/types'
 import { ApiContext } from '@/data/useApi'
-import { decisionView, presentTimeline } from '@/features/payout/model'
+import { decisionView, payoutEventKey, presentTimeline } from '@/features/payout/model'
 
 const hold: PayoutEvent = {
   payoutId: 'payout',
@@ -32,6 +32,19 @@ function renderHold({ mode = 'live', signedIn = true, ...overrides }: Partial<Co
   signedIn?: boolean
 } = {}) {
   window.history.replaceState(null, '', '/app/payouts/payout')
+  let name = 'Alice'
+  const summary: PayoutSummary = {
+    id: hold.payoutId, invoiceId: 'new_payee', invoiceNumber: 'INV-2026-0418', supplierName: 'Tran Minh Quang Design Studio',
+    fiatAmount: '1180000.0000000', fiatCurrency: 'VND', approvedCeilingUsdc: '1000.0000000',
+    state: 'needs_reapproval', paidAt: null, outcome: null,
+    decision: {
+      reason: hold.message!, holderName: 'PHẠM THỊ HẰNG', quoteUsdc: '1234.5600001',
+      ceilingUsdc: '1000.0000000', ceilingAfterApprovalUsdc: '1259.2512002', fundedUsdc: '1500.0000000', quoteExpiresAt: new Date(Date.now() + 100_000).toISOString(),
+      requiredApprovals: 2, approvals: [],
+    },
+  }
+  const getPayout = vi.fn(async () => summary)
+  const submit = overrides.reapprovePayout
   const subscribePayout = vi.fn<CountersignApi['subscribePayout']>().mockImplementation((_id, onEvent, handlers) => {
     onEvent(hold)
     handlers?.onEnd?.()
@@ -42,13 +55,26 @@ function renderHold({ mode = 'live', signedIn = true, ...overrides }: Partial<Co
       ...fixturesApi,
       getMeta: async () => ({ mode, network: 'testnet', recordedAt: null, recording: null }),
       hasOperatorToken: () => signedIn,
+      getOperator: async (token) => {
+        if (token) name = 'Bob'
+        return { name }
+      },
+      setOperatorToken: () => {},
+      getPayout,
       subscribePayout,
       ...overrides,
+      reapprovePayout: submit && (async (id) => {
+        const result = await submit(id)
+        if (summary.decision && result.state === 'needs_reapproval') {
+          summary.decision = { ...summary.decision, approvals: [{ operator: name, at: hold.at }] }
+        }
+        return result
+      }) || fixturesApi.reapprovePayout,
     }}>
       <App />
     </ApiContext.Provider>,
   )
-  return subscribePayout
+  return { subscribe: subscribePayout, getPayout }
 }
 
 it('derives decision access and the exact message from the last event', () => {
@@ -62,15 +88,28 @@ it('derives decision access and the exact message from the last event', () => {
   expect(decisionView([hold, cancelled], 'live', true)).toMatchObject({ visible: false })
 })
 
-it('models cancellation as a stop and the return as the full vault balance', () => {
-  expect(presentTimeline([hold, cancelled]).stages.map(({ label }) => label)).toEqual([
-    'Waiting for an operator decision', 'Cancelled by an operator',
-  ])
-  expect(presentTimeline([hold, cancelled, returned])).toMatchObject({
-    outcome: { label: 'Payout cancelled', tone: 'danger' },
-    hasPassport: false,
-    stages: [expect.anything(), expect.anything(), { label: 'All USDC returned to the treasury' }],
+it('collapses a named re-approval to a checked substep without duplicating funding or quote stages', () => {
+  const resolved = { ...hold, step: 'vault_funded' as const, at: cancelled.at, message: 'New price approved by 2 operators' }
+  const funded = { ...resolved, step: 'vault_funded' as const, at: '2026-12-10T18:31:00Z', message: null }
+  const firstQuote = { ...funded, step: 'quoted' as const }
+  const secondQuote = { ...firstQuote, at: returned.at }
+  const timeline = presentTimeline([funded, firstQuote, hold, resolved, secondQuote], {
+    [payoutEventKey(hold)]: ['Alice', 'Bob'],
   })
+  expect(timeline.stages.filter(({ id }) => id === 'vault_funded')).toHaveLength(1)
+  expect(timeline.stages.filter(({ id }) => id === 'quoted')).toMatchObject([
+    { state: 'reached', requotes: [{ label: 'Re-quoted · approved by Alice, Bob' }] },
+  ])
+})
+
+it('models cancellation as a stop and the return as the full vault balance', () => {
+  const pending = presentTimeline([hold])
+  const finished = presentTimeline([hold, cancelled, returned])
+  expect(finished.stages.map(({ id }) => id)).toEqual(pending.stages.map(({ id }) => id))
+  expect(finished.stages.find(({ id }) => id === 'quoted')?.terminal?.label).toBe('Cancelled by an operator')
+  expect(finished.stages.at(-1)?.label).toBe('All USDC returned to the treasury')
+  expect(finished.outcome?.label).toBe('Payout cancelled')
+  expect(finished.hasPassport).toBe(false)
 })
 
 it.each([
@@ -81,52 +120,59 @@ it.each([
   renderHold({ mode, signedIn, reapprovePayout })
   expect(await screen.findByText(explanation)).toBeVisible()
   expect(screen.getByText(hold.message!)).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Approve new price' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Cancel and return funds' })).toBeDisabled()
   expect(reapprovePayout).not.toHaveBeenCalled()
 })
 
 it.each([
-  ['needs_reapproval', 'One approval recorded. Waiting for another operator.'],
-  ['vault_funded', 'Approved. The payout continues with a new quote.'],
-] as const)('handles a reapproval response in %s and reopens the timeline', async (state, feedback) => {
+  ['needs_reapproval'],
+  ['vault_funded'],
+] as const)('handles a reapproval response in %s and reopens the timeline', async (state) => {
   const reapprovePayout = vi.fn().mockResolvedValue(response(state))
   const setOperatorToken = vi.fn()
-  const subscribe = renderHold({ reapprovePayout, setOperatorToken })
+  const { subscribe, getPayout } = renderHold({ reapprovePayout, setOperatorToken })
   const user = userEvent.setup()
   if (state === 'vault_funded') {
     subscribe.mockImplementationOnce((_id, onEvent) => {
       onEvent(hold)
-      onEvent({ ...hold, step: 'vault_funded', at: cancelled.at, message: null })
+      onEvent({ ...hold, step: 'vault_funded', at: cancelled.at, message: 'New price approved by 2 operators' })
       return () => {}
     })
   }
-  await user.click(await screen.findByRole('button', { name: 'Approve new price' }))
+  const approve = await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' })
+  await screen.findByText('Signed in as Alice')
+  await user.click(approve)
   if (state === 'vault_funded') {
-    expect(await screen.findByRole('heading', { name: 'Payout vault funded' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Approve new price' })).not.toBeInTheDocument()
+    expect(await screen.findByText(/Re-quoted · New price approved by 2 operators/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Approve 1,234.56 USDC' })).not.toBeInTheDocument()
+    expect(await screen.findByText('Approved. The payout continues with a new quote.')).toBeVisible()
   }
-  expect(await screen.findByText(feedback)).toBeVisible()
   if (state === 'needs_reapproval') {
+    expect(await screen.findByText('You approved at 18:32 UTC. The next approval must come from another operator.')).toHaveAttribute('role', 'status')
+    expect(screen.queryByText('One approval recorded. Waiting for another operator.')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Switch operator' })).toHaveClass('bg-primary')
     await user.click(screen.getByRole('button', { name: 'Switch operator' }))
     const signIn = within(await screen.findByRole('dialog', { name: 'Operator sign-in' }))
     await user.type(signIn.getByLabelText('Operator token'), 'second-test-operator')
     await user.click(signIn.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText('Bob is signing now')).toHaveAttribute('role', 'status')
     expect(setOperatorToken).toHaveBeenCalledExactlyOnceWith('second-test-operator')
-    expect(screen.getByText(feedback)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Approve new price' })).toBeEnabled()
+    expect(screen.getByText('Bob is signing now')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeEnabled()
   }
-  expect(screen.getByText('1,234.5600001 USDC')).toBeVisible()
+  if (state === 'vault_funded') expect(screen.getByText('1,234.56 USDC')).toBeVisible()
   expect(reapprovePayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId)
   expect(subscribe).toHaveBeenCalledTimes(2)
-  expect(screen.getAllByText('Waiting for an operator decision')).toHaveLength(1)
+  expect(getPayout.mock.calls.length).toBeGreaterThan(1)
 })
 
 it('keeps the approved ceiling and accepts a decision when the new quote is immediately held', async () => {
   const reason = 'Quote exceeds the funded USDC amount'
   const newHold = { ...hold, at: '2026-12-10T18:35:00Z', message: reason }
   const reapprovePayout = vi.fn().mockResolvedValue(response('vault_funded'))
-  const subscribe = renderHold({ reapprovePayout })
+  const { subscribe } = renderHold({ reapprovePayout })
   subscribe.mockImplementationOnce((_id, onEvent, handlers) => {
     onEvent({ ...hold, step: 'vault_funded', at: cancelled.at, message: null })
     onEvent(newHold)
@@ -134,23 +180,22 @@ it('keeps the approved ceiling and accepts a decision when the new quote is imme
     return () => {}
   })
 
-  const approve = await screen.findByRole('button', { name: 'Approve new price' })
+  await screen.findByText('Signed in as Alice')
+  const approve = await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' })
   act(() => {
     approve.click()
     approve.click()
   })
   expect(reapprovePayout).toHaveBeenCalledOnce()
-  expect(await screen.findByText(reason)).toBeVisible()
-  expect(screen.getByText('Approved. The payout continues with a new quote.')).toBeVisible()
-  expect(screen.getByText('1,234.5600001 USDC')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Approve new price' })).toBeEnabled()
+  expect(await screen.findByText('Approved. The payout continues with a new quote.')).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeEnabled()
 })
 
 it('requires confirmation, ignores repeated actions while pending and shows the returned funds from SSE', async () => {
   let resolve!: (decision: PayoutDecision) => void
   const cancelPayout = vi.fn(() => new Promise<PayoutDecision>((done) => { resolve = done }))
   const reapprovePayout = vi.fn()
-  const subscribe = renderHold({ cancelPayout, reapprovePayout })
+  const { subscribe } = renderHold({ cancelPayout, reapprovePayout })
   subscribe.mockImplementationOnce((_id, onEvent, handlers) => {
     onEvent(hold)
     onEvent(cancelled)
@@ -161,6 +206,7 @@ it('requires confirmation, ignores repeated actions while pending and shows the 
 
   const user = userEvent.setup()
   const trigger = await screen.findByRole('button', { name: 'Cancel and return funds' })
+  await screen.findByText('Signed in as Alice')
   await user.click(trigger)
   const dialog = within(screen.getByRole('alertdialog', { name: 'Cancel this payout?' }))
   expect(dialog.getByText('All USDC in the payout vault goes back to the treasury. This cannot be undone.')).toBeVisible()
@@ -171,7 +217,7 @@ it('requires confirmation, ignores repeated actions while pending and shows the 
   await user.dblClick(confirmation.getByRole('button', { name: 'Cancel payout' }))
   expect(cancelPayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId)
   expect(screen.getByRole('button', { name: 'Cancelling payout…' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Approve new price' }))
+  await user.click(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' }))
   expect(reapprovePayout).not.toHaveBeenCalled()
   await act(async () => resolve(response('cancelled')))
   expect(await screen.findByText('Cancellation recorded.')).toBeVisible()
@@ -187,12 +233,12 @@ it('opens operator sign-in on a 401 and allows the action to retry after sign-in
     .mockResolvedValueOnce(response('needs_reapproval'))
   renderHold({ reapprovePayout, setOperatorToken: vi.fn() })
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Approve new price' }))
+  await user.click(await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' }))
   const signIn = within(await screen.findByRole('dialog', { name: 'Operator sign-in' }))
-  expect(signIn.getByRole('alert')).toHaveTextContent('Sign in again with a valid operator token.')
+  expect(signIn.getByRole('alert')).toHaveTextContent('That token was not accepted.')
   await user.type(signIn.getByLabelText('Operator token'), 'replacement-test-operator')
   await user.click(signIn.getByRole('button', { name: 'Sign in' }))
-  expect(await screen.findByText('One approval recorded. Waiting for another operator.')).toBeVisible()
+  expect(await screen.findByText('You approved at 18:32 UTC. The next approval must come from another operator.')).toBeVisible()
   expect(reapprovePayout).toHaveBeenCalledTimes(2)
 })
 
@@ -201,10 +247,10 @@ it.each([
   [503, 'Payout services are not configured on this server.', 1],
   [404, 'Payout not found', 1],
 ] as const)('reports a %s decision error', async (status, message, subscriptions) => {
-  const subscribe = renderHold({
+  const { subscribe } = renderHold({
     reapprovePayout: vi.fn().mockRejectedValue(new ApiResponseError(status, 'Payout not found')),
   })
-  await userEvent.click(await screen.findByRole('button', { name: 'Approve new price' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' }))
   expect(await screen.findByText(message)).toHaveAttribute('role', 'alert')
   expect(subscribe).toHaveBeenCalledTimes(subscriptions)
 })

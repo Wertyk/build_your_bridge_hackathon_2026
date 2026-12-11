@@ -52,7 +52,7 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   expect(dialog.getByText(recordedPassport.approvals[0].approver)).toBeVisible()
   expect(dialog.getByText('10 Dec 2026, 18:31 UTC')).toHaveAttribute('datetime', recordedPassport.approvals[0].at)
   expect(dialog.getByText('1 of 1')).toBeVisible()
-  expect(dialog.getByText(/Quote expired/)).toBeVisible()
+  expect(dialog.getByText('Quote used for this payout, 18:32 UTC')).toBeVisible()
   expect(dialog.queryByRole('button', { name: /^Approve$/ })).not.toBeInTheDocument()
   expect(dialog.queryByRole('button', { name: 'Start payout' })).not.toBeInTheDocument()
   expect(dialog.getByText('Read-only replay — approvals need an operator in live mode.')).toBeVisible()
@@ -60,11 +60,16 @@ it('lets a judge review the five recorded steps without sending a monetary reque
 
   const timeline = renderAt(timelinePath, api)
   expect(await screen.findByText('Recorded payout · read-only')).toBeVisible()
+  expect(await screen.findByText("2,450,000 VND reached Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
+  expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang · 2,450,000 VND · 95.84 USDC')).toBeVisible()
+  expect(document.title).toBe('Payout · INV-2026-0412 · Countersign')
   expect(screen.getByRole('link', { name: 'Open payment passport' })).toHaveAttribute('href', passportPath)
   timeline.unmount()
 
   renderAt(passportPath, api)
-  expect(await screen.findByRole('heading', { name: 'Payment passport' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'INV-2026-0412 · Tran Minh Quang', level: 1 })).toBeVisible()
+  expect(screen.getByText("2,450,000 VND reached Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
+  expect(document.title).toBe('Payment passport · INV-2026-0412 · Countersign')
   expect(await screen.findByText('No Reflector price for VND')).toBeVisible()
   expect(createBatch).not.toHaveBeenCalled()
   expect(approveBatch).not.toHaveBeenCalled()
@@ -80,6 +85,21 @@ it('uses meta to omit both replay labels in live mode with the same recorded eve
   expect(getMeta).toHaveBeenCalledOnce()
   expect(screen.queryByText(replayNotice)).not.toBeInTheDocument()
   expect(screen.queryByText('Recorded payout · read-only')).not.toBeInTheDocument()
+})
+
+it.each([
+  ['with the paid amount from the index', fixturesApi.listPassports, '95.84 USDC'],
+  ['with a labeled ceiling when the index has no matching record', async () => [], 'ceiling 100.00 USDC'],
+] as const)('shows a completed payout subtitle %s', async (_title, listPassports, amount) => {
+  const getPassport = vi.fn(fixturesApi.getPassport)
+  renderAt(timelinePath, {
+    ...fixturesApi,
+    listPassports,
+    getPassport,
+    getMeta: async () => ({ ...(await fixturesApi.getMeta()), mode: 'live' }),
+  })
+  expect(await screen.findByText(`INV-2026-0412 · Tran Minh Quang · 2,450,000 VND · ${amount}`)).toBeVisible()
+  expect(getPassport).not.toHaveBeenCalled()
 })
 
 it('keeps approval disabled when meta fails and lets the visitor retry', async () => {
@@ -98,20 +118,22 @@ it('keeps approval disabled when meta fails and lets the visitor retry', async (
   expect(approve).toBeDisabled()
 })
 
-it('lists paid passports and handles empty and retryable batch results', async () => {
-  const listBatches = vi.fn<CountersignApi['listBatches']>()
+it('lists paid passports and handles empty and retryable API results', async () => {
+  const listPassports = vi.fn<CountersignApi['listPassports']>()
     .mockRejectedValueOnce(new Error('offline'))
-    .mockImplementationOnce(fixturesApi.listBatches)
-  const index = renderAt('/app/passports', { ...fixturesApi, listBatches })
+    .mockImplementationOnce(fixturesApi.listPassports)
+  const index = renderAt('/app/passports', { ...fixturesApi, listPassports, getMeta: async () => ({ ...(await fixturesApi.getMeta()), mode: 'live' }) })
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load passports.')
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-  expect(await screen.findByRole('link', { name: 'Passport' })).toHaveAttribute('href', passportPath)
+  expect(await screen.findByRole('link', { name: 'INV-2026-0412' })).toHaveAttribute('href', passportPath)
   expect(screen.getByRole('link', { name: 'Passports' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('columnheader', { name: 'Date paid' })).toHaveClass('text-xs', 'text-muted-foreground')
+  expect(screen.getByRole('columnheader', { name: 'USDC' })).toHaveClass('text-xs', 'text-muted-foreground', 'text-right')
   index.unmount()
 
-  renderAt('/app/passports', { ...fixturesApi, listBatches: async () => [await fixturesApi.getBatch('batch-match')] })
+  renderAt('/app/passports', { ...fixturesApi, listPassports: async () => [] })
   expect(await screen.findByText('No payment passports yet.')).toBeVisible()
-  expect(screen.queryByRole('link', { name: 'Passport' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'INV-2026-0412' })).not.toBeInTheDocument()
 })
 
 it('shows approval sources in chronological order across time zones', async () => {
@@ -122,6 +144,7 @@ it('shows approval sources in chronological order across time zones', async () =
       ...passport,
       approvals: [
         { approver: 'Second signer', at: '2026-12-10T11:00:00-03:00', source: 'fystack', kind: 'custody', ceilingUsdc: null },
+        { approver: 'Price approver', at: '2026-12-10T18:31:45Z', source: 'countersign', kind: 'reapproval', ceilingUsdc: '1.3362002' },
         { approver: 'First signer', at: '2026-12-10T18:00:00+05:00', source: 'countersign', kind: 'batch', ceilingUsdc: passport.usdcAmount },
       ],
     }),
@@ -130,9 +153,10 @@ it('shows approval sources in chronological order across time zones', async () =
   const heading = await screen.findByRole('heading', { name: 'Approvals' })
   const approvals = within(heading.parentElement!).getAllByRole('listitem')
   expect(approvals[0]).toHaveTextContent('First signer')
-  expect(approvals[0]).toHaveTextContent('Approved in Countersign')
+  expect(approvals[0]).toHaveTextContent('Batch · ceiling 95.84 USDC')
   expect(approvals[1]).toHaveTextContent('Second signer')
-  expect(approvals[1]).toHaveTextContent('Approved in Fystack')
+  expect(approvals[1]).toHaveTextContent('Fystack withdrawal')
+  expect(approvals[2]).toHaveTextContent('New price · ceiling 1.34 USDC')
 })
 
 it('opens a direct passport, copies its reference, offers a fixture CSV and invokes print', async () => {
@@ -143,7 +167,7 @@ it('opens a direct passport, copies its reference, offers a fixture CSV and invo
   expect(screen.getByText('Loading payment passport…')).toBeVisible()
   expect(await screen.findByText('2,450,000 VND')).toBeVisible()
   for (const value of [
-    'Completed', '95.8447980 USDC', recordedPassport.vop.invoiceName, recordedPassport.vop.bankName,
+    'Paid', '95.84 USDC', recordedPassport.vop.invoiceName, recordedPassport.vop.bankName,
     'Match', recordedPassport.approvals[0].approver, recordedPassport.memo, recordedPassport.orderId,
     'No Reflector price for VND', '25,804.9999 VND per USDC', recordedPassport.statusSources.stellar,
     recordedPassport.statusSources.gaian, 'Invoice QR hash', recordedPassport.payoutId, recordedPassport.referenceLine,
@@ -202,4 +226,9 @@ it('uses the HTTP CSV endpoint for live data and treats HTTP 404 as an empty pas
   renderAt('/app/passports/unknown', httpApi)
   expect(await screen.findByText('No passport for this payout yet')).toBeVisible()
   expect(screen.queryByRole('link', { name: 'Download CSV' })).not.toBeInTheDocument()
+})
+
+it('opens the review directly from the recorded Batch link', async () => {
+  renderAt('/app/batches#batch-batch-match')
+  expect(await screen.findByRole('dialog', { name: 'Recorded batch approval' })).toBeVisible()
 })

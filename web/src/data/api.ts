@@ -1,4 +1,4 @@
-import type { ApiMeta, Batch, Invoice, InvoiceUpload, Passport, PayoutDecision, PayoutEvent, PayoutStarted } from './types'
+import type { ApiMeta, Batch, Invoice, InvoiceUpload, OperatorIdentity, Passport, PassportSummary, PayoutDecision, PayoutEvent, PayoutStarted, PayoutSummary } from './types'
 
 export class ApiResponseError extends Error {
   readonly status: number
@@ -19,6 +19,7 @@ export interface PayoutStreamHandlers {
 export interface CountersignApi {
   setOperatorToken(token: string | null): void
   hasOperatorToken(): boolean
+  getOperator(token?: string): Promise<OperatorIdentity>
   getMeta(): Promise<ApiMeta>
   listInvoices(): Promise<Invoice[]>
   getInvoice(id: string): Promise<Invoice>
@@ -37,6 +38,8 @@ export interface CountersignApi {
     onEvent: (event: PayoutEvent) => void,
     handlers?: PayoutStreamHandlers,
   ): () => void
+  getPayout(id: string): Promise<PayoutSummary>
+  listPassports(): Promise<PassportSummary[]>
   getPassport(id: string): Promise<Passport>
   passportCsvUrl(id: string): string | undefined
 }

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import type { PayoutEvent } from '@/data/types'
+import type { Approval, PayoutEvent } from '@/data/types'
 import { useApi } from '@/data/useApi'
 import { useAppMode } from '@/features/demo/hooks/useAppMode'
-import { payoutEventKey, presentTimeline } from '../model'
+import { payoutEventKey, recordedRequoteSigners, requoteApprovalCount } from '../model'
 
 export type PayoutConnection = 'loading' | 'receiving' | 'retrying' | 'ended' | 'empty' | 'error'
 
@@ -12,6 +12,17 @@ export function usePayoutTimeline(payoutId: string) {
   const mode = useAppMode()
   const recorded = mode.status === 'ready' && mode.meta.mode === 'replay'
   const [events, setEvents] = useState<PayoutEvent[]>([])
+  const [passportApprovals, setPassportApprovals] = useState<Approval[]>([])
+  const canReadRecordedVotes = events.some(requoteApprovalCount) && events.some(({ gaianStatus }) => gaianStatus === 'completed')
+  useEffect(() => {
+    if (!canReadRecordedVotes) return
+    let active = true
+    api.getPassport(payoutId).then(({ approvals }) => {
+      if (active) setPassportApprovals(approvals)
+    }, () => {})
+    return () => { active = false }
+  }, [api, payoutId, canReadRecordedVotes])
+
   const [attempt, setAttempt] = useState(0)
   const [connection, setConnection] = useState<PayoutConnection>('loading')
   const resubscribe = useCallback(() => {
@@ -58,11 +69,11 @@ export function usePayoutTimeline(payoutId: string) {
     }
   }, [api, payoutId, attempt])
 
-  const timeline = presentTimeline(events)
   return {
-    ...timeline,
     events,
+    recordedSigners: recordedRequoteSigners(events, passportApprovals),
     recorded,
+    network: mode.status === 'ready' ? mode.meta.network : undefined,
     connection,
     canReconnect: connection === 'error' || connection === 'retrying',
     resubscribe,

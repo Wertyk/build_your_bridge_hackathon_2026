@@ -1,4 +1,4 @@
-import { CircleAlert } from 'lucide-react'
+import { CircleAlert, Clock } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -21,10 +21,10 @@ export function OperatorSignIn({ operator }: { operator: ReturnType<typeof useOp
           <DialogTitle className="text-lg/6 font-semibold">Operator sign-in</DialogTitle>
           <DialogDescription>Tokens are issued by the Countersign operator; one token per approver.</DialogDescription>
         </DialogHeader>
-        {request?.rejected && (
+        {request?.rejected && !error && (
           <p role="alert" className="flex items-start gap-2 text-danger">
             <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-            Sign in again with a valid operator token.
+            {operator.rejectionMessage}
           </p>
         )}
         <form className="space-y-4" onSubmit={operator.signIn}>
@@ -35,6 +35,7 @@ export function OperatorSignIn({ operator }: { operator: ReturnType<typeof useOp
               id="operator-token"
               type="password"
               autoComplete="off"
+              disabled={operator.pending}
               aria-invalid={Boolean(error)}
               aria-describedby={error ? 'operator-token-error' : undefined}
               className="rounded-md bg-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -48,8 +49,9 @@ export function OperatorSignIn({ operator }: { operator: ReturnType<typeof useOp
           </div>
           <div className="flex justify-end gap-2 border-t pt-3">
             <DialogClose render={<Button type="button" variant="ghost" className="rounded-md" />}>Cancel</DialogClose>
-            <Button type="submit" className="rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-              Sign in
+            <Button type="submit" disabled={operator.pending} className="rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+              {operator.pending && <Clock aria-hidden />}
+              {operator.pending ? 'Checking token…' : 'Sign in'}
             </Button>
           </div>
         </form>

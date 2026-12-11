@@ -42,7 +42,7 @@ export function BatchTable({ rows, label, renderReview }: {
           {rows.map((row) => {
             const { label: status, Icon, tone } = statuses[row.batch.status]
             return (
-              <TableRow key={row.batch.id} role="row" className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(min-content,auto)] max-md:items-start max-md:gap-x-2 max-md:gap-y-3 max-md:px-2 max-md:py-3 md:h-10">
+              <TableRow key={row.batch.id} id={`batch-${row.batch.id}`} role="row" className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(min-content,auto)] max-md:items-start max-md:gap-x-2 max-md:gap-y-3 max-md:px-2 max-md:py-3 md:h-10">
                 <TableCell role="cell" className="max-md:col-span-2 max-md:p-0">
                   <ul className="space-y-1">
                     {row.invoices.map(({ id, invoiceNumber, supplier }) => (

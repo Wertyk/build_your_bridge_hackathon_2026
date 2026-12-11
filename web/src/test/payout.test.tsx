@@ -32,6 +32,8 @@ describe('Payout timeline at /app/payouts/:id', () => {
     const batches = navigation.getByRole('link', { name: 'Batches' })
     expect(batches).toHaveAttribute('aria-current', 'page')
     expect(batches).toHaveAttribute('data-active')
+    expect(batches).toHaveClass('data-active:bg-primary', 'data-active:text-primary-foreground')
+    expect(batches).not.toHaveClass('data-active:bg-white/12')
     for (const name of ['Inbox', 'Passports']) {
       expect(navigation.getByRole('link', { name })).not.toHaveAttribute('aria-current')
       expect(navigation.getByRole('link', { name })).not.toHaveAttribute('data-active')
@@ -54,17 +56,17 @@ describe('Payout timeline at /app/payouts/:id', () => {
       'Sent to Stellar',
       'Confirmed on Stellar',
       'Gaian verified the deposit',
-      'Paid to the bank account',
+      'Paid',
       'Unused USDC returned to the treasury',
     ])
     expect(screen.queryByText('Confirmed by Stellar')).not.toBeInTheDocument()
     expect(stages.map((stage) => stage.querySelector('time')?.dateTime)).toEqual(recorded.map(({ at }) => at))
     expect(stages.at(-1)).toHaveAttribute('aria-current', 'step')
     const statuses = within(screen.getByRole('region', { name: 'Settlement statuses' }))
-    expect(statuses.getByText('Stellar')).toBeVisible()
+    expect(statuses.getByText('Stellar payment to Gaian')).toBeVisible()
     expect(statuses.getByText('Confirmed')).toBeVisible()
     expect(statuses.getByText('Gaian payout')).toBeVisible()
-    expect(statuses.getByText('Completed')).toBeVisible()
+    expect(statuses.getByText('Paid')).toBeVisible()
     expect(screen.getByRole('link', { name: 'Open payment passport' })).toHaveAttribute('href', `/app/passports/${recordedId}`)
   })
 
@@ -75,19 +77,24 @@ describe('Payout timeline at /app/payouts/:id', () => {
     for (const [index, { txHash, orderId }] of recorded.entries()) {
       const stage = within(stages[index])
       if (txHash) {
-        const tx = stage.getByRole('link', { name: /view transaction/i })
+        const tx = stage.getByRole('link', { name: txHash })
         expect(tx).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/tx/${txHash}`)
         expect(tx).toHaveAttribute('target', '_blank')
-        expect(tx).toHaveAttribute('rel', 'noreferrer')
+        expect(tx).toHaveAttribute('rel', 'noopener noreferrer')
         expect(tx).not.toHaveTextContent(txHash)
       }
-      if (orderId) expect(stage.getByText(orderId)).toBeVisible()
+      if (index === 3 && orderId) expect(stage.getByText(orderId)).toBeVisible()
     }
 
     const xdr = within(stages[4])
     const checks = recorded[4].xdrChecks!
+    expect(screen.getAllByText(recorded[3].orderId!)).toHaveLength(1)
+    const checklist = xdr.getByText('10 of 10 checks passed').closest('details')!
+    expect(checklist.open).toBe(false)
+    fireEvent.click(checklist.querySelector('summary')!)
+    expect(checklist.open).toBe(true)
     expect(xdr.getAllByText('passed')).toHaveLength(10)
-    expect(xdr.getAllByRole('term').map((term) => term.textContent)).toEqual([
+    expect(xdr.getAllByRole('term').slice(0, 10).map((term) => term.textContent)).toEqual([
       'Network is the expected Stellar network',
       'Exactly one operation',
       'Operation is a payment',
@@ -99,20 +106,33 @@ describe('Payout timeline at /app/payouts/:id', () => {
       'Memo equals the order memo',
       'Expires no later than the order',
     ])
-    for (const { name } of checks) expect(xdr.queryByText(name)).not.toBeInTheDocument()
     const destination = checks.find(({ name }) => name === 'destination')!
-    expect(xdr.queryByText(String(destination.actual))).not.toBeInTheDocument()
-
-    const details = xdr.getByRole('button', { name: 'Details' })
-    fireEvent.click(details)
-    expect(details).toHaveAttribute('aria-expanded', 'true')
+    const details = xdr.getByText('Details').closest('details')!
+    expect(details.open).toBe(false)
+    fireEvent.click(details.querySelector('summary')!)
+    expect(details.open).toBe(true)
     for (const { name } of checks) expect(xdr.getByText(name)).toHaveClass('font-mono')
     expect(xdr.getAllByText(String(destination.actual))).toHaveLength(2)
     expect(xdr.getAllByText('Expected')).toHaveLength(10)
     expect(xdr.getAllByText('Actual')).toHaveLength(10)
-    fireEvent.click(details)
-    expect(details).toHaveAttribute('aria-expanded', 'false')
-    expect(xdr.queryByText(String(destination.actual))).not.toBeInTheDocument()
+    fireEvent.click(details.querySelector('summary')!)
+    expect(details.open).toBe(false)
+  })
+
+  it('opens the guard checklist on a failed check and keeps raw values behind Details', () => {
+    const event = recorded[4]
+    renderPayout({
+      ...fixturesApi,
+      subscribePayout(_id, onEvent) {
+        onEvent({ ...event, step: 'failed', xdrChecks: [{ ...event.xdrChecks![0], ok: false }] })
+        return () => {}
+      },
+    })
+    const summary = screen.getByText('0 of 1 checks passed · failed checks')
+    expect(summary.closest('details')).toHaveAttribute('open')
+    const region = within(screen.getByRole('region', { name: 'XDR guard checklist' }))
+    expect(region.getByText('failed')).toBeVisible()
+    expect(region.getByText('Details').closest('details')).not.toHaveAttribute('open')
   })
 
   it('falls back to the source name for an unknown XDR check', () => {
@@ -126,14 +146,16 @@ describe('Payout timeline at /app/payouts/:id', () => {
     })
 
     const checks = within(screen.getByRole('region', { name: 'XDR guard checklist' }))
-    expect(checks.getByRole('term')).toHaveTextContent('future_check')
+    expect(checks.getAllByRole('term')[0]).toHaveTextContent('future_check')
+    fireEvent.click(checks.getByText('1 of 1 checks passed').closest('summary')!)
     expect(checks.getByText('passed')).toBeVisible()
   })
 
-  it('updates Stellar and Gaian independently and links the passport on completion', () => {
+  it('updates Stellar and Gaian independently and links the passport on completion', async () => {
     let send!: (event: PayoutEvent) => void
     renderPayout({
       ...fixturesApi,
+      getPayout: async () => { throw new Error('test has only stream events') },
       subscribePayout(_id, onEvent) {
         send = onEvent
         return () => {}
@@ -144,13 +166,13 @@ describe('Payout timeline at /app/payouts/:id', () => {
     const statuses = within(screen.getByRole('region', { name: 'Settlement statuses' }))
     expect(statuses.getByText('Confirmed')).toBeVisible()
     expect(statuses.getByText('Awaiting deposit')).toBeVisible()
-    expect(stageRows().slice(1).every((stage) => stage.querySelector('time') === null)).toBe(true)
+    expect(stageRows().filter((stage) => stage.querySelector('time'))).toHaveLength(1)
     expect(screen.queryByRole('link', { name: 'Open payment passport' })).not.toBeInTheDocument()
 
     act(() => send(recorded[9]))
     expect(statuses.getByText('Confirmed')).toBeVisible()
-    expect(statuses.getByText('Completed')).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Open payment passport' })).toBeVisible()
+    expect(statuses.getByText('Paid')).toBeVisible()
+    expect(await screen.findByRole('link', { name: 'Open payment passport' })).toBeVisible()
   })
 
   it('keeps events through a subscription retry, deduplicates replay and unsubscribes', async () => {
@@ -177,20 +199,20 @@ describe('Payout timeline at /app/payouts/:id', () => {
       firstEvent(recorded[1])
       firstEvent(recorded[0])
     })
-    expect(stageRows()[0].querySelector('time')).toHaveAttribute('datetime', recorded[1].at)
-    expect(stageRows()[1]).toHaveAttribute('aria-current', 'step')
+    expect(stageRows()[0].querySelector('time')).toHaveAttribute('datetime', recorded[0].at)
+    expect(stageRows()[0]).toHaveAttribute('aria-current', 'step')
     expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
 
     act(() => firstHandlers?.onError?.({ retrying: false }))
     fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not connect to payout updates')
-    expect(stageRows()[1]).toHaveAttribute('aria-current', 'step')
+    expect(stageRows()[0]).toHaveAttribute('aria-current', 'step')
 
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
     expect(stageRows().map((row) => row.querySelector('time')?.dateTime)).toEqual([
-      recorded[1].at, recorded[0].at, ...recorded.slice(2).map(({ at }) => at),
+      ...recorded.map(({ at }) => at),
     ])
     expect(subscribePayout.mock.calls.map(([id]) => id)).toEqual([recordedId, recordedId, recordedId])
 
@@ -213,19 +235,18 @@ describe('Payout timeline at /app/payouts/:id', () => {
       },
     })
 
-    const [order, stopped] = stageRows()
-    expect(order).toHaveTextContent('Gaian order created')
+    const stopped = stageRows()[3]
     expect(stopped).toHaveAttribute('aria-current', 'step')
     expect(stopped).toHaveTextContent(failed.message!)
     expect(stopped).toHaveTextContent('Gaian order created')
-    expect(stageRows()).toHaveLength(2)
+    expect(stageRows()).toHaveLength(11)
     expect(screen.queryByRole('link', { name: 'Open payment passport' })).not.toBeInTheDocument()
   })
 
   it('shows the empty state when the recorded adapter has no events for the payout', async () => {
     renderPayout(fixturesApi, 'unknown/payout')
     expect(await screen.findByText('No payout events were recorded for this payout.')).toHaveAttribute('role', 'status')
-    expect(screen.queryByRole('list', { name: 'Payout stages' })).not.toBeInTheDocument()
+    expect(stageRows()).toHaveLength(11)
   })
 
   it('reports a transport retry, then a fatal error, from the stream signals', async () => {
@@ -261,6 +282,6 @@ describe('Payout timeline at /app/payouts/:id', () => {
 
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument())
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(stageRows()[0]).toHaveTextContent('Gaian order created')
+    expect(stageRows()[3]).toHaveTextContent('Gaian order created')
   })
 })
