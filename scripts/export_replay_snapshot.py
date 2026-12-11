@@ -118,7 +118,6 @@ def export_replay_snapshot(
         staged_db = Path(directory) / database_path.name
         staged_metadata = Path(directory) / metadata_path.name
         recorded_at = _copy_rows(source, staged_db, numbers)
-        demo = json.loads((PROJECT / "demo/invoices.json").read_bytes())
         simulation = json.loads(
             (PROJECT / "tests/fixtures/reflector/live/simulate.json").read_bytes()
         )
@@ -128,11 +127,6 @@ def export_replay_snapshot(
             "recordedAt": recorded_at.isoformat(),
             "network": "testnet",
             "reflector": recorded_fx_results(simulation),
-            "annotations": {
-                row["invoiceNumber"]: row["injectedText"]
-                for row in demo["invoices"]
-                if row["invoiceNumber"] in numbers
-            },
         }
         staged_metadata.write_text(
             json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
