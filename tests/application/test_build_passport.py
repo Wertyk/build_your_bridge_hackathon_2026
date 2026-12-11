@@ -53,6 +53,7 @@ def completed():
         withdrawal_tx_hash=TREASURY_TX,
         order=Order("order-1", "deposit", "memo-1", "unsigned", AT, Decimal(100)),
         payment=SignedTransaction("signed", GAIAN_TX),
+        paid_at=AT,
     )
 
 
@@ -69,6 +70,9 @@ def evidence():
     )
     return {
         "invoice_hash": INVOICE_HASH,
+        "invoice_number": "INV-001",
+        "supplier_name": "Supplier One",
+        "batch_ceiling": Decimal(120),
         "vop": vop,
         "approvals": [("Treasury approver", AT), ("Finance approver", AT)],
         "stellar_source": "Horizon testnet",
@@ -82,10 +86,14 @@ def test_build_payment_passport_uses_both_transactions_and_order_terms(completed
 
     assert passport.payout_id == completed.id
     assert passport.invoice_hash == INVOICE_HASH
+    assert passport.invoice_number == "INV-001"
+    assert passport.supplier_name == "Supplier One"
+    assert passport.paid_at == AT
     assert passport.vop is evidence["vop"]
     assert passport.vop.outcome == VopOutcome.MATCH
     assert passport.approvals == tuple(
-        PassportApproval(name, at, "countersign", "batch") for name, at in evidence["approvals"]
+        PassportApproval(name, at, "countersign", "batch", Decimal(120))
+        for name, at in evidence["approvals"]
     )
     assert passport.treasury_to_vault_tx == TREASURY_TX
     assert passport.vault_to_gaian_tx == GAIAN_TX
@@ -104,6 +112,21 @@ def test_build_payment_passport_uses_both_transactions_and_order_terms(completed
     assert passport.stellar_source == evidence["stellar_source"]
     assert passport.gaian_source == evidence["gaian_source"]
     assert fx.calls == ["PHP"]
+
+
+def test_legacy_reapproval_votes_keep_only_the_recoverable_ceiling(completed, evidence):
+    payout = replace(
+        completed,
+        paid_at=None,
+        reapproval_round=2,
+        reapprovals=(("First operator", AT, 1, "first"), ("Second operator", AT, 2, "second")),
+    )
+    passport = BuildPaymentPassport(FixedOracle())(payout, **evidence)
+    assert passport.paid_at is None
+    assert [vote.ceiling_usdc for vote in passport.approvals if vote.kind == "reapproval"] == [
+        None,
+        completed.approved_ceiling,
+    ]
 
 
 @pytest.mark.parametrize("currency", ["VND", "THB", "IDR"])

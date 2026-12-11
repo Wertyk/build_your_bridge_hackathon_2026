@@ -7,15 +7,20 @@ from io import StringIO
 
 from .dto import Passport
 
+_COLUMN_NAMES = {"invoiceNumber": "invoice_number", "supplierName": "supplier", "paidAt": "paid_at"}
 _COLUMNS = (
     "payoutId",
     "invoiceHash",
+    "invoice_number",
+    "supplier",
+    "paid_at",
     "vop.outcome",
     "vop.requiredApprovals",
     "vop.blocked",
     "vop.similarity",
     "vop.invoiceName",
     "vop.bankName",
+    "vop.bankNameSupplier",
     "vop.registeredAccounts",
     "vop.nameDiff.invoice",
     "vop.nameDiff.bank",
@@ -44,6 +49,7 @@ def _flatten(values: dict[str, object], prefix: str = "") -> dict[str, object]:
     row: dict[str, object] = {}
     for key, value in values.items():
         column = f"{prefix}{key}"
+        column = _COLUMN_NAMES.get(column, column)
         if isinstance(value, dict):
             row.update(_flatten(value, f"{column}."))
         elif isinstance(value, (list, bool)):

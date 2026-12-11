@@ -101,9 +101,9 @@ def _encode_snapshot(payout: Payout) -> str:
 def _decode_snapshot(payload: str, revision: int) -> Payout:
     fields: dict[str, Any] = json.loads(payload)
     fields["recipient"] = BankDetails(**fields["recipient"])
-    started_at = fields.get("withdrawal_started_at")
-    if started_at is not None:
-        fields["withdrawal_started_at"] = datetime.fromisoformat(started_at)
+    for name in ("withdrawal_started_at", "paid_at"):
+        if (at := fields.get(name)) is not None:
+            fields[name] = datetime.fromisoformat(at)
     if fields["rail"] is not None:
         fields["rail"] = PayoutRail(**fields["rail"])
     if fields["withdrawal_ref"] is not None:

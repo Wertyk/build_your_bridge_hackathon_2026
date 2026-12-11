@@ -55,7 +55,10 @@ def main() -> None:
     output = args.output or args.project / OUTPUT
     try:
         data = build_recording(args.project)
-        ReplayRecording.from_data(output.stem, data)
+        recording = ReplayRecording.from_data(output.stem, data)
+        paid_at = recording.evidence.final.paid_at
+        assert paid_at is not None
+        data["payout"]["paid_at"] = paid_at.isoformat()
     except (
         OSError,
         EOFError,

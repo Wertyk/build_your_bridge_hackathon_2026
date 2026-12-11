@@ -62,6 +62,18 @@
             "title": "At",
             "type": "string"
           },
+          "ceilingUsdc": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ceilingusdc"
+          },
           "kind": {
             "enum": [
               "batch",
@@ -84,7 +96,8 @@
           "approver",
           "at",
           "source",
-          "kind"
+          "kind",
+          "ceilingUsdc"
         ],
         "title": "Approval",
         "type": "object"
@@ -247,6 +260,26 @@
         ],
         "title": "BatchStatus",
         "type": "string"
+      },
+      "DecisionVote": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "operator": {
+            "title": "Operator",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operator",
+          "at"
+        ],
+        "title": "DecisionVote",
+        "type": "object"
       },
       "DiffSegment": {
         "additionalProperties": false,
@@ -440,6 +473,17 @@
             "title": "Amount",
             "type": "string"
           },
+          "batchId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batchid"
+          },
           "currency": {
             "title": "Currency",
             "type": "string"
@@ -473,6 +517,17 @@
             "title": "Invoicenumber",
             "type": "string"
           },
+          "payoutId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutid"
+          },
           "qr": {
             "$ref": "#/components/schemas/QrDetails"
           },
@@ -480,6 +535,9 @@
             "format": "date-time",
             "title": "Receivedat",
             "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InvoiceStatus"
           },
           "supplierName": {
             "title": "Suppliername",
@@ -494,6 +552,9 @@
           "invoiceHash",
           "invoiceNumber",
           "supplierName",
+          "status",
+          "batchId",
+          "payoutId",
           "currency",
           "amount",
           "qr",
@@ -504,6 +565,19 @@
         ],
         "title": "Invoice",
         "type": "object"
+      },
+      "InvoiceStatus": {
+        "enum": [
+          "open",
+          "in_batch",
+          "paying",
+          "paid",
+          "blocked",
+          "cancelled",
+          "failed"
+        ],
+        "title": "InvoiceStatus",
+        "type": "string"
       },
       "NameDiff": {
         "additionalProperties": false,
@@ -528,6 +602,20 @@
           "bank"
         ],
         "title": "NameDiff",
+        "type": "object"
+      },
+      "OperatorIdentity": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "OperatorIdentity",
         "type": "object"
       },
       "Passport": {
@@ -556,6 +644,10 @@
             "title": "Invoicehash",
             "type": "string"
           },
+          "invoiceNumber": {
+            "title": "Invoicenumber",
+            "type": "string"
+          },
           "memo": {
             "anyOf": [
               {
@@ -571,6 +663,18 @@
             "title": "Orderid",
             "type": "string"
           },
+          "paidAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paidat"
+          },
           "payoutId": {
             "title": "Payoutid",
             "type": "string"
@@ -581,6 +685,10 @@
           },
           "statusSources": {
             "$ref": "#/components/schemas/StatusSources"
+          },
+          "supplierName": {
+            "title": "Suppliername",
+            "type": "string"
           },
           "treasuryToVaultTx": {
             "title": "Treasurytovaulttx",
@@ -624,6 +732,9 @@
         "required": [
           "payoutId",
           "invoiceHash",
+          "invoiceNumber",
+          "supplierName",
+          "paidAt",
           "vop",
           "approvals",
           "treasuryToVaultTx",
@@ -637,6 +748,65 @@
           "referenceLine"
         ],
         "title": "Passport",
+        "type": "object"
+      },
+      "PassportSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "fiatAmount": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Fiatamount",
+            "type": "string"
+          },
+          "fiatCurrency": {
+            "title": "Fiatcurrency",
+            "type": "string"
+          },
+          "invoiceNumber": {
+            "title": "Invoicenumber",
+            "type": "string"
+          },
+          "paidAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paidat"
+          },
+          "paymentTxHash": {
+            "title": "Paymenttxhash",
+            "type": "string"
+          },
+          "payoutId": {
+            "title": "Payoutid",
+            "type": "string"
+          },
+          "supplierName": {
+            "title": "Suppliername",
+            "type": "string"
+          },
+          "usdcAmount": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Usdcamount",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payoutId",
+          "invoiceNumber",
+          "supplierName",
+          "fiatAmount",
+          "fiatCurrency",
+          "usdcAmount",
+          "paidAt",
+          "paymentTxHash"
+        ],
+        "title": "PassportSummary",
         "type": "object"
       },
       "PayoutDecision": {
@@ -781,6 +951,91 @@
         "title": "PayoutState",
         "type": "string"
       },
+      "PayoutSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "approvedCeilingUsdc": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Approvedceilingusdc",
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReapprovalDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fiatAmount": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Fiatamount",
+            "type": "string"
+          },
+          "fiatCurrency": {
+            "title": "Fiatcurrency",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "invoiceId": {
+            "title": "Invoiceid",
+            "type": "string"
+          },
+          "invoiceNumber": {
+            "title": "Invoicenumber",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PayoutState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paidAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paidat"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PayoutState"
+          },
+          "supplierName": {
+            "title": "Suppliername",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "invoiceId",
+          "invoiceNumber",
+          "supplierName",
+          "fiatAmount",
+          "fiatCurrency",
+          "approvedCeilingUsdc",
+          "state",
+          "outcome",
+          "paidAt",
+          "decision"
+        ],
+        "title": "PayoutSummary",
+        "type": "object"
+      },
       "QrDetails": {
         "additionalProperties": false,
         "properties": {
@@ -837,6 +1092,69 @@
           "expiresAt"
         ],
         "title": "Quote",
+        "type": "object"
+      },
+      "ReapprovalDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionVote"
+            },
+            "title": "Approvals",
+            "type": "array"
+          },
+          "ceilingUsdc": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Ceilingusdc",
+            "type": "string"
+          },
+          "fundedUsdc": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Fundedusdc",
+            "type": "string"
+          },
+          "holderName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdername"
+          },
+          "quoteExpiresAt": {
+            "format": "date-time",
+            "title": "Quoteexpiresat",
+            "type": "string"
+          },
+          "quoteUsdc": {
+            "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+            "title": "Quoteusdc",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "requiredApprovals": {
+            "title": "Requiredapprovals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "quoteUsdc",
+          "quoteExpiresAt",
+          "ceilingUsdc",
+          "fundedUsdc",
+          "requiredApprovals",
+          "approvals",
+          "holderName"
+        ],
+        "title": "ReapprovalDetails",
         "type": "object"
       },
       "StatusSources": {
@@ -935,6 +1253,17 @@
             ],
             "title": "Bankname"
           },
+          "bankNameSupplier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banknamesupplier"
+          },
           "blocked": {
             "title": "Blocked",
             "type": "boolean"
@@ -982,6 +1311,7 @@
           "similarity",
           "invoiceName",
           "bankName",
+          "bankNameSupplier",
           "registeredAccounts",
           "nameDiff"
         ],
@@ -1761,6 +2091,69 @@
         "summary": "Get Meta"
       }
     },
+    "/api/operator": {
+      "get": {
+        "operationId": "get_operator_api_operator_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorIdentity"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A valid operator token is required.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Operator"
+      }
+    },
+    "/api/passports": {
+      "get": {
+        "operationId": "list_passports_api_passports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PassportSummary"
+                  },
+                  "title": "Response List Passports Api Passports Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Passports"
+      }
+    },
     "/api/passports/{id}": {
       "get": {
         "operationId": "get_passport_api_passports__id__get",
@@ -1864,6 +2257,55 @@
           }
         },
         "summary": "Get Passport Csv"
+      }
+    },
+    "/api/payouts/{id}": {
+      "get": {
+        "operationId": "get_payout_api_payouts__id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoutSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payout not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Payout"
       }
     },
     "/api/payouts/{id}/cancel": {

@@ -176,6 +176,7 @@ class OperatorDecision(NamedTuple):
     at: datetime
     round: int
     quote_id: str
+    ceiling_usdc: Decimal | None = None
 
 
 def _approval_time(at: datetime | str) -> datetime:
@@ -183,9 +184,14 @@ def _approval_time(at: datetime | str) -> datetime:
 
 
 def _restore_decision(
-    operator: str, at: datetime | str, round: int, quote_id: str
+    operator: str,
+    at: datetime | str,
+    round: int,
+    quote_id: str,
+    ceiling_usdc: Decimal | str | None = None,
 ) -> OperatorDecision:
-    return OperatorDecision(operator, _approval_time(at), round, quote_id)
+    ceiling = Decimal(ceiling_usdc) if ceiling_usdc is not None else None
+    return OperatorDecision(operator, _approval_time(at), round, quote_id, ceiling)
 
 
 @dataclass(frozen=True)
@@ -327,6 +333,7 @@ class Payout:
     batch_id: str | None = None
     position: int = 1
     attempt: int = 1
+    paid_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if not self.id.strip() or not self.idempotency_key.strip():
@@ -335,6 +342,8 @@ class Payout:
         object.__setattr__(self, "approved_ceiling", _positive_amount(self.approved_ceiling))
         if self.withdrawal_started_at is not None:
             object.__setattr__(self, "withdrawal_started_at", _utc(self.withdrawal_started_at))
+        if self.paid_at is not None:
+            object.__setattr__(self, "paid_at", _utc(self.paid_at))
 
         # Immutable checkpoint values can also arrive as JSON-decoded scalars and arrays.
         if self.funded_amount is not None:
@@ -388,14 +397,16 @@ class Payout:
         if operator in voters:
             return self
 
-        votes = (*self.reapprovals, OperatorDecision(operator, at, self.reapproval_round, quote.id))
+        ceiling = approval_ceiling(quote.usdc_amount)
+        vote = OperatorDecision(operator, at, self.reapproval_round, quote.id, ceiling)
+        votes = (*self.reapprovals, vote)
         if len(voters) + 1 < required:
             return replace(self, reapprovals=votes)
 
         return self.transition(
             PayoutState.VAULT_FUNDED,
             funded_amount=self.funded_amount or self.approved_ceiling,
-            approved_ceiling=approval_ceiling(quote.usdc_amount),
+            approved_ceiling=ceiling,
             reapproved_name=quote.recipient_name or self.reapproved_name,
             reapprovals=votes,
             quote=None,

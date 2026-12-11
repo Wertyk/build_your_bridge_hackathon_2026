@@ -79,10 +79,16 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
                 "recording": "testnet-run-2026-12-10",
             }
             assert meta.headers["X-Countersign-Mode"] == "replay"
+            operator = await client.get(
+                "/api/operator", headers={"Authorization": "Bearer demo-operator"}
+            )
+            assert operator.json() == {"name": "Judge"}
             for path, fixture in (
                 ("/api/invoices", "invoices.json"),
                 ("/api/batches", "batches.json"),
                 ("/api/batches/batch-match", "batch.json"),
+                (payout_path, "payout-summary.json"),
+                ("/api/passports", "passports.json"),
             ):
                 response = await client.get(path)
                 assert response.status_code == 200
@@ -91,6 +97,7 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
 
             detail = await client.get("/api/invoices/details_changed")
             assert detail.json() == read(API / "invoices.json")[-1]
+            assert detail.json()["vop"]["bankNameSupplier"] == "Tran Minh Quang"
             response = await client.get(f"{payout_path}/events")
             assert response.status_code == 200
             assert response.headers["X-Countersign-Mode"] == "replay"
@@ -137,7 +144,14 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
                 ["Treasury approver (Fystack)", "2026-12-10T18:31:36.249652Z"]
             ]
             for field, value in recorded.items():
-                if field in {"withdrawal_started_at", "quote", "order", "payment", "remainder"}:
+                if field in {
+                    "withdrawal_started_at",
+                    "paid_at",
+                    "quote",
+                    "order",
+                    "payment",
+                    "remainder",
+                }:
                     # The recording and the serializer use equivalent UTC suffixes.
                     value = json.loads(json.dumps(value).replace("+00:00", "Z"))
                 if field == "quote":

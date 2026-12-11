@@ -128,6 +128,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/operator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Operator */
+        get: operations["get_operator_api_operator_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/passports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Passports */
+        get: operations["list_passports_api_passports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/passports/{id}": {
         parameters: {
             query?: never;
@@ -154,6 +188,23 @@ export interface paths {
         };
         /** Get Passport Csv */
         get: operations["get_passport_csv_api_passports__id__csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/payouts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Payout */
+        get: operations["get_payout_api_payouts__id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -249,6 +300,8 @@ export interface components {
              * Format: date-time
              */
             at: string;
+            /** Ceilingusdc */
+            ceilingUsdc: string | null;
             /**
              * Kind
              * @enum {string}
@@ -301,6 +354,16 @@ export interface components {
          * @enum {string}
          */
         BatchStatus: "awaiting_approval" | "approved" | "paying" | "paid" | "partially_paid" | "needs_decision" | "failed" | "cancelled";
+        /** DecisionVote */
+        DecisionVote: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Operator */
+            operator: string;
+        };
         /** DiffSegment */
         DiffSegment: {
             /**
@@ -366,6 +429,8 @@ export interface components {
         Invoice: {
             /** Amount */
             amount: string;
+            /** Batchid */
+            batchId: string | null;
             /** Currency */
             currency: string;
             duplicateWarning: components["schemas"]["DuplicateWarning"] | null;
@@ -377,22 +442,35 @@ export interface components {
             invoiceHash: string;
             /** Invoicenumber */
             invoiceNumber: string;
+            /** Payoutid */
+            payoutId: string | null;
             qr: components["schemas"]["QrDetails"];
             /**
              * Receivedat
              * Format: date-time
              */
             receivedAt: string;
+            status: components["schemas"]["InvoiceStatus"];
             /** Suppliername */
             supplierName: string;
             vop: components["schemas"]["VopResult"];
         };
+        /**
+         * InvoiceStatus
+         * @enum {string}
+         */
+        InvoiceStatus: "open" | "in_batch" | "paying" | "paid" | "blocked" | "cancelled" | "failed";
         /** NameDiff */
         NameDiff: {
             /** Bank */
             bank: components["schemas"]["DiffSegment"][];
             /** Invoice */
             invoice: components["schemas"]["DiffSegment"][];
+        };
+        /** OperatorIdentity */
+        OperatorIdentity: {
+            /** Name */
+            name: string;
         };
         /** Passport */
         Passport: {
@@ -405,15 +483,21 @@ export interface components {
             fx: components["schemas"]["Fx"];
             /** Invoicehash */
             invoiceHash: string;
+            /** Invoicenumber */
+            invoiceNumber: string;
             /** Memo */
             memo?: string | null;
             /** Orderid */
             orderId: string;
+            /** Paidat */
+            paidAt: string | null;
             /** Payoutid */
             payoutId: string;
             /** Referenceline */
             referenceLine: string;
             statusSources: components["schemas"]["StatusSources"];
+            /** Suppliername */
+            supplierName: string;
             /** Treasurytovaulttx */
             treasuryToVaultTx: string;
             /** Treasurytovaulturl */
@@ -425,6 +509,25 @@ export interface components {
             /** Vaulttogaianurl */
             vaultToGaianUrl?: string | null;
             vop: components["schemas"]["VopResult"];
+        };
+        /** PassportSummary */
+        PassportSummary: {
+            /** Fiatamount */
+            fiatAmount: string;
+            /** Fiatcurrency */
+            fiatCurrency: string;
+            /** Invoicenumber */
+            invoiceNumber: string;
+            /** Paidat */
+            paidAt: string | null;
+            /** Paymenttxhash */
+            paymentTxHash: string;
+            /** Payoutid */
+            payoutId: string;
+            /** Suppliername */
+            supplierName: string;
+            /** Usdcamount */
+            usdcAmount: string;
         };
         /** PayoutDecision */
         PayoutDecision: {
@@ -465,6 +568,28 @@ export interface components {
          * @enum {string}
          */
         PayoutState: "approved" | "withdrawal_requested" | "vault_funded" | "quoted" | "needs_reapproval" | "ordered" | "xdr_verified" | "signed" | "submitted" | "gaian_verified" | "completed" | "failed" | "expired" | "cancelled" | "remainder_returned";
+        /** PayoutSummary */
+        PayoutSummary: {
+            /** Approvedceilingusdc */
+            approvedCeilingUsdc: string;
+            decision: components["schemas"]["ReapprovalDetails"] | null;
+            /** Fiatamount */
+            fiatAmount: string;
+            /** Fiatcurrency */
+            fiatCurrency: string;
+            /** Id */
+            id: string;
+            /** Invoiceid */
+            invoiceId: string;
+            /** Invoicenumber */
+            invoiceNumber: string;
+            outcome: components["schemas"]["PayoutState"] | null;
+            /** Paidat */
+            paidAt: string | null;
+            state: components["schemas"]["PayoutState"];
+            /** Suppliername */
+            supplierName: string;
+        };
         /** QrDetails */
         QrDetails: {
             /** Account */
@@ -487,6 +612,28 @@ export interface components {
             id: string;
             /** Usdcamount */
             usdcAmount: string;
+        };
+        /** ReapprovalDetails */
+        ReapprovalDetails: {
+            /** Approvals */
+            approvals: components["schemas"]["DecisionVote"][];
+            /** Ceilingusdc */
+            ceilingUsdc: string;
+            /** Fundedusdc */
+            fundedUsdc: string;
+            /** Holdername */
+            holderName: string | null;
+            /**
+             * Quoteexpiresat
+             * Format: date-time
+             */
+            quoteExpiresAt: string;
+            /** Quoteusdc */
+            quoteUsdc: string;
+            /** Reason */
+            reason: string;
+            /** Requiredapprovals */
+            requiredApprovals: number;
         };
         /** StatusSources */
         StatusSources: {
@@ -522,6 +669,8 @@ export interface components {
         VopResult: {
             /** Bankname */
             bankName: string | null;
+            /** Banknamesupplier */
+            bankNameSupplier: string | null;
             /** Blocked */
             blocked: boolean;
             /** Invoicename */
@@ -1054,6 +1203,56 @@ export interface operations {
             };
         };
     };
+    get_operator_api_operator_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorIdentity"];
+                };
+            };
+            /** @description A valid operator token is required. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_passports_api_passports_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassportSummary"][];
+                };
+            };
+        };
+    };
     get_passport_api_passports__id__get: {
         parameters: {
             query?: never;
@@ -1116,6 +1315,46 @@ export interface operations {
                 };
             };
             /** @description Completed payout passport not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_payout_api_payouts__id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutSummary"];
+                };
+            };
+            /** @description Payout not found. */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -161,7 +161,7 @@ describe('Batch approval at /app/', () => {
     expect(dialog.getByRole('status')).toHaveTextContent('Recording approval')
     expect(approve).toBeDisabled()
 
-    await act(async () => finish({ ...batch, status: 'approved', approvals: [{ approver: 'Treasurer', at, source: 'countersign', kind: 'batch' }] }))
+    await act(async () => finish({ ...batch, status: 'approved', approvals: [{ approver: 'Treasurer', at, source: 'countersign', kind: 'batch', ceilingUsdc: batch.ceilingUsdc }] }))
     expect(dialog.getByText('1 of 1')).toBeInTheDocument()
     expect(dialog.getByText('Treasurer')).toBeInTheDocument()
     expect(dialog.getByText(/UTC/)).toHaveAttribute('datetime', at)
@@ -175,7 +175,7 @@ describe('Batch approval at /app/', () => {
       .mockResolvedValueOnce({
         ...batch,
         status: 'approved',
-        approvals: [{ approver: 'Treasurer', at: batch.quote!.expiresAt, source: 'countersign', kind: 'batch' }],
+        approvals: [{ approver: 'Treasurer', at: batch.quote!.expiresAt, source: 'countersign', kind: 'batch', ceilingUsdc: batch.ceilingUsdc }],
       })
     const dialog = await openBatch({ ...liveApi, approveBatch })
     const user = userEvent.setup()
@@ -199,7 +199,7 @@ describe('Batch approval at /app/', () => {
       ))
       const createBatch = vi.fn<CountersignApi['createBatch']>().mockResolvedValue(multi)
       const approveBatch = vi.fn<CountersignApi['approveBatch']>().mockResolvedValue({
-        ...multi, approvals: [{ approver: 'Treasurer', at, source: 'countersign', kind: 'batch' }],
+        ...multi, approvals: [{ approver: 'Treasurer', at, source: 'countersign', kind: 'batch', ceilingUsdc: multi.ceilingUsdc }],
       })
       renderInbox({ ...liveApi, listInvoices, createBatch, approveBatch })
       const user = userEvent.setup()

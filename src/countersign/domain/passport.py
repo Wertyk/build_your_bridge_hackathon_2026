@@ -66,12 +66,16 @@ class PassportApproval:
     at: datetime
     source: ApprovalSource
     kind: ApprovalKind
+    ceiling_usdc: Decimal | None = None
 
 
 @dataclass(frozen=True)
 class PaymentPassport:
     payout_id: str
     invoice_hash: str
+    invoice_number: str
+    supplier_name: str
+    paid_at: datetime | None
     vop: VopResult
     approvals: tuple[PassportApproval, ...]
     treasury_to_vault_tx: str

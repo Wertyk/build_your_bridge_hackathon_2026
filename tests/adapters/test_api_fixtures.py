@@ -162,7 +162,12 @@ def test_batch_and_passport_use_the_matching_invoice_and_recorded_payment_terms(
         "stellar": "Horizon testnet",
         "gaian": "Gaian sandbox order status",
     }
+    assert passport.invoice_number == match.invoice_number
+    assert passport.supplier_name == match.supplier_name
+    assert passport.paid_at == datetime.fromisoformat(gaian["updatedAt"])
+    paid_at = passport.paid_at.isoformat().replace("+00:00", "Z")
     assert passport.reference_line == (
+        f"invoice {match.invoice_number} · supplier {match.supplier_name} · paid {paid_at} · "
         f"order {gaian['orderId']} · vault-tx {horizon['vault_to_gaian']['hash']} · "
         f"treasury-tx {horizon['treasury_to_vault']['hash']} · "
         "2450000 VND · 95.8447980 USDC · completed"
@@ -277,7 +282,9 @@ def test_all_api_fixtures_are_current(tmp_path):
         "batches.json",
         "batch-awaiting-approval.json",
         "payout-events.json",
+        "payout-summary.json",
         "passport.json",
+        "passports.json",
     }
     assert {path.name for path in generated.iterdir()} == names
     for name in sorted(names):

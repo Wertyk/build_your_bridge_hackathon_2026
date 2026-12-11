@@ -362,6 +362,28 @@ def test_lowered_ceiling_limit_blocks_starting_a_saved_batch(scenario):
     asyncio.run(workflow())
 
 
+def test_operator_identity_uses_bearer_auth_outside_the_write_limit(scenario):
+    settings, _ = scenario
+    settings = settings.model_copy(update={"write_rate_per_minute": 1})
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            for headers in ({}, {"Authorization": "Bearer unknown"}):
+                result = await client.get("/api/operator", headers=headers)
+                assert result.status_code == 401
+                assert result.headers["WWW-Authenticate"] == "Bearer"
+            for headers, name in ((ALICE, "Alice"), (BOB, "Bob"), (ALICE, "Alice")):
+                result = await client.get("/api/operator", headers=headers)
+                assert result.status_code == 200
+                assert result.json() == {"name": name}
+            assert (await _upload(client)).status_code == 201
+            assert (await _upload(client)).status_code == 429
+            assert (await client.get("/api/operator", headers=ALICE)).json() == {"name": "Alice"}
+
+    asyncio.run(workflow())
+
+
 def test_list_batches_is_public_and_empty_in_live_mode(scenario):
     settings, _ = scenario
 
@@ -517,6 +539,36 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
             assert passport.status_code == 200
             evidence = passport.json()
             assert evidence["invoiceHash"] == invoice["invoiceHash"]
+            assert invoice["status"] == "open"
+            assert invoice["batchId"] is None and invoice["payoutId"] is None
+            (paid_invoice,) = (await client.get("/api/invoices")).json()
+            assert (paid_invoice["status"], paid_invoice["batchId"], paid_invoice["payoutId"]) == (
+                "paid",
+                batch_id,
+                payout_id,
+            )
+            paid_at = next(event["at"] for event in steps if event["step"] == "completed")
+            assert evidence["invoiceNumber"] == invoice["invoiceNumber"]
+            assert evidence["supplierName"] == invoice["supplierName"]
+            assert evidence["paidAt"] == paid_at
+            assert evidence["referenceLine"].startswith(f"invoice {invoice['invoiceNumber']} · ")
+            assert evidence["supplierName"] in evidence["referenceLine"]
+            assert paid_at in evidence["referenceLine"]
+            assert {a["ceilingUsdc"] for a in second["approvals"]} == {second["ceilingUsdc"]}
+            listing = await client.get("/api/passports")
+            assert listing.status_code == 200
+            assert listing.json() == [
+                {
+                    "payoutId": payout_id,
+                    "invoiceNumber": invoice["invoiceNumber"],
+                    "supplierName": invoice["supplierName"],
+                    "fiatAmount": invoice["amount"],
+                    "fiatCurrency": invoice["currency"],
+                    "usdcAmount": evidence["usdcAmount"],
+                    "paidAt": paid_at,
+                    "paymentTxHash": "payment-hash",
+                }
+            ]
             assert evidence["approvals"] == sorted(
                 [
                     *second["approvals"],
@@ -525,6 +577,7 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
                         "at": fystack_at.isoformat().replace("+00:00", "Z"),
                         "source": "fystack",
                         "kind": "custody",
+                        "ceilingUsdc": None,
                     },
                 ],
                 key=lambda approval: approval["at"],
@@ -549,6 +602,9 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
             (row,) = csv.DictReader(io.StringIO(csv_response.text))
             assert json.loads(row["approvals"]) == evidence["approvals"]
             assert row["fx.gaianRate"] == evidence["fx"]["gaianRate"]
+            assert row["invoice_number"] == invoice["invoiceNumber"]
+            assert row["supplier"] == invoice["supplierName"]
+            assert row["paid_at"] == paid_at
             for field in ("memo", "treasuryToVaultUrl", "vaultToGaianUrl"):
                 assert row[field] == evidence[field]
 
@@ -559,6 +615,8 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
             assert snapshot["stellarStatus"] == "confirmed"
             assert snapshot["gaianStatus"] == "completed"
             assert snapshot["txHash"] == "remainder-hash"
+            summary = await client.get(f"/api/payouts/{payout_id}")
+            assert summary.json()["paidAt"] == paid_at
 
     with respx.mock(assert_all_called=True) as mock:
         oracle = mock.post("https://reflector.test").mock(return_value=httpx.Response(502))
@@ -581,6 +639,8 @@ def test_blocked_duplicate_and_multi_invoice_batches(scenario):
             blocked = await _upload(client, supplier="Registered Supply")
             assert blocked.status_code == 201, blocked.text
             assert blocked.json()["vop"]["outcome"] == "DETAILS_CHANGED"
+            blocked_detail = await client.get(f"/api/invoices/{blocked.json()['id']}")
+            assert blocked_detail.json()["status"] == "blocked"
             assert (await _create_batch(client, [blocked.json()["id"]])).status_code == 409
             assert (await _create_batch(client, ["missing"])).status_code == 404
 
@@ -696,6 +756,14 @@ def test_batch_rows_execute_in_order_resume_and_retry_only_the_failed_row(scenar
             ]
             assert failed_events[-2]["message"].startswith("Gaian rejected the order")
             assert failed_events[-1]["txHash"] == "remainder-hash"
+            invoices = {row["id"]: row for row in (await client.get("/api/invoices")).json()}
+            assert [invoices[i]["status"] for i in invoice_ids] == ["paid", "failed", "paid"]
+            assert [invoices[i]["payoutId"] for i in invoice_ids] == payout_ids
+            summary = (await client.get(f"/api/payouts/{payout_ids[1]}")).json()
+            assert summary["invoiceId"] == invoice_ids[1]
+            assert summary["outcome"] == "failed"
+            passports = (await client.get("/api/passports")).json()
+            assert [row["payoutId"] for row in passports] == [payout_ids[2], payout_ids[0]]
             partial = (await client.get(f"/api/batches/{batch_id}")).json()
             assert partial["status"] == "partially_paid"
             assert [row["outcome"] for row in partial["rows"]] == [
@@ -1034,6 +1102,12 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
             batch = (await _create_batch(client, [invoice["id"]])).json()
             assert batch["requiredApprovals"] == 2
             payout_id = batch["id"]
+            in_batch = (await client.get(f"/api/invoices/{invoice['id']}")).json()
+            assert (in_batch["status"], in_batch["batchId"], in_batch["payoutId"]) == (
+                "in_batch",
+                payout_id,
+                None,
+            )
             decision_url = f"/api/payouts/{payout_id}/{decision}"
             assert (
                 await client.post(f"/api/payouts/missing/{decision}", headers=ALICE)
@@ -1053,6 +1127,32 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
             assert services.payouts.get(payout_id).active_vault == RAIL.vault_address
             held_batch = (await client.get(f"/api/batches/{payout_id}")).json()
             assert held_batch["status"] == "needs_decision"
+            summary_url = f"/api/payouts/{payout_id}"
+            assert (await client.get("/api/payouts/missing")).status_code == 404
+            quote = services.payouts.get(payout_id).quote
+            assert (await client.get(summary_url)).json() == {
+                "id": payout_id,
+                "invoiceId": invoice["id"],
+                "invoiceNumber": invoice["invoiceNumber"],
+                "supplierName": invoice["supplierName"],
+                "fiatAmount": invoice["amount"],
+                "fiatCurrency": invoice["currency"],
+                "approvedCeilingUsdc": "1.2592593",
+                "state": "needs_reapproval",
+                "outcome": None,
+                "paidAt": None,
+                "decision": {
+                    "reason": "Quote exceeds the approved USDC ceiling",
+                    "quoteUsdc": "1.3100001",
+                    "quoteExpiresAt": quote.expires_at.isoformat().replace("+00:00", "Z"),
+                    "ceilingUsdc": "1.2592593",
+                    "fundedUsdc": "1.2592593",
+                    "requiredApprovals": 2,
+                    "approvals": [],
+                    "holderName": None,
+                },
+            }
+            assert (await client.get(f"/api/invoices/{invoice['id']}")).json()["status"] == "paying"
 
             if decision == "cancel":
                 gateway.quote.side_effect = normal_quote
@@ -1114,8 +1214,16 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 held = services.payouts.get(payout_id)
                 assert held.state == PayoutState.NEEDS_REAPPROVAL
                 assert [vote.operator for vote in held.reapprovals] == ["Alice"]
+                vote = held.reapprovals[0]
+                assert (await client.get(summary_url)).json()["decision"]["approvals"] == [
+                    {"operator": "Alice", "at": vote.at.isoformat().replace("+00:00", "Z")}
+                ]
                 gateway.place_order.assert_not_called()
 
+                # The next quote stays below the new ceiling but exceeds existing funding.
+                gateway.quote.side_effect = lambda *args: replace(
+                    normal_quote(*args), usdc_amount=Decimal("1.3200001")
+                )
                 accepted = await client.post(decision_url, headers=BOB)
                 if limit == "1.30":
                     assert accepted.status_code == 422
@@ -1130,12 +1238,16 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert events[0]["message"] == "New price approved by 2 operators"
                 assert events[-1]["step"] == "needs_reapproval"
                 assert events[-1]["message"] == "Quote exceeds the funded USDC amount"
+                next_decision = (await client.get(summary_url)).json()["decision"]
+                assert next_decision["approvals"] == []
+                assert next_decision["quoteUsdc"] == "1.3200001"
+                assert next_decision["ceilingUsdc"] == "1.3362002"
+                assert next_decision["fundedUsdc"] == "1.2592593"
                 gateway.place_order.assert_not_called()
 
-                # The dedicated vault has since received enough USDC for the same price.
-                gateway.usdc_balance = lambda _: Decimal("1.3400000")
+                gateway.usdc_balance = lambda _: Decimal("1.3500000")
                 gateway.place_order.side_effect = lambda *args: replace(
-                    place_order(*args), settlement_amount=Decimal("1.3100001")
+                    place_order(*args), settlement_amount=Decimal("1.3200001")
                 )
 
                 def refund(amount, destination):
@@ -1149,7 +1261,7 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 assert _events(await client.get(event_url))[-1]["step"] == "remainder_returned"
                 payout = services.payouts.get(payout_id)
                 assert payout.outcome == PayoutState.COMPLETED
-                assert payout.approved_ceiling == Decimal("1.3362002")
+                assert payout.approved_ceiling == Decimal("1.3464002")
                 assert [(vote.round, vote.operator) for vote in payout.reapprovals] == [
                     (1, "Alice"),
                     (1, "Bob"),
@@ -1157,6 +1269,14 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                     (2, "Alice"),
                 ]
                 passport = (await client.get(f"/api/passports/{payout_id}")).json()
+                assert [vote["ceilingUsdc"] for vote in passport["approvals"]] == [
+                    "1.2592593",
+                    "1.2592593",
+                    "1.3362002",
+                    "1.3362002",
+                    "1.3464002",
+                    "1.3464002",
+                ]
                 assert [vote["kind"] for vote in passport["approvals"]] == [
                     "batch",
                     "batch",
@@ -1182,6 +1302,8 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                 detail = await client.get(f"/api/batches/{payout_id}")
                 assert detail.status_code == 200
                 assert detail.json()["status"] == "cancelled"
+                cancelled_invoice = (await client.get(f"/api/invoices/{invoice['id']}")).json()
+                assert cancelled_invoice["status"] == "cancelled"
 
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 
@@ -1208,6 +1330,8 @@ def test_http_payout_stops_when_the_fresh_quote_names_another_holder(scenario):
             assert held.verified_name == "Orchid Supply"
             assert events[-1]["step"] == "needs_reapproval"
             assert "TRAN THI B" in events[-1]["message"]
+            summary = (await client.get(f"/api/payouts/{payout_id}")).json()
+            assert summary["decision"]["holderName"] == "TRAN THI B"
             gateway.place_order.assert_not_called()
 
     asyncio.run(run())

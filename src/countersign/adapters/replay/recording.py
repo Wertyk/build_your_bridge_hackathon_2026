@@ -323,12 +323,16 @@ def validate_payout(
     approvals = _recorded_approvals(withdrawal, record, invoice.vop.required_approvals)
     guard = _check_stellar(record, horizon, rail, order, ceiling)
     events = _build_events(saved, gaian, horizon, transcript)
+    paid_at = next(event.at for event in events if event.step == payout.PayoutState.COMPLETED)
+    if saved.paid_at is not None:
+        require_equal("payout completion time", saved.paid_at, paid_at)
     # The current scenario requires a quote recipient. The original CLI export did
     # not persist it, but the verified parseQr for the exact payout QR recorded it.
     saved = replace(
         saved,
         quote=replace(quote, recipient=invoice.vop.bank_details),
         custody_approvals=approvals,
+        paid_at=paid_at,
     )
     return PayoutEvidence(saved, approvals, events, guard, Decimal(gaian["exchangeRate"]))
 

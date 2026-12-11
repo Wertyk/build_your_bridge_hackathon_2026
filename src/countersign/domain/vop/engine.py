@@ -113,6 +113,7 @@ class VopResult:
     similarity: float | None
     name_diff: NameDiff
     duplicate_warning: DuplicateWarning | None = None
+    bank_name_supplier: str | None = None
 
 
 def _find_duplicate(
@@ -233,6 +234,7 @@ def verify_payee(
     """
     invoice = normalize_name(invoice_name)
     bank = normalize_name(bank_name or "")
+    suppliers = tuple(suppliers)
     if invoice_hash in seen_invoice_hashes:
         duplicate, warning = VopOutcome.DUPLICATE_INVOICE, None
     else:
@@ -246,6 +248,16 @@ def verify_payee(
         if duplicate == VopOutcome.POSSIBLE_DUPLICATE and _APPROVALS[outcome] > 0:
             outcome = duplicate
     approvals = _APPROVALS[outcome]
+    bank_name_supplier = next(
+        (
+            supplier.name
+            for supplier in suppliers
+            if bank
+            and normalize_name(supplier.name) == bank
+            and (outcome != VopOutcome.MATCH or bank != invoice)
+        ),
+        None,
+    )
 
     return VopResult(
         invoice_name=invoice_name,
@@ -258,4 +270,5 @@ def verify_payee(
         similarity=similarity,
         name_diff=_diff_names(invoice, bank),
         duplicate_warning=warning if outcome == VopOutcome.POSSIBLE_DUPLICATE else None,
+        bank_name_supplier=bank_name_supplier,
     )

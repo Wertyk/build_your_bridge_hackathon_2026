@@ -41,12 +41,16 @@ def test_passport_csv_exports_every_wire_field_and_quotes_special_characters():
     assert decoded == {
         "payoutId": wire["payoutId"],
         "invoiceHash": wire["invoiceHash"],
+        "invoice_number": wire["invoiceNumber"],
+        "supplier": wire["supplierName"],
+        "paid_at": wire["paidAt"],
         "vop.outcome": wire["vop"]["outcome"],
         "vop.requiredApprovals": str(wire["vop"]["requiredApprovals"]),
         "vop.blocked": "false",
         "vop.similarity": str(wire["vop"]["similarity"]),
         "vop.invoiceName": wire["vop"]["invoiceName"],
         "vop.bankName": wire["vop"]["bankName"],
+        "vop.bankNameSupplier": "",
         "vop.registeredAccounts": wire["vop"]["registeredAccounts"],
         "vop.nameDiff.invoice": wire["vop"]["nameDiff"]["invoice"],
         "vop.nameDiff.bank": wire["vop"]["nameDiff"]["bank"],
@@ -96,6 +100,9 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
     passport = PaymentPassport(
         payout_id=expected.payout_id,
         invoice_hash=expected.invoice_hash,
+        invoice_number=expected.invoice_number,
+        supplier_name=expected.supplier_name,
+        paid_at=expected.paid_at,
         vop=vop,
         approvals=tuple(
             PassportApproval(item.approver, item.at, item.source, item.kind)
@@ -114,12 +121,12 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
         memo=expected.memo,
         network_passphrase="Test SDF Network ; September 2015",
     )
-    assert map_payment_passport(passport, expected.reference_line) == expected
+    assert map_payment_passport(passport) == expected
 
     at = datetime.fromisoformat("2026-12-10T18:45:00+00:00")
     fx = FxComparison.compare(Decimal("62.8"), OracleRate(Decimal("0.016"), at))
     php = replace(passport, fiat_currency="PHP", gaian_rate=fx.gaian_rate, fx=fx)
-    wire = map_payment_passport(php, expected.reference_line)
+    wire = map_payment_passport(php)
     assert wire.fx.rate == "62.5"
     assert wire.fx.gaian_rate == "62.8"
     assert wire.fx.spread_bps == 48.0

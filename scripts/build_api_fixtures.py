@@ -18,16 +18,20 @@ from countersign.adapters.http.dto import (
 from countersign.adapters.http.mapping import (
     map_batch_row,
     map_invoice,
+    map_passport_summary,
     map_payment_passport,
     map_payout_event,
+    map_payout_summary,
     map_quote,
 )
 from countersign.adapters.registry.json_registry import JsonSupplierRegistry
 from countersign.adapters.replay.fx import ReplayFxOracle, recorded_fx_results
 from countersign.adapters.replay.gaian import RecordedPayeeLookup
-from countersign.adapters.replay.invoices import build_demo_invoices
+from countersign.adapters.replay.invoices import DemoInvoice, build_demo_invoices
 from countersign.adapters.replay.recording import validate_payout, visible_events
 from countersign.application.build_passport import BuildPaymentPassport
+from countersign.application.read_payouts import PayoutContext
+from countersign.domain.batch import Batch as BatchRecord
 from countersign.domain.batch import InvoiceRecord
 from countersign.domain.payout import PayoutState
 
@@ -35,33 +39,35 @@ PROJECT = Path(__file__).resolve().parents[1]
 FIXTURES = PROJECT / "tests/fixtures"
 
 
-def build_invoices() -> tuple[list[Invoice], dict[str, InvoiceRecord]]:
+def read_demo_invoices() -> list[DemoInvoice]:
     demo = json.loads((PROJECT / "demo/invoices.json").read_bytes())
     lookup = RecordedPayeeLookup(FIXTURES / "gaian/live/demo-parseqr.json")
     registry = JsonSupplierRegistry(PROJECT / "demo/registry.json")
 
-    invoices = []
-    records = {}
-    for entry in build_demo_invoices(demo, lookup, registry):
-        invoice = entry.invoice
-        invoices.append(
-            map_invoice(
-                invoice_id=invoice.id,
-                invoice_hash=invoice.invoice_hash,
-                invoice_number=invoice.invoice_number,
-                supplier_name=invoice.supplier_name,
-                currency=invoice.fiat_currency,
-                amount=invoice.fiat_amount,
-                received_at=invoice.received_at,
-                vop=invoice.vop,
-                injected_text=[InjectedText.model_validate(text) for text in entry.injected_text],
-            )
-        )
-        records[invoice.id] = invoice
-    return invoices, records
+    return build_demo_invoices(demo, lookup, registry)
 
 
-def build_payout_fixtures(invoice: InvoiceRecord) -> tuple[Batch, list[PayoutEvent], Passport]:
+def build_invoice(entry: DemoInvoice, context: PayoutContext) -> Invoice:
+    invoice = entry.invoice
+    paid = invoice.id == context.invoice.id
+    return map_invoice(
+        invoice_id=invoice.id,
+        invoice_hash=invoice.invoice_hash,
+        invoice_number=invoice.invoice_number,
+        supplier_name=invoice.supplier_name,
+        currency=invoice.fiat_currency,
+        amount=invoice.fiat_amount,
+        received_at=invoice.received_at,
+        vop=invoice.vop,
+        injected_text=[InjectedText.model_validate(text) for text in entry.injected_text],
+        batch_id=context.batch.id if paid else None,
+        transfer=context.payout if paid else None,
+    )
+
+
+def build_payout_fixtures(
+    invoice: InvoiceRecord,
+) -> tuple[PayoutContext, Batch, list[PayoutEvent], Passport]:
     evidence = validate_payout(
         _read_record("api/live/e2e-payout-record.json"),
         _read_record("gaian/live/e2e-order-status.json"),
@@ -71,8 +77,17 @@ def build_payout_fixtures(invoice: InvoiceRecord) -> tuple[Batch, list[PayoutEve
         invoice,
     )
     record = evidence.final
-    quote, order, payment = record.quote, record.order, record.payment
-    assert quote and order and payment and record.withdrawal_tx_hash
+    quote = record.quote
+    assert quote is not None
+    batch_record = BatchRecord(
+        id="batch-match",
+        invoice_ids=(invoice.id,),
+        quotes=(quote,),
+        ceiling_usdc=record.approved_ceiling,
+        required_approvals=invoice.vop.required_approvals,
+        approvals=tuple(evidence.approvals),
+    )
+    context = PayoutContext(record, batch_record, invoice)
     events = [
         map_payout_event(
             record.id,
@@ -85,20 +100,18 @@ def build_payout_fixtures(invoice: InvoiceRecord) -> tuple[Batch, list[PayoutEve
     passport = BuildPaymentPassport(reflector)(
         record,
         invoice_hash=invoice.invoice_hash,
+        invoice_number=invoice.invoice_number,
+        supplier_name=invoice.supplier_name,
         vop=invoice.vop,
-        approvals=evidence.approvals,
+        approvals=context.batch_approvals,
+        batch_ceiling=batch_record.ceiling_usdc,
         stellar_source="Horizon testnet",
         gaian_source="Gaian sandbox order status",
         gaian_rate=evidence.gaian_rate,
     )
-    reference = (
-        f"order {order.id} · vault-tx {payment.tx_hash} · treasury-tx {record.withdrawal_tx_hash}"
-        f" · {record.fiat_amount.normalize():f} {record.fiat_currency}"
-        f" · {order.settlement_amount:f} USDC · {record.outcome}"
-    )
-    passport_dto = map_payment_passport(passport, reference)
+    passport_dto = map_payment_passport(passport)
     batch = Batch(
-        id="batch-match",
+        id=batch_record.id,
         invoice_ids=[invoice.id],
         ceiling_usdc=format(record.approved_ceiling, "f"),
         approvals=passport_dto.approvals,
@@ -108,7 +121,7 @@ def build_payout_fixtures(invoice: InvoiceRecord) -> tuple[Batch, list[PayoutEve
         payout_id=record.id,
         rows=[map_batch_row(invoice.id, record)],
     )
-    return batch, events, passport_dto
+    return context, batch, events, passport_dto
 
 
 def _read_record(path: str) -> dict:
@@ -128,19 +141,21 @@ def main() -> None:
     output.add_argument("--output-dir", type=Path, default=FIXTURES / "api")
     args = parser.parse_args()
 
-    invoices, records = build_invoices()
+    demo = read_demo_invoices()
+    match = next(entry.invoice for entry in demo if entry.invoice.id == "match")
+    context, batch, events, passport = build_payout_fixtures(match)
+    invoices = [build_invoice(entry, context) for entry in demo]
     invoice_json = TypeAdapter(list[Invoice]).dump_python(invoices, mode="json", by_alias=True)
     if args.output is not None:
         _write_json(args.output, invoice_json)
         return
 
-    batch, events, passport = build_payout_fixtures(records["match"])
     awaiting_approval = batch.model_copy(
         update={
             "approvals": [],
             "status": BatchStatus.AWAITING_APPROVAL,
             "payout_id": None,
-            "rows": [map_batch_row(records["match"].id, None)],
+            "rows": [map_batch_row(match.id, None)],
         }
     )
     batch_json = batch.model_dump(mode="json", by_alias=True)
@@ -156,6 +171,14 @@ def main() -> None:
         TypeAdapter(list[PayoutEvent]).dump_python(events, mode="json", by_alias=True),
     )
     _write_json(args.output_dir / "passport.json", passport.model_dump(mode="json", by_alias=True))
+    _write_json(
+        args.output_dir / "payout-summary.json",
+        map_payout_summary(context).model_dump(mode="json", by_alias=True),
+    )
+    _write_json(
+        args.output_dir / "passports.json",
+        [map_passport_summary(context).model_dump(mode="json", by_alias=True)],
+    )
 
 
 if __name__ == "__main__":

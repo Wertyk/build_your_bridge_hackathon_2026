@@ -142,6 +142,7 @@ class ExecutePayout:
             previous.stellar_status,
             previous.gaian_status,
         ):
+            completed_at = saved.paid_at if saved.state == PayoutState.COMPLETED else None
             self._events.publish(
                 saved.id,
                 PayoutEvent(
@@ -150,7 +151,7 @@ class ExecutePayout:
                     gaian_status=saved.gaian_status,
                     tx_hash=payout_event_tx_hash(saved, saved.state),
                     order_id=saved.order.id if saved.order else None,
-                    at=self._clock.now(),
+                    at=completed_at or self._clock.now(),
                     failure_reason=message or saved.failure_reason,
                 ),
             )
@@ -387,7 +388,9 @@ class ExecutePayout:
         if ended := self._gaian_failure(payout, status):
             return ended
         if status.status == GaianStatus.COMPLETED:
-            return self._move(payout, PayoutState.COMPLETED, gaian_status=status.status)
+            return self._move(
+                payout, PayoutState.COMPLETED, gaian_status=status.status, paid_at=self._clock.now()
+            )
         return self._persist(payout, replace(payout, gaian_status=status.status))
 
     def _return_remainder(self, payout: Payout) -> Payout:

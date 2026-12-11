@@ -38,6 +38,10 @@ class ApiMeta(WireModel):
     recording: str | None
 
 
+class OperatorIdentity(WireModel):
+    name: str
+
+
 class VopOutcome(StrEnum):
     MATCH = "MATCH"
     CLOSE = "CLOSE"
@@ -75,6 +79,7 @@ class VopResult(WireModel):
     similarity: float | None = Field(ge=0, le=100)
     invoice_name: str
     bank_name: str | None
+    bank_name_supplier: str | None
     registered_accounts: list[QrDetails]
     name_diff: NameDiff
 
@@ -85,11 +90,24 @@ class InjectedText(WireModel):
     ignored: Literal[True] = True
 
 
+class InvoiceStatus(StrEnum):
+    OPEN = "open"
+    IN_BATCH = "in_batch"
+    PAYING = "paying"
+    PAID = "paid"
+    BLOCKED = "blocked"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
+
+
 class Invoice(WireModel):
     id: str
     invoice_hash: str
     invoice_number: str
     supplier_name: str
+    status: InvoiceStatus
+    batch_id: str | None
+    payout_id: str | None
     currency: str
     amount: Money
     qr: QrDetails
@@ -104,6 +122,7 @@ class Approval(WireModel):
     at: AwareDatetime
     source: Literal["countersign", "fystack"]
     kind: Literal["batch", "reapproval", "custody"]
+    ceiling_usdc: Money | None
 
 
 class Quote(WireModel):
@@ -165,6 +184,36 @@ class PayoutDecision(WireModel):
     ceiling_usdc: Money
 
 
+class DecisionVote(WireModel):
+    operator: str
+    at: AwareDatetime
+
+
+class ReapprovalDetails(WireModel):
+    reason: str
+    quote_usdc: Money
+    quote_expires_at: AwareDatetime
+    ceiling_usdc: Money
+    funded_usdc: Money
+    required_approvals: int
+    approvals: list[DecisionVote]
+    holder_name: str | None
+
+
+class PayoutSummary(WireModel):
+    id: str
+    invoice_id: str
+    invoice_number: str
+    supplier_name: str
+    fiat_amount: Money
+    fiat_currency: str
+    approved_ceiling_usdc: Money
+    state: PayoutState
+    outcome: PayoutState | None
+    paid_at: AwareDatetime | None
+    decision: ReapprovalDetails | None
+
+
 class StellarStatus(StrEnum):
     NONE = "none"
     SUBMITTED = "submitted"
@@ -215,6 +264,9 @@ class StatusSources(WireModel):
 class Passport(WireModel):
     payout_id: str
     invoice_hash: str
+    invoice_number: str
+    supplier_name: str
+    paid_at: AwareDatetime | None
     vop: VopResult
     approvals: list[Approval]
     treasury_to_vault_tx: str
@@ -229,6 +281,17 @@ class Passport(WireModel):
     memo: str | None = Field(default=None, exclude_if=lambda value: value is None)
     treasury_to_vault_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
     vault_to_gaian_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class PassportSummary(WireModel):
+    payout_id: str
+    invoice_number: str
+    supplier_name: str
+    fiat_amount: Money
+    fiat_currency: str
+    usdc_amount: Money
+    paid_at: AwareDatetime | None
+    payment_tx_hash: str
 
 
 class ErrorResponse(WireModel):

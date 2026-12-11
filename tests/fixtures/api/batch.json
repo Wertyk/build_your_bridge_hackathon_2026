@@ -9,7 +9,8 @@
       "approver": "Treasury approver (Fystack)",
       "at": "2026-12-10T18:31:36.249652Z",
       "source": "fystack",
-      "kind": "custody"
+      "kind": "custody",
+      "ceilingUsdc": null
     }
   ],
   "requiredApprovals": 1,

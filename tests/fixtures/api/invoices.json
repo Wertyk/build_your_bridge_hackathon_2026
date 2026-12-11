@@ -4,6 +4,9 @@
     "invoiceHash": "1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47",
     "invoiceNumber": "INV-2026-0412",
     "supplierName": "Tran Minh Quang",
+    "status": "paid",
+    "batchId": "batch-match",
+    "payoutId": "1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47",
     "currency": "VND",
     "amount": "2450000.0000000",
     "qr": {
@@ -18,6 +21,7 @@
       "similarity": 100.0,
       "invoiceName": "Tran Minh Quang",
       "bankName": "TRAN MINH QUANG",
+      "bankNameSupplier": null,
       "registeredAccounts": [
         {
           "bankBin": "970407",
@@ -47,6 +51,9 @@
     "invoiceHash": "060757df05b8a56d1fdd756c6b7b18504c66ce5ee25b9fbe5178474415cc8e74",
     "invoiceNumber": "INV-2026-0418",
     "supplierName": "Tran Minh Quang Design Studio",
+    "status": "open",
+    "batchId": null,
+    "payoutId": null,
     "currency": "VND",
     "amount": "1180000.0000000",
     "qr": {
@@ -61,6 +68,7 @@
       "similarity": 100.0,
       "invoiceName": "Tran Minh Quang Design Studio",
       "bankName": "TRAN MINH QUANG",
+      "bankNameSupplier": "Tran Minh Quang",
       "registeredAccounts": [],
       "nameDiff": {
         "invoice": [
@@ -89,6 +97,9 @@
     "invoiceHash": "8ca765a5ff5373eb05e961a72ca1c4c2f028f12b14a160a565236cd45aba7259",
     "invoiceNumber": "INV-2026-0421",
     "supplierName": "Saigon Precision Parts Co., Ltd",
+    "status": "blocked",
+    "batchId": null,
+    "payoutId": null,
     "currency": "VND",
     "amount": "3920000.0000000",
     "qr": {
@@ -103,6 +114,7 @@
       "similarity": null,
       "invoiceName": "Saigon Precision Parts Co., Ltd",
       "bankName": "TRAN MINH QUANG",
+      "bankNameSupplier": "Tran Minh Quang",
       "registeredAccounts": [
         {
           "bankBin": "970436",

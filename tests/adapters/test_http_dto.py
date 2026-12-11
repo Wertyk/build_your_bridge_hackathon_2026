@@ -69,6 +69,7 @@ def test_vop_maps_every_outcome(overrides, outcome, approvals, blocked):
         "similarity": domain_result.similarity,
         "invoiceName": domain_result.invoice_name,
         "bankName": domain_result.bank_name,
+        "bankNameSupplier": domain_result.bank_name_supplier,
         "registeredAccounts": registered_accounts,
         "nameDiff": {
             side: [{"kind": segment.kind, "text": segment.text} for segment in segments]
@@ -99,6 +100,9 @@ def test_invoice_uses_aliases_and_masks_qr_account():
         "invoiceHash": "invoice-hash",
         "invoiceNumber": "INV-001",
         "supplierName": "Example A",
+        "status": "open",
+        "batchId": None,
+        "payoutId": None,
         "currency": "VND",
         "amount": "1250.0000000",
         "qr": {"bankBin": "123456", "account": "•••• 9876"},
@@ -141,7 +145,15 @@ def test_batch_serializes_approval_records_and_nullable_fields():
         id="batch-id",
         invoice_ids=["invoice-id"],
         ceiling_usdc="1.5000000",
-        approvals=[Approval(approver="Operator", at=NOW, source="countersign", kind="batch")],
+        approvals=[
+            Approval(
+                approver="Operator",
+                at=NOW,
+                source="countersign",
+                kind="batch",
+                ceiling_usdc="1.5000000",
+            )
+        ],
         required_approvals=2,
         status="awaiting_approval",
         rows=[BatchRow(invoice_id="invoice-id", payout_id=None, state=None, outcome=None)],
@@ -157,6 +169,7 @@ def test_batch_serializes_approval_records_and_nullable_fields():
                 "at": "2026-12-10T12:00:00Z",
                 "source": "countersign",
                 "kind": "batch",
+                "ceilingUsdc": "1.5000000",
             }
         ],
         "requiredApprovals": 2,
@@ -306,8 +319,11 @@ def test_passport_maps_exact_amounts_and_preserves_audit_references():
     passport = map_passport(
         payout_id="payout-id",
         invoice_hash="invoice-hash",
+        invoice_number="INV-001",
+        supplier_name="Example A",
+        paid_at=NOW,
         vop=_verify(bank_name="Example A"),
-        approvals=[PassportApproval("Operator", NOW, "countersign", "batch")],
+        approvals=[PassportApproval("Operator", NOW, "countersign", "batch", Decimal("1.5"))],
         treasury_to_vault_tx="treasury-hash",
         vault_to_gaian_tx="payment-hash",
         order_id="order-id",
@@ -330,6 +346,7 @@ def test_passport_maps_exact_amounts_and_preserves_audit_references():
             "at": "2026-12-10T12:00:00Z",
             "source": "countersign",
             "kind": "batch",
+            "ceilingUsdc": "1.5000000",
         }
     ]
     assert wire["treasuryToVaultTx"] == "treasury-hash"

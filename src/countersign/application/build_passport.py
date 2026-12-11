@@ -20,8 +20,11 @@ class BuildPaymentPassport:
         payout: Payout,
         *,
         invoice_hash: str,
+        invoice_number: str,
+        supplier_name: str,
         vop: VopResult,
         approvals: Sequence[tuple[str, datetime] | CustodyApproval],
+        batch_ceiling: Decimal,
         stellar_source: str,
         gaian_source: str,
         gaian_rate: Decimal | None = None,
@@ -52,9 +55,17 @@ class BuildPaymentPassport:
         for approval in approvals:
             if not isinstance(approval, CustodyApproval):
                 name, at = approval
-                evidence.append(PassportApproval(name, at, "countersign", "batch"))
+                evidence.append(PassportApproval(name, at, "countersign", "batch", batch_ceiling))
         evidence.extend(
-            PassportApproval(vote.operator, vote.at, "countersign", "reapproval")
+            PassportApproval(
+                vote.operator,
+                vote.at,
+                "countersign",
+                "reapproval",
+                vote.ceiling_usdc
+                if vote.ceiling_usdc is not None
+                else (payout.approved_ceiling if vote.round == payout.reapproval_round else None),
+            )
             for vote in payout.reapprovals
         )
         evidence.extend(
@@ -64,6 +75,9 @@ class BuildPaymentPassport:
         return PaymentPassport(
             payout_id=payout.id,
             invoice_hash=invoice_hash,
+            invoice_number=invoice_number,
+            supplier_name=supplier_name,
+            paid_at=payout.paid_at,
             vop=vop,
             approvals=tuple(sorted(evidence, key=lambda approval: approval.at)),
             treasury_to_vault_tx=payout.withdrawal_tx_hash,

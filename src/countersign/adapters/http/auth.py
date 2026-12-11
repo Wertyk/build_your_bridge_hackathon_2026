@@ -9,13 +9,21 @@ from threading import Lock
 from time import monotonic
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from .dto import ErrorResponse, OperatorIdentity
 
 _BEARER = HTTPBearer(auto_error=False)
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _WINDOW_SECONDS = 60
+OPERATOR_UNAUTHORIZED = {
+    "model": ErrorResponse,
+    "description": "A valid operator token is required.",
+    "headers": {"WWW-Authenticate": {"schema": {"type": "string", "example": "Bearer"}}},
+}
+operator_router = APIRouter()
 
 
 class WriteRateLimiter:
@@ -105,6 +113,13 @@ async def require_operator(
             401, "A valid operator token is required", headers={"WWW-Authenticate": "Bearer"}
         )
     return operator
+
+
+@operator_router.get(
+    "/operator", response_model=OperatorIdentity, responses={401: OPERATOR_UNAUTHORIZED}
+)
+def get_operator(operator: Annotated[str, Depends(require_operator)]) -> OperatorIdentity:
+    return OperatorIdentity(name=operator)
 
 
 class OperatorRoute(APIRoute):

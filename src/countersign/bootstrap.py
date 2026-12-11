@@ -74,6 +74,7 @@ from countersign.application.ports import (
     PayoutRepository,
     VaultBusy,
 )
+from countersign.application.read_payouts import ReadPayouts
 from countersign.application.start_payout import PaymentIdentityConflict, StartPayout
 from countersign.application.verify_payee import VerifyPayee
 from countersign.domain.batch import Batch
@@ -485,6 +486,7 @@ def _build_replay_services(
     require_equal("final replay payout", final, replace(replayed, revision=final.revision))
     events.check_complete()
 
+    recorded_payout_ids = {batch.id: final.id}
     return ApiServices(
         invoices=invoices,
         batches=batches,
@@ -494,11 +496,12 @@ def _build_replay_services(
         approve_batch=ApproveBatch(batches, clock),
         start_payout=StartPayout(batches, invoices, payouts),
         build_passport=BuildPaymentPassport(ReplayFxOracle(recording.reflector)),
+        read_payouts=ReadPayouts(invoices, batches, payouts, recorded_payout_ids),
         invoice_annotations={
             demo.invoice.id: [InjectedText.model_validate(row) for row in demo.injected_text]
             for demo in recording.invoices
         },
-        batch_payout_ids={batch.id: final.id},
+        batch_payout_ids=recorded_payout_ids,
         gaian_rates={final.id: evidence.gaian_rate},
     )
 
@@ -570,6 +573,7 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
                     batches, invoices, payouts, max_batch_usdc=settings.max_batch_usdc
                 ),
                 build_passport=BuildPaymentPassport(fx),
+                read_payouts=ReadPayouts(invoices, batches, payouts),
                 ingest_invoice=ingest,
                 create_batch=create_batch,
                 schedule_payout=poller.schedule if poller else None,
@@ -614,7 +618,7 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
             recording=recording.name if recording else None,
         ),
     )
-    if recording is None and (tokens := settings.operator_tokens):
+    if tokens := settings.operator_tokens:
         app.state.operator_tokens = OperatorTokens(tokens.get_secret_value())
     app.state.write_rate_limiter = WriteRateLimiter(
         settings.write_rate_per_minute, settings.write_rate_per_ip_per_minute

@@ -6,6 +6,7 @@ from countersign.adapters.http.api_contract import create_contract_app
 CONTRACT_PATH = Path(__file__).resolve().parents[2] / "openapi.json"
 EXPECTED_PATHS = {
     "/api/meta": "get",
+    "/api/operator": "get",
     "/api/invoices": "get",
     "/api/invoices/{id}": "get",
     "/api/batches": "get",
@@ -14,8 +15,10 @@ EXPECTED_PATHS = {
     "/api/batches/{id}/payout": "post",
     "/api/payouts/{id}/reapprove": "post",
     "/api/payouts/{id}/cancel": "post",
+    "/api/payouts/{id}": "get",
     "/api/payouts/{id}/events": "get",
     "/api/passports/{id}": "get",
+    "/api/passports": "get",
     "/api/passports/{id}/csv": "get",
 }
 
@@ -54,14 +57,20 @@ def test_openapi_documents_the_frontend_routes():
     assert content("/api/invoices")["application/json"]["schema"]["items"] == {
         "$ref": "#/components/schemas/Invoice"
     }
+    assert content("/api/passports")["application/json"]["schema"]["items"] == {
+        "$ref": "#/components/schemas/PassportSummary"
+    }
+    assert paths["/api/operator"]["get"]["security"] == [{"HTTPBearer": []}]
     for path, model in (
         ("/api/meta", "ApiMeta"),
+        ("/api/operator", "OperatorIdentity"),
         ("/api/invoices/{id}", "Invoice"),
         ("/api/batches/{id}", "Batch"),
         ("/api/batches/{id}/approve", "Batch"),
         ("/api/batches/{id}/payout", "PayoutStarted"),
         ("/api/payouts/{id}/reapprove", "PayoutDecision"),
         ("/api/payouts/{id}/cancel", "PayoutDecision"),
+        ("/api/payouts/{id}", "PayoutSummary"),
         ("/api/passports/{id}", "Passport"),
     ):
         assert content(path) == {

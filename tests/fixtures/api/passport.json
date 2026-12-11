@@ -1,6 +1,9 @@
 {
   "payoutId": "1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47",
   "invoiceHash": "1f2bc02f80dba4e4eb052ac012a6e024657f5d5c3909d642633647dea73c0e47",
+  "invoiceNumber": "INV-2026-0412",
+  "supplierName": "Tran Minh Quang",
+  "paidAt": "2026-12-10T18:32:10Z",
   "vop": {
     "outcome": "MATCH",
     "requiredApprovals": 1,
@@ -8,6 +11,7 @@
     "similarity": 100.0,
     "invoiceName": "Tran Minh Quang",
     "bankName": "TRAN MINH QUANG",
+    "bankNameSupplier": null,
     "registeredAccounts": [
       {
         "bankBin": "970407",
@@ -34,7 +38,8 @@
       "approver": "Treasury approver (Fystack)",
       "at": "2026-12-10T18:31:36.249652Z",
       "source": "fystack",
-      "kind": "custody"
+      "kind": "custody",
+      "ceilingUsdc": null
     }
   ],
   "treasuryToVaultTx": "0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0",
@@ -54,7 +59,7 @@
     "stellar": "Horizon testnet",
     "gaian": "Gaian sandbox order status"
   },
-  "referenceLine": "order b0ba08d6-1c79-489c-a837-c911b329aac6 · vault-tx af2fc93ee582bfbbc429210f26a2f68c53243225f7f39f2a3ce3523b23e21dd7 · treasury-tx 0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0 · 2450000 VND · 95.8447980 USDC · completed",
+  "referenceLine": "invoice INV-2026-0412 · supplier Tran Minh Quang · paid 2026-12-10T18:32:10Z · order b0ba08d6-1c79-489c-a837-c911b329aac6 · vault-tx af2fc93ee582bfbbc429210f26a2f68c53243225f7f39f2a3ce3523b23e21dd7 · treasury-tx 0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0 · 2450000 VND · 95.8447980 USDC · completed",
   "memo": "c911b329aac6",
   "treasuryToVaultUrl": "https://stellar.expert/explorer/testnet/tx/0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0",
   "vaultToGaianUrl": "https://stellar.expert/explorer/testnet/tx/af2fc93ee582bfbbc429210f26a2f68c53243225f7f39f2a3ce3523b23e21dd7"

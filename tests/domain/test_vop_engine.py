@@ -9,6 +9,31 @@ DETAILS = BankDetails(bank_bin="990001", account_number="0000000101")
 SUPPLIER = Supplier(name="Taven Co., Ltd.", accounts=(DETAILS,))
 
 
+@pytest.mark.parametrize(
+    ("invoice_name", "bank_name", "outcome", "registered_bank_name"),
+    [
+        ("Taven Co., Ltd.", "TRAN MINH QUANG", VopOutcome.DETAILS_CHANGED, "Tran Minh Quang"),
+        ("Unknown vendor", "TRAN MINH QUANG", VopOutcome.NO_MATCH, "Tran Minh Quang"),
+        ("Tran Minh", "TRAN MINH QUANG", VopOutcome.NEW_PAYEE, "Tran Minh Quang"),
+        ("Tran Minh Quang", "TRAN MINH QUANG", VopOutcome.MATCH, None),
+        ("Taven Co., Ltd.", "A different name", VopOutcome.DETAILS_CHANGED, None),
+    ],
+)
+def test_bank_name_supplier_uses_an_exact_normalized_registry_match(
+    invoice_name, bank_name, outcome, registered_bank_name
+):
+    account = BankDetails("990001", "0000000102")
+    result = verify_payee(
+        invoice_name=invoice_name,
+        bank_name=bank_name,
+        bank_details=account,
+        suppliers=iter((SUPPLIER, Supplier("Tran Minh Quang", (account,)))),
+        invoice_hash="invoice-003",
+    )
+    assert result.outcome == outcome
+    assert result.bank_name_supplier == registered_bank_name
+
+
 def test_payment_keys_canonicalize_amount_and_purpose_without_rounding():
     def keys(**overrides):
         fields = {

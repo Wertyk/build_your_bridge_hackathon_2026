@@ -18,7 +18,6 @@ from countersign.application.approve_batch import ApproveBatch
 from countersign.application.build_passport import BuildPaymentPassport
 from countersign.application.cancel_payout import CancelPayout
 from countersign.application.create_batch import CreateBatch
-from countersign.application.execute_batch import latest_attempts
 from countersign.application.ingest_invoice import IngestInvoice
 from countersign.application.ports import (
     BatchRepository,
@@ -27,6 +26,7 @@ from countersign.application.ports import (
     PayoutConflict,
     PayoutRepository,
 )
+from countersign.application.read_payouts import ReadPayouts
 from countersign.application.reapprove_payout import ReapprovePayout
 from countersign.application.start_payout import StartPayout
 from countersign.domain.batch import (
@@ -49,11 +49,12 @@ from countersign.domain.qr import QrFormatError
 from countersign.domain.vop import BankDetails, verify_payee
 
 from . import dto, mapping
-from .auth import OperatorRoute, require_operator
+from .auth import OPERATOR_UNAUTHORIZED, OperatorRoute, operator_router, require_operator
 from .passport_csv import export_passports_csv
 from .sse import PayoutEventJournal, PayoutStreamResponse, current_event
 
 router = APIRouter(prefix="/api", route_class=OperatorRoute)
+router.include_router(operator_router)
 READ_ONLY_DETAIL = (
     "This is a read-only replay of a recorded testnet run. "
     "Live actions need an operator in live mode."
@@ -80,11 +81,7 @@ _UPLOAD_SCHEMA = {
     }
 }
 _WRITE_ERRORS = {
-    401: {
-        "model": dto.ErrorResponse,
-        "description": "A valid operator token is required.",
-        "headers": {"WWW-Authenticate": {"schema": {"type": "string", "example": "Bearer"}}},
-    },
+    401: OPERATOR_UNAUTHORIZED,
     403: {"model": dto.ErrorResponse, "description": READ_ONLY_DETAIL},
     429: {
         "model": dto.ErrorResponse,
@@ -160,6 +157,7 @@ class ApiServices:
     approve_batch: ApproveBatch
     start_payout: StartPayout
     build_passport: BuildPaymentPassport
+    read_payouts: ReadPayouts
     ingest_invoice: IngestInvoice | None = None
     create_batch: CreateBatch | None = None
     schedule_payout: Callable[[str], None] | None = None
@@ -189,8 +187,11 @@ def get_meta(request: Request) -> dto.ApiMeta:
 
 
 def _invoice_dto(
-    invoice: InvoiceRecord, injected_text: Sequence[dto.InjectedText] = ()
+    invoice: InvoiceRecord,
+    injected_text: Sequence[dto.InjectedText] = (),
+    link: tuple[str | None, Payout | None] = (None, None),
 ) -> dto.Invoice:
+    batch_id, payout = link
     return mapping.map_invoice(
         invoice_id=invoice.id,
         invoice_hash=invoice.invoice_hash,
@@ -201,13 +202,20 @@ def _invoice_dto(
         received_at=invoice.received_at,
         vop=invoice.vop,
         injected_text=injected_text,
+        batch_id=batch_id,
+        transfer=payout,
     )
 
 
 @router.get("/invoices", response_model=list[dto.Invoice])
 def list_invoices(services: Services) -> list[dto.Invoice]:
+    links = services.read_payouts.invoice_links()
     return [
-        _invoice_dto(invoice, services.invoice_annotations.get(invoice.id, ()))
+        _invoice_dto(
+            invoice,
+            services.invoice_annotations.get(invoice.id, ()),
+            links.get(invoice.id, (None, None)),
+        )
         for invoice in services.invoices.list()
     ]
 
@@ -221,7 +229,8 @@ def get_invoice(id: str, services: Services) -> dto.Invoice:
     invoice = services.invoices.get(id)
     if invoice is None:
         raise HTTPException(404, "Invoice not found")
-    return _invoice_dto(invoice, services.invoice_annotations.get(id, ()))
+    link = services.read_payouts.invoice_links().get(id, (None, None))
+    return _invoice_dto(invoice, services.invoice_annotations.get(id, ()), link)
 
 
 async def _read_upload(request: Request) -> tuple[bytes, str, ExtractedFields | None]:
@@ -387,19 +396,8 @@ def _batch_status(batch: Batch, attempts: dict[int, Payout]) -> dto.BatchStatus:
     return dto.BatchStatus.PAYING
 
 
-def _single_payout(batch: Batch, services: ApiServices) -> Payout | None:
-    payout = services.payouts.get(services.batch_payout_ids.get(batch.id, batch.id))
-    if payout is not None:
-        return payout
-    return next(iter(services.payouts.list_for_batch(batch.id)), None)
-
-
 def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
-    if len(batch.invoice_ids) == 1:
-        payout = _single_payout(batch, services)
-        attempts = {1: payout} if payout is not None else {}
-    else:
-        attempts = latest_attempts(services.payouts.list_for_batch(batch.id))
+    attempts = services.read_payouts.batch_attempts(batch)
     rows = [
         mapping.map_batch_row(invoice_id, attempts.get(position))
         for position, invoice_id in enumerate(batch.invoice_ids, start=1)
@@ -415,6 +413,7 @@ def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
                 at=at,
                 source="fystack" if replay_batch else "countersign",
                 kind="custody" if replay_batch else "batch",
+                ceiling_usdc=None if replay_batch else format(batch.ceiling_usdc, "f"),
             )
             for name, at in batch.approvals
         ],
@@ -559,6 +558,18 @@ async def cancel_payout(id: str, operator: Operator, services: Services) -> dto.
 
 
 @router.get(
+    "/payouts/{id}",
+    response_model=dto.PayoutSummary,
+    responses={404: {"model": dto.ErrorResponse, "description": "Payout not found."}},
+)
+def get_payout(id: str, services: Services) -> dto.PayoutSummary:
+    context = services.read_payouts.get(id)
+    if context is None:
+        raise HTTPException(404, "Payout not found")
+    return mapping.map_payout_summary(context)
+
+
+@router.get(
     "/payouts/{id}/events",
     response_class=PayoutStreamResponse,
     responses={
@@ -592,47 +603,34 @@ def payout_events(id: str, services: Services) -> PayoutStreamResponse:
 
 
 def _read_passport(id: str, services: ApiServices) -> dto.Passport:
-    payout = services.payouts.get(id)
-    if payout is None:
-        batch = services.batches.get(id)
-        if batch is not None and len(batch.invoice_ids) == 1:
-            payout = _single_payout(batch, services)
-    if payout is None or PayoutState.COMPLETED not in (payout.state, payout.outcome):
-        raise HTTPException(404, "Completed payout passport not found")
-    batch_id = payout.batch_id or next(
-        (key for key, payout_id in services.batch_payout_ids.items() if payout_id == payout.id),
-        payout.id,
-    )
-    batch = services.batches.get(batch_id)
-    if batch is None:
-        raise HTTPException(404, "Completed payout passport not found")
-    invoice = services.invoices.get(batch.invoice_ids[payout.position - 1])
-    if invoice is None:
+    context = services.read_payouts.get_paid(id)
+    if context is None:
         raise HTTPException(404, "Completed payout passport not found")
 
-    # A CLI attempt predates its HTTP link. Batch votes did not authorize that withdrawal.
-    cli_payout = len(batch.invoice_ids) == 1 and payout.id != batch.id
+    payout, invoice = context.payout, context.invoice
     passport = services.build_passport(
         payout,
         invoice_hash=invoice.invoice_hash,
+        invoice_number=invoice.invoice_number,
+        supplier_name=invoice.supplier_name,
         vop=invoice.vop,
-        approvals=() if cli_payout else batch.approvals,
+        approvals=context.batch_approvals,
+        batch_ceiling=context.batch.ceiling_usdc,
         stellar_source=services.stellar_source,
         gaian_source=services.gaian_source,
         gaian_rate=services.gaian_rates.get(payout.id),
     )
-    reference = (
-        f"order {passport.order_id} · vault-tx {passport.vault_to_gaian_tx}"
-        f" · treasury-tx {passport.treasury_to_vault_tx}"
-        f" · {passport.fiat_amount.normalize():f} {passport.fiat_currency}"
-        f" · {passport.usdc_amount:f} USDC · completed"
-    )
-    return mapping.map_payment_passport(passport, reference)
+    return mapping.map_payment_passport(passport)
 
 
 _PASSPORT_NOT_FOUND = {
     404: {"model": dto.ErrorResponse, "description": "Completed payout passport not found."}
 }
+
+
+@router.get("/passports", response_model=list[dto.PassportSummary])
+def list_passports(services: Services) -> list[dto.PassportSummary]:
+    return [mapping.map_passport_summary(row) for row in services.read_payouts.list_paid()]
 
 
 @router.get("/passports/{id}", response_model=dto.Passport, responses=_PASSPORT_NOT_FOUND)
