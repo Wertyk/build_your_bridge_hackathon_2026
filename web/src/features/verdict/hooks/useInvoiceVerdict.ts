@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useAppMode } from '@/features/demo/hooks/useAppMode'
+import { ApiResponseError } from '@/data/api'
 import type { Invoice } from '@/data/types'
 import { useApi } from '@/data/useApi'
+import { useAppMode } from '@/features/demo/hooks/useAppMode'
 import { toVerdictView, type VerdictView } from '../model'
 
 export type VerdictState =
   | { status: 'loading' }
+  | { status: 'not-found' }
   | { status: 'error'; message: string }
   | { status: 'ready'; verdict: VerdictView }
 
@@ -29,13 +31,12 @@ export function useInvoiceVerdict(invoiceId: string, fileName?: string, currentS
         const paidAt = passports.find(({ payoutId }) => payoutId === invoice.payoutId)?.paidAt
         if (current) setResult({ request, state: { status: 'ready', verdict: toVerdictView(invoice, fileName, paidAt) } })
       },
-      () => {
-        if (current) {
-          setResult({
-            request,
-            state: { status: 'error', message: 'The verification result for this invoice could not be loaded.' },
-          })
-        }
+      (error: unknown) => {
+        if (!current) return
+        const state: VerdictState = error instanceof ApiResponseError && error.status === 404
+          ? { status: 'not-found' }
+          : { status: 'error', message: 'The verification result for this invoice could not be loaded.' }
+        setResult({ request, state })
       },
     )
     return () => {

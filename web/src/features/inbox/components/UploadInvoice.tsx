@@ -99,7 +99,7 @@ export function UploadInvoice({ upload }: { upload: ReturnType<typeof useUploadI
                   aria-describedby="invoice-supplier-help"
                   className={field}
                 />
-                <p id="invoice-supplier-help" className="text-xs text-muted-foreground">Not in your registry: this invoice will need two approvals.</p>
+                <p id="invoice-supplier-help" className="text-xs text-muted-foreground">Not in your registry. Countersign checks the name with the bank: a close match needs two approvals, a mismatch is blocked.</p>
               </div>
             )}
             <div className="space-y-2">

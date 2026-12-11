@@ -4,6 +4,7 @@ import { ArrowRight, CircleAlert, CircleX, Clock, List, RotateCw } from 'lucide-
 import { PaidConfirmation } from '@/components/paid-confirmation'
 import { PayoutBreadcrumb } from '@/components/payout-breadcrumb'
 import { AppShell } from '@/components/app-shell/AppShell'
+import { Card } from '@/components/ui/card'
 import { Details } from '@/components/ui/details'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { OperatorControls } from '@/features/operator/OperatorControls'
@@ -11,18 +12,46 @@ import { PayoutDecision, PayoutDecisionNotice } from '@/features/payout/componen
 import { PayoutStages } from '@/features/payout/components/PayoutStages'
 import { PayoutStatuses } from '@/features/payout/components/PayoutStatuses'
 import { usePayoutDecision } from '@/features/payout/hooks/usePayoutDecision'
-import { presentTimeline } from '@/features/payout/model'
+import { presentTimeline, type SettlementStatuses } from '@/features/payout/model'
 import { usePayoutSummary } from '@/features/payout/hooks/usePayoutSummary'
 import { passportUrl } from '@/lib/records'
 import { usePageTitle } from '@/lib/usePageTitle'
-import { usePayoutTimeline } from '@/features/payout/hooks/usePayoutTimeline'
+import { usePayoutTimeline, type PayoutConnection } from '@/features/payout/hooks/usePayoutTimeline'
+
+const streamMessages = {
+  loading: { Icon: Clock, text: 'Waiting for the first status' },
+  empty: { Icon: List, text: 'No payout events were recorded for this payout.' },
+  retrying: { Icon: RotateCw, text: 'Status unavailable. Retrying…' },
+  error: { Icon: CircleAlert, text: 'Could not connect to payout updates.' },
+}
+
+function SettlementStatusCard({ statuses, connection }: { statuses?: SettlementStatuses; connection: PayoutConnection }) {
+  const unavailable = connection === 'retrying' || connection === 'error'
+  if (statuses && !unavailable) return <PayoutStatuses statuses={statuses} />
+
+  const { Icon, text } = connection === 'receiving' || connection === 'ended'
+    ? streamMessages.loading
+    : streamMessages[connection]
+  return (
+    <section aria-label="Settlement statuses">
+      <Card className="gap-0 rounded-md border p-4 ring-0">
+        <p role={connection === 'error' ? 'alert' : 'status'} className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Icon aria-hidden className="size-4 shrink-0" />
+          {text}
+        </p>
+      </Card>
+    </section>
+  )
+}
 
 export function PayoutPage({ payoutId }: { payoutId: string }) {
   const { events, connection, recorded, live, network, recordedSigners, canReconnect, resubscribe } = usePayoutTimeline(payoutId)
   const details = usePayoutSummary(payoutId, events, live)
   const decision = usePayoutDecision(payoutId, events, details, resubscribe)
-  const { stages, statuses, outcome, stageNumber, stageCount } = presentTimeline(events, { ...recordedSigners, ...decision.resolvedNames }, network)
   const { identity, fiat, paidUsdc, ceiling, exactCeiling, paidTime, paid } = details
+  const { stages, statuses, outcome, stageNumber, stageCount } = presentTimeline(
+    events, { ...recordedSigners, ...decision.resolvedNames }, network, paid,
+  )
   usePageTitle(identity ? `Payout · ${identity.invoiceNumber}` : 'Payout timeline')
 
   return (
@@ -54,7 +83,7 @@ export function PayoutPage({ payoutId }: { payoutId: string }) {
         )}
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
           <div className="min-w-0 xl:sticky xl:top-6 xl:col-start-2 xl:row-start-1">
-            {(!paid || events.length > 0) && <PayoutStatuses statuses={statuses} />}
+            <SettlementStatusCard statuses={statuses} connection={connection} />
             {outcome && (
               <p role="status" className="mt-4 flex items-center gap-2 text-sm font-medium text-danger">
                 <CircleX aria-hidden className="size-4 shrink-0" />
@@ -62,30 +91,6 @@ export function PayoutPage({ payoutId }: { payoutId: string }) {
               </p>
             )}
 
-            {connection === 'loading' && (
-              <p role="status" className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-                <Clock aria-hidden className="size-4 shrink-0" />
-                Waiting for payout events
-              </p>
-            )}
-            {connection === 'empty' && (
-              <p role="status" className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-                <List aria-hidden className="size-4 shrink-0" />
-                No payout events were recorded for this payout.
-              </p>
-            )}
-            {connection === 'retrying' && (
-              <p role="status" className="mt-4 flex items-center gap-2 text-sm text-warning">
-                <RotateCw aria-hidden className="size-4 shrink-0" />
-                Connection to payout updates lost. Reconnecting.
-              </p>
-            )}
-            {connection === 'error' && (
-              <p role="alert" className="mt-4 flex items-center gap-2 text-sm text-danger">
-                <CircleAlert aria-hidden className="size-4 shrink-0" />
-                Could not connect to payout updates.
-              </p>
-            )}
             {canReconnect && (
               <Button type="button" variant="outline" onClick={resubscribe} className="mt-3 rounded-md border-input">
                 <RotateCw aria-hidden />

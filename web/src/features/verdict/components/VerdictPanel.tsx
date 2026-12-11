@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Copy, EyeOff, ShieldX } from 'lucide-react'
+import { CircleAlert, Copy, EyeOff, ShieldX } from 'lucide-react'
 
 import { Details } from '@/components/ui/details'
 import { OutcomeBadge } from '@/components/outcome-badge'
@@ -203,6 +203,23 @@ export function VerdictPanelSkeleton() {
         <Skeleton className="h-12 rounded-[var(--radius)]" />
       </div>
       <p className="px-4 pt-3 pb-5 text-xs text-muted-foreground">Asking the bank who owns this account…</p>
+    </section>
+  )
+}
+
+export function VerdictNotFound() {
+  return (
+    <section className="space-y-2 bg-background px-4 py-4">
+      <div role="status" className="space-y-1">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
+          <CircleAlert aria-hidden className="size-4 shrink-0" />
+          Invoice not found
+        </h2>
+        <p className="text-sm text-muted-foreground">The link may be wrong or the invoice was removed.</p>
+      </div>
+      <a href="/app/" className="inline-flex min-h-11 items-center text-sm text-info underline underline-offset-4 md:min-h-8">
+        Back to the Inbox
+      </a>
     </section>
   )
 }

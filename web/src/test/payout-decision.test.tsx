@@ -154,6 +154,7 @@ it.each([
   if (state === 'needs_reapproval') {
     expect(await screen.findByText('You approved at 18:32 UTC. The next approval must come from another operator.')).toHaveAttribute('role', 'status')
     expect(screen.queryByText('One approval recorded. Waiting for another operator.')).not.toBeInTheDocument()
+    expect(await screen.findByText('The ceiling holds; a fresh quote is taken when the second approver signs.')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Approve up to 1,259.26 USDC' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Switch operator' })).toHaveClass('bg-primary')
     await user.click(screen.getByRole('button', { name: 'Switch operator' }))

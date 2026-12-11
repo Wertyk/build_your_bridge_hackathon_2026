@@ -21,7 +21,8 @@ export function usePayoutSummary(payoutId: string, events: readonly PayoutEvent[
   const latest = result?.api === api && result.payoutId === payoutId ? result : undefined
   const fresh = latest?.eventKey === eventKey && latest?.revision === revision
   const summary = latest?.summary
-  const paid = hasCompletedPayout(events) || (live && (summary?.outcome === 'completed' || summary?.state === 'completed'))
+  // The replay summary is already final, so only its stream can advance the replay to Paid.
+  const paid = hasCompletedPayout(events, live ? summary : undefined)
   const paidUsdc = paid && settlement?.api === api && settlement.payoutId === payoutId ? settlement.usdcAmount : undefined
 
   useEffect(() => {
