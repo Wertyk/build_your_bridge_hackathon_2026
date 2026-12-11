@@ -19,12 +19,18 @@ function fractionDigits(currency: string): number {
   }
 }
 
-/** Format a decimal string from the API, e.g. "3920000.0000000" VND → "3,920,000 VND". */
+/** Format a decimal string from the API, e.g. "3920000.0000000" VND → "3,920,000 VND".
+ * Digits past the currency's minor units are rounded half up (away from zero), never cut. */
 export function formatMoney(amount: string, currency: string, options: { exact?: boolean } = {}): string {
   const digits = options.exact && currency === 'USDC' ? USDC_DECIMALS : fractionDigits(currency)
-  const [whole, fraction = ''] = amount.split('.')
-  const shown = digits > 0 ? `.${(fraction + '0'.repeat(digits)).slice(0, digits)}` : ''
-  return `${groupWhole(whole)}${shown} ${currency}`
+  const [signedWhole, fraction = ''] = amount.split('.')
+  const negative = signedWhole.startsWith('-')
+  const padded = fraction.padEnd(digits + 1, '0')
+  const roundUp = Number(padded[digits]) >= 5 ? 1n : 0n
+  const units = BigInt((negative ? signedWhole.slice(1) : signedWhole) + padded.slice(0, digits)) + roundUp
+  const scale = 10n ** BigInt(digits)
+  const shown = digits > 0 ? `.${String(units % scale).padStart(digits, '0')}` : ''
+  return `${negative && units > 0n ? '-' : ''}${groupWhole(String(units / scale))}${shown} ${currency}`
 }
 
 /** Preserve every fractional digit from the API when formatting a fiat rate per USDC. */

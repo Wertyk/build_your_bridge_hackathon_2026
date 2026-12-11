@@ -7,6 +7,13 @@ it.each([
   ['2.1313699', 'USDC', {}, '2.13 USDC'],
   ['2.1313699', 'USDC', { exact: true }, '2.1313699 USDC'],
   ['1234', 'USDC', { exact: true }, '1,234.0000000 USDC'],
+  // Rounded half up, not cut: the 11 Dec settlement of INV-2026-0438.
+  ['14.9195893', 'USDC', {}, '14.92 USDC'],
+  ['17.6322419', 'USDC', {}, '17.63 USDC'],
+  ['0.0050000', 'USDC', {}, '0.01 USDC'],
+  ['999.9950000', 'USDC', {}, '1,000.00 USDC'],
+  ['380000.5000000', 'VND', {}, '380,001 VND'],
+  ['-0.0060000', 'USDC', {}, '-0.01 USDC'],
 ] as const)('formats %s %s', (amount, currency, options, expected) => {
   expect(formatMoney(amount, currency, options)).toBe(expected)
 })

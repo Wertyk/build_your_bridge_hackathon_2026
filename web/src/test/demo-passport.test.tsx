@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -52,11 +52,14 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   expect(table.getByRole('link', { name: 'Open payout for INV-2026-0412' })).toHaveAttribute('href', timelinePath)
   expect(table.getByRole('link', { name: 'Open passport for INV-2026-0412' })).toHaveAttribute('href', passportPath)
   await userEvent.click(table.getByRole('button', { name: 'Review approvals' }))
-  const dialog = within(await screen.findByRole('dialog', { name: 'Recorded batch approval' }))
+  const recordedDialog = await screen.findByRole('dialog', { name: 'Recorded batch approval' })
+  const dialog = within(recordedDialog)
+  await waitFor(() => expect(recordedDialog).toHaveFocus())
   expect(dialog.getByText(recordedPassport.approvals[0].approver)).toBeVisible()
   expect(dialog.getByText('10 Dec 2026, 18:31 UTC')).toHaveAttribute('datetime', recordedPassport.approvals[0].at)
   expect(dialog.getByText('1 of 1')).toBeVisible()
-  expect(dialog.getByText('Quote used for this payout, 18:32 UTC')).toBeVisible()
+  expect(dialog.getByText('Quote at approval, valid until 18:34 UTC. Each payout took a fresh quote after its vault was funded.')).toBeVisible()
+  expect(dialog.queryByText(/Quote used for this payout/)).not.toBeInTheDocument()
   expect(dialog.queryByRole('button', { name: /^Approve$/ })).not.toBeInTheDocument()
   expect(dialog.queryByRole('button', { name: 'Start payout' })).not.toBeInTheDocument()
   expect(dialog.getByText('Read-only replay — approvals need an operator in live mode.')).toBeVisible()

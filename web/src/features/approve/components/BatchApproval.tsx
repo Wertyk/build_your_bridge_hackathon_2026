@@ -1,4 +1,5 @@
 import { CircleAlert, CircleCheck, Clock, FileText, Info, TriangleAlert, UserRound } from 'lucide-react'
+import { useRef } from 'react'
 
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { OutcomeBadge } from '@/components/outcome-badge'
@@ -43,7 +44,7 @@ function BatchLoading() {
   )
 }
 
-function BatchReview({ review, recorded, quoteUsedAt }: { review: Review; recorded: boolean; quoteUsedAt: string | null }) {
+function BatchReview({ review, recorded, quoteValidUntil }: { review: Review; recorded: boolean; quoteValidUntil: string | null }) {
   const { invoices, quote, signatures } = review
   return (
     <>
@@ -120,7 +121,7 @@ function BatchReview({ review, recorded, quoteUsedAt }: { review: Review; record
             {recorded ? (
               <p className="flex items-start gap-2 text-xs text-muted-foreground">
                 <Clock aria-hidden className="size-4 shrink-0" />
-                Quote used for this payout{quoteUsedAt && `, ${quoteUsedAt}`}
+                {`Quote at approval${quoteValidUntil ? `, valid until ${quoteValidUntil}` : ''}. Each payout took a fresh quote after its vault was funded.`}
               </p>
             ) : review.awaitingApproval && !review.awaitingSecondApproval && (
               <QuoteCountdown countdown={quote.countdown} expiredText="Quote expired. A fresh quote is taken after the vault is funded." />
@@ -157,6 +158,8 @@ export function BatchApproval({ approval, selectionLabel }: { approval: Approval
   const canRetry = failed && !approval.readOnly
   const showApprove = !approval.readOnly && review && (review.awaitingApproval || review.aboveCeiling)
   const { existingReview, recordedReview, payout } = approval
+  // A recorded review has no action to start on: focus the dialog itself, not its first link.
+  const popup = useRef<HTMLDivElement>(null)
   if (approval.readOnly && !existingReview) return null
 
   return (
@@ -173,7 +176,7 @@ export function BatchApproval({ approval, selectionLabel }: { approval: Approval
           </DialogTrigger>
         </div>
       )}
-      <ReviewDialogContent className="sm:max-w-[34rem]">
+      <ReviewDialogContent ref={popup} initialFocus={recordedReview ? popup : undefined} className="sm:max-w-[34rem]">
         <DialogHeader className="gap-1.5">
           <DialogTitle className="text-lg/6 font-semibold">
             {recordedReview ? 'Recorded batch approval' : 'Approve batch'}
@@ -189,7 +192,7 @@ export function BatchApproval({ approval, selectionLabel }: { approval: Approval
         </DialogHeader>
 
         {step === 'creating' && <BatchLoading />}
-        {review && <BatchReview review={review} recorded={recordedReview} quoteUsedAt={approval.quoteUsedAt} />}
+        {review && <BatchReview review={review} recorded={recordedReview} quoteValidUntil={approval.quoteValidUntil} />}
 
         {(failed || step === 'conflict') && (
           <Alert variant="destructive" className="rounded-md">

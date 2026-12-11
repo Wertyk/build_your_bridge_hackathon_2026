@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { ApiResponseError } from '@/data/api'
 import type { Batch, DuplicateWarning, Invoice } from '@/data/types'
@@ -90,16 +90,6 @@ export function useApproveBatch(
   const batch = state.batch && existingBatch?.rows.some(({ payoutId }) => payoutId) ? existingBatch : state.batch
 
   const countdown = useQuoteCountdown(!recordedReview && !batch?.approvals.length ? batch?.quote?.expiresAt : undefined)
-  const [recordedQuote, setRecordedQuote] = useState<{ payoutId: string; at: string }>()
-  const recordedPayoutId = recordedReview && batch?.status === 'paid' ? batch.payoutId : null
-  useEffect(() => {
-    if (!recordedPayoutId) return
-    return api.subscribePayout(recordedPayoutId, (event) => {
-      if (event.step === 'quoted' && !event.message?.startsWith('New price approved by')) {
-        setRecordedQuote({ payoutId: recordedPayoutId, at: event.at })
-      }
-    })
-  }, [api, recordedPayoutId])
   const canOpen = recordedReview || (live && Boolean(existingBatch || selectedIds.length))
   const available = existingBatch && live && existingInvoices.length ? existingInvoices : rows
   const invoices = batch?.invoiceIds.flatMap((id) => available.find((row) => row.id === id) ?? []) ?? []
@@ -241,7 +231,7 @@ export function useApproveBatch(
     voteStatus: live ? voteStatus : null,
     approveLabel: operator.name && batch ? `Approve as ${operator.name} · up to ${formatUsdcCeiling(batch.ceilingUsdc)}` : 'Approve batch',
     conflictLinks: step === 'conflict' ? state.links : [],
-    quoteUsedAt: recordedPayoutId && recordedQuote?.payoutId === recordedPayoutId ? formatUtcTime(recordedQuote.at) : null,
+    quoteValidUntil: recordedReview && batch?.quote ? formatUtcTime(batch.quote.expiresAt) : null,
     review: batch && {
       invoices: invoices.map((invoice) => ({
         ...invoice, record: batchRowRecord(batch.rows.find(({ invoiceId }) => invoiceId === invoice.id)),
