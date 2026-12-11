@@ -8,6 +8,7 @@ from typing import Protocol
 
 from countersign.domain.batch import Batch, InvoiceRecord
 from countersign.domain.invoice import ExtractedFields
+from countersign.domain.invoice_text import TextSpan
 from countersign.domain.passport import OracleRate
 from countersign.domain.payout import (
     LedgerStatus,
@@ -44,6 +45,12 @@ class QrDecoder(Protocol):
 class InvoiceFieldExtractor(Protocol):
     def extract(self, document: bytes, media_type: str) -> ExtractedFields | None:
         """Return descriptive fields or None when manual input is needed."""
+        ...
+
+
+class InvoiceTextReader(Protocol):
+    def read(self, document: bytes, content_type: str) -> list[TextSpan]:
+        """Return the document's text spans with one-based page numbers."""
         ...
 
 

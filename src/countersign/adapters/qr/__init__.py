@@ -1,4 +1,4 @@
-"""Read QR payloads from invoice PDFs and photos."""
+"""Read QR payloads and PDF text from invoice uploads."""
 
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -7,6 +7,8 @@ from threading import Lock
 import cv2
 import numpy as np
 import pypdfium2 as pdfium
+
+from countersign.domain.invoice_text import TextSpan
 
 # PDFium calls from separate threads must not overlap, even for different documents.
 _PDFIUM_LOCK = Lock()
@@ -78,6 +80,24 @@ class PdfImageQrDecoder:
         if not payloads:
             raise QrNotFound("No QR code could be read from the invoice")
         return payloads.pop()
+
+
+class PdfInvoiceTextReader:
+    def read(self, document: bytes, content_type: str) -> list[TextSpan]:
+        if content_type != "application/pdf":
+            return []
+
+        spans = []
+        try:
+            with _PDFIUM_LOCK, pdfium.PdfDocument(document) as pdf:
+                for number, page in enumerate(pdf, 1):
+                    with closing(page), closing(page.get_textpage()) as text:
+                        # The full character range includes text outside the visible page.
+                        lines = text.get_text_range(count=text.count_chars()).splitlines()
+                        spans.extend(TextSpan(number, line) for line in lines if line.strip())
+        except pdfium.PdfiumError:
+            raise ValueError("Invalid PDF invoice or PDF text could not be read") from None
+        return spans
 
 
 def _read_payloads(

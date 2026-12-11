@@ -33,7 +33,7 @@ from countersign.adapters.http.static import WEB_DIST, mount_web_app
 from countersign.adapters.http.webhooks import WebhookServices
 from countersign.adapters.http.webhooks import router as webhook_router
 from countersign.adapters.llm.factory import build_invoice_field_extractor
-from countersign.adapters.qr import PdfImageQrDecoder
+from countersign.adapters.qr import PdfImageQrDecoder, PdfInvoiceTextReader
 from countersign.adapters.reflector import ReflectorFxOracle, ReflectorRpcError
 from countersign.adapters.registry.json_registry import JsonSupplierRegistry
 from countersign.adapters.replay.errors import require_equal
@@ -567,6 +567,7 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
                     PdfImageQrDecoder(),
                     build_invoice_field_extractor(settings),
                     VerifyPayee(offramp, registry),
+                    text_reader=PdfInvoiceTextReader(),
                 )
             create_batch = None
             if offramp is not None and settings.gaian_user_id and settings.vault_public:

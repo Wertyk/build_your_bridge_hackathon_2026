@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 
+from countersign.domain.invoice_text import TextSpan
 from countersign.domain.payout import Quote, amount, approval_ceiling
 from countersign.domain.vop import VopResult
 
@@ -42,6 +43,7 @@ class InvoiceRecord:
     fiat_currency: str
     received_at: datetime
     vop: VopResult
+    annotations: tuple[TextSpan, ...] = ()
 
 
 @dataclass(frozen=True)

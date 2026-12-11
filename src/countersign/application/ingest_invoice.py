@@ -5,9 +5,10 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from hashlib import sha256
 
-from countersign.application.ports import InvoiceFieldExtractor, QrDecoder
+from countersign.application.ports import InvoiceFieldExtractor, InvoiceTextReader, QrDecoder
 from countersign.application.verify_payee import VerifyPayee
 from countersign.domain.invoice import ExtractedFields
+from countersign.domain.invoice_text import TextSpan, find_payment_instructions
 from countersign.domain.qr import ParsedQr, QrError, parse_qr
 from countersign.domain.vop import VopResult
 from countersign.domain.vop.engine import SeenInvoice
@@ -19,6 +20,7 @@ class IngestedInvoice:
     qr: ParsedQr
     fields: ExtractedFields
     vop: VopResult | None
+    annotations: tuple[TextSpan, ...]
 
 
 class IngestInvoice:
@@ -27,10 +29,13 @@ class IngestInvoice:
         qr_decoder: QrDecoder,
         extractor: InvoiceFieldExtractor,
         verify_payee: VerifyPayee,
+        *,
+        text_reader: InvoiceTextReader,
     ) -> None:
         self._qr_decoder = qr_decoder
         self._extractor = extractor
         self._verify_payee = verify_payee
+        self._text_reader = text_reader
 
     def __call__(
         self,
@@ -62,4 +67,5 @@ class IngestInvoice:
                 seen_invoices=seen_invoices,
             )
 
-        return IngestedInvoice(sha256(qr.raw.encode()).hexdigest(), qr, fields, vop)
+        annotations = find_payment_instructions(self._text_reader.read(document, media_type))
+        return IngestedInvoice(sha256(qr.raw.encode()).hexdigest(), qr, fields, vop, annotations)

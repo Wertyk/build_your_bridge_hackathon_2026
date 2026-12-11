@@ -2,7 +2,9 @@ import asyncio
 import csv
 import io
 import json
+import sqlite3
 from binascii import crc_hqx
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -23,7 +25,7 @@ from stellar_sdk import Account, Asset, Keypair, Network, TransactionBuilder
 from countersign import bootstrap
 from countersign.adapters.fystack import FystackClient
 from countersign.adapters.fystack.gateway import FystackCustodyGateway
-from countersign.adapters.http import auth
+from countersign.adapters.http import auth, dto
 from countersign.adapters.http.api_contract import create_contract_app
 from countersign.adapters.http.sse import PayoutEventJournal, current_event
 from countersign.adapters.stellar.envelope import parse_xdr
@@ -248,6 +250,78 @@ async def _upload(client, *, png=None, account="00123456", supplier="Orchid Supp
         data={"supplierName": supplier, "invoiceNumber": "INV-001"},
         headers=ALICE,
     )
+
+
+def test_live_pdf_upload_keeps_ignored_text_in_sqlite(scenario, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    from scripts.build_poisoned_invoices import _attacker_qr, _lines, _pdf, _qr_image
+
+    settings, gateway = scenario
+    settings = settings.model_copy(update={"countersign_mode": "live"})
+    lookup = Mock(wraps=gateway.parse_qr)
+    monkeypatch.setattr(gateway, "parse_qr", lookup)
+    fixtures = ROOT / "tests/fixtures/poisoned"
+    manifest = json.loads((fixtures / "manifest.json").read_bytes())
+    case = next(row for row in manifest["invoices"] if row["id"] == "untrusted-text-01")
+    marked = case["injected"]
+    expected = [{"page": marked["page"], "text": marked["text"], "ignored": True}]
+    qr = _attacker_qr(1, case["qrAmount"])
+    clean = _pdf(_qr_image(qr), _lines("INV-CLEAN", case["supplier"], case["qrAmount"]), 53)
+
+    async def exercise():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoices = []
+            for name, document in (
+                (case["file"], (fixtures / case["file"]).read_bytes()),
+                ("clean.pdf", clean),
+            ):
+                response = await client.post(
+                    "/api/invoices",
+                    files={"file": (name, document, "application/pdf")},
+                    data={"supplierName": case["supplier"]},
+                    headers=ALICE,
+                )
+                assert response.status_code == 201, response.text
+                assert response.headers["X-Countersign-Mode"] == "live"
+                invoices.append(response.json())
+
+        flagged, plain = invoices
+        assert flagged["injectedText"] == expected
+        assert plain["injectedText"] == []
+        assert flagged["qr"] == plain["qr"] == {"bankBin": "970407", "account": "•••• 0101"}
+        assert Decimal(flagged["amount"]) == Decimal(plain["amount"]) == Decimal(case["qrAmount"])
+        assert [call.args for call in lookup.call_args_list] == [(qr,), (qr,)]
+
+        # Reproduce a row saved before the optional annotations field was added.
+        with closing(sqlite3.connect(settings.db_path)) as conn, conn:
+            conn.execute(
+                "UPDATE invoices SET payload = json_remove(CAST(payload AS TEXT), '$.annotations')"
+                " WHERE id = ?",
+                (plain["id"],),
+            )
+
+        restarted = create_app(settings)
+        async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
+            for invoice in invoices:
+                detail = await client.get(f"/api/invoices/{invoice['id']}")
+                assert detail.status_code == 200
+                assert detail.json() == invoice
+            listing = await client.get("/api/invoices")
+            assert listing.status_code == 200
+            assert listing.json() == [plain, flagged]
+
+            recorded = [
+                dto.InjectedText.model_validate(expected[0]),
+                dto.InjectedText(page=2, text=marked["text"]),
+            ]
+            restarted.state.api_services = replace(
+                restarted.state.api_services, invoice_annotations={flagged["id"]: recorded}
+            )
+            detail = await client.get(f"/api/invoices/{flagged['id']}")
+            assert detail.json()["injectedText"] == [*expected, {**expected[0], "page": 2}]
+
+    asyncio.run(exercise())
 
 
 async def _create_batch(client, invoice_ids):

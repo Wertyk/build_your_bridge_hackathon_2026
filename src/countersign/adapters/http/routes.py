@@ -185,6 +185,9 @@ def _invoice_dto(
     link: tuple[str | None, Payout | None] = (None, None),
 ) -> dto.Invoice:
     batch_id, payout = link
+    annotations = [dto.InjectedText(page=span.page, text=span.text) for span in invoice.annotations]
+    annotations.extend(injected_text)
+    unique_annotations = {(span.page, span.text): span for span in annotations}
     return mapping.map_invoice(
         invoice_id=invoice.id,
         invoice_hash=invoice.invoice_hash,
@@ -194,7 +197,7 @@ def _invoice_dto(
         amount=invoice.fiat_amount,
         received_at=invoice.received_at,
         vop=invoice.vop,
-        injected_text=injected_text,
+        injected_text=list(unique_annotations.values()),
         batch_id=batch_id,
         transfer=payout,
     )
@@ -334,6 +337,7 @@ def _store_invoice(
         fiat_currency="VND",
         received_at=services.clock.now(),
         vop=vop,
+        annotations=ingested.annotations,
     )
     return _invoice_dto(services.invoices.add_checked(invoice))
 
