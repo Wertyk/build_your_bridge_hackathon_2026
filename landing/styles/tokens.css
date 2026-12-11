@@ -1,0 +1,49 @@
+/* Tokens from countersign/DESIGN.md (the locked system), converted from its hex values to OKLCH. */
+:root {
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5625rem; --text-2xl: 1.953rem; --text-3xl: 2.441rem;
+  --text-display-s: clamp(2.25rem, 4vw + 0.5rem, 3.75rem); --text-display: clamp(2.75rem, 5vw + 1rem, 5.25rem);
+  --text-section: clamp(2rem, 2.5vw + 1rem, 3.5rem); --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.625rem); --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.375rem);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+
+  /* Ground, Surface Muted, Surface Secondary */
+  --color-paper: oklch(100% 0 0); --color-paper-2: oklch(96.6% 0.004 106.5); --color-paper-3: oklch(95.7% 0.004 106.5);
+  /* Ink, Ink Muted */
+  --color-ink: oklch(19% 0.0069 258.4); --color-ink-2: oklch(46.6% 0.0124 261.8); --color-muted: oklch(46.6% 0.0124 261.8);
+  /* Rule, Input Stroke */
+  --color-rule: oklch(91.1% 0.0081 106.6); --color-stroke: oklch(85.3% 0.0095 106.6);
+  /* Signal Yellow: the one primary action; Ink text on it. Focus is the Ink ring DESIGN.md names (3:1 on white). */
+  --color-accent: oklch(87.7% 0.1745 92.5); --color-accent-ink: oklch(19% 0.0069 258.4); --color-focus: oklch(19% 0.0069 258.4);
+  --color-wash: oklch(96.1% 0.0679 96.6);
+  /* Shell: the black rail of the product, here the nav slab and the closing band */
+  --color-shell: oklch(19% 0.0069 258.4); --color-shell-text: oklch(96.9% 0.004 106.5); --color-shell-muted: oklch(78% 0.008 106.5);
+  /* State colours carry meaning only */
+  --color-success: oklch(51.3% 0.1116 160.6); --color-warning: oklch(52% 0.1169 64.7); --color-danger: oklch(53% 0.1972 28.9); --color-info: oklch(48.8% 0.2172 264.4);
+  --color-error: oklch(53% 0.1972 28.9);
+
+  --font-display: "Archivo Variable", "Archivo", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Public Sans Variable", "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-outlier: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --display-weight: 700;
+  --radius-card: 4px; --radius-sm: 2px; --radius-pill: 999px; --rule-hair: 1px; --shadow-card: none;
+  --tracking-display: -0.03em;
+}
+
+@font-face { font-family: "Archivo Variable"; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+  src: url("../fonts/archivo-latin-wdth-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Archivo Variable"; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+  src: url("../fonts/archivo-latin-ext-wdth-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Public Sans Variable"; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url("../fonts/public-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Public Sans Variable"; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url("../fonts/public-sans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "JetBrains Mono Variable"; font-style: normal; font-display: swap; font-weight: 100 800;
+  src: url("../fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
