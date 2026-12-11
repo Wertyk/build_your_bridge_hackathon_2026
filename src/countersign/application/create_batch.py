@@ -29,8 +29,7 @@ class CreateBatch:
         if any(invoice.vop.blocked for invoice in invoices):
             raise BatchConflict("An invoice is blocked by payee verification")
 
-        # Only single-invoice batches can start a payout. Their invoice ID makes
-        # the batch and payout unique even when requests use different keys.
+        # Preserve the invoice ID as the batch and payout ID for single-invoice batches.
         batch_id = invoice_ids[0] if len(invoice_ids) == 1 else str(uuid4())
         if self._batches.get(batch_id) is not None:
             raise BatchConflict("A payable batch already exists for this invoice")

@@ -91,6 +91,15 @@ def map_payout(transfer: payout.Payout) -> dto.PayoutStarted:
     return dto.PayoutStarted(id=transfer.id)
 
 
+def map_batch_row(invoice_id: str, transfer: payout.Payout | None) -> dto.BatchRow:
+    return dto.BatchRow(
+        invoice_id=invoice_id,
+        payout_id=transfer.id if transfer is not None else None,
+        state=transfer.state if transfer is not None else None,
+        outcome=transfer.outcome if transfer is not None else None,
+    )
+
+
 def map_payout_decision(transfer: payout.Payout) -> dto.PayoutDecision:
     return dto.PayoutDecision(
         id=transfer.id, state=transfer.state, ceiling_usdc=_money(transfer.approved_ceiling)

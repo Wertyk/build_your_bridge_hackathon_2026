@@ -1,5 +1,10 @@
-"""Persist a payout before scheduling any provider actions."""
+"""Persist approved payout attempts before scheduling any provider actions."""
 
+from dataclasses import replace
+from decimal import Decimal
+from uuid import NAMESPACE_URL, uuid5
+
+from countersign.application.execute_batch import latest_attempts
 from countersign.application.ports import (
     BatchRepository,
     InvoiceRepository,
@@ -7,8 +12,8 @@ from countersign.application.ports import (
     PayoutConflict,
     PayoutRepository,
 )
-from countersign.domain.batch import BatchConflict, BatchNotFound
-from countersign.domain.payout import Payout
+from countersign.domain.batch import Batch, BatchConflict, BatchNotFound, InvoiceRecord
+from countersign.domain.payout import RETRYABLE_OUTCOMES, Payout, PayoutState, approval_ceiling
 
 __all__ = ["PaymentIdentityConflict", "StartPayout"]
 
@@ -28,27 +33,34 @@ class StartPayout:
         if not batch.approved:
             raise BatchConflict("The batch needs approval before payout")
         if len(batch.invoice_ids) != 1:
-            raise BatchConflict("Only single-invoice batches can be paid")
+            return self._start_batch(batch, key)
+        return self._start_single(batch, key)
 
-        invoice = self._invoices.get(batch.invoice_ids[0])
+    def _payable_invoice(self, invoice_id: str) -> InvoiceRecord:
+        invoice = self._invoices.get(invoice_id)
         if invoice is None:
             raise BatchNotFound("Invoice not found")
         if invoice.vop.blocked:
             raise BatchConflict("The invoice is blocked by payee verification")
+        return invoice
 
+    @staticmethod
+    def _new_payout(payout_id: str, key: str, invoice: InvoiceRecord, ceiling: Decimal) -> Payout:
+        return Payout(
+            id=payout_id,
+            idempotency_key=key,
+            qr=invoice.qr,
+            fiat_amount=invoice.fiat_amount,
+            fiat_currency=invoice.fiat_currency,
+            approved_ceiling=ceiling,
+            recipient=invoice.vop.bank_details,
+            verified_name=invoice.vop.bank_name,
+        )
+
+    def _start_single(self, batch: Batch, key: str) -> Payout:
+        invoice = self._payable_invoice(batch.invoice_ids[0])
         try:
-            return self._payouts.save(
-                Payout(
-                    id=batch.id,
-                    idempotency_key=key,
-                    qr=invoice.qr,
-                    fiat_amount=invoice.fiat_amount,
-                    fiat_currency=invoice.fiat_currency,
-                    approved_ceiling=batch.ceiling_usdc,
-                    recipient=invoice.vop.bank_details,
-                    verified_name=invoice.vop.bank_name,
-                )
-            )
+            return self._payouts.save(self._new_payout(batch.id, key, invoice, batch.ceiling_usdc))
         except PaymentIdentityConflict as error:
             existing = self._payouts.get(error.payout_id)
             if existing is None:
@@ -59,3 +71,46 @@ class StartPayout:
             if existing is None or existing.id != batch.id:
                 raise BatchConflict("The batch or idempotency key already has a payout") from None
             return existing
+
+    def _start_batch(self, batch: Batch, key: str) -> Payout:
+        while True:
+            if response_id := self._payouts.get_batch_request(batch.id, key):
+                return self._saved(response_id)
+
+            previous = self._payouts.list_for_batch(batch.id)
+            latest = latest_attempts(previous)
+            attempts = self._new_attempts(batch, key, latest)
+            response_id = (attempts[0] if attempts else latest[1]).id
+            try:
+                if self._payouts.enqueue_batch(batch.id, key, previous, attempts, response_id):
+                    return self._saved(response_id)
+            except PaymentIdentityConflict:
+                raise BatchConflict("An invoice's payment intent already has a payout") from None
+            except PayoutConflict:
+                raise BatchConflict("The batch or idempotency key already has a payout") from None
+
+    def _saved(self, payout_id: str) -> Payout:
+        payout = self._payouts.get(payout_id)
+        assert payout is not None
+        return payout
+
+    def _new_attempts(self, batch: Batch, key: str, latest: dict[int, Payout]) -> list[Payout]:
+        ceilings = [approval_ceiling(quote.usdc_amount) for quote in batch.quotes]
+        if sum(ceilings) > batch.ceiling_usdc:
+            raise BatchConflict("The row ceilings exceed the approved batch ceiling")
+
+        attempts = []
+        rows = zip(batch.invoice_ids, ceilings, strict=True)
+        for position, (invoice_id, ceiling) in enumerate(rows, start=1):
+            previous = latest.get(position)
+            if previous is not None and (
+                previous.state != PayoutState.REMAINDER_RETURNED
+                or previous.outcome not in RETRYABLE_OUTCOMES
+            ):
+                continue
+            attempt = previous.attempt + 1 if previous is not None else 1
+            invoice = self._payable_invoice(invoice_id)
+            row_key = str(uuid5(NAMESPACE_URL, f"urn:countersign:batch-row:{key}:{position}"))
+            payout = self._new_payout(f"{batch.id}-{position}-{attempt}", row_key, invoice, ceiling)
+            attempts.append(replace(payout, batch_id=batch.id, position=position, attempt=attempt))
+        return attempts

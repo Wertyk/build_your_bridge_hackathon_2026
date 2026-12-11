@@ -118,6 +118,7 @@ class BatchStatus(StrEnum):
     APPROVED = "approved"
     PAYING = "paying"
     PAID = "paid"
+    PARTIALLY_PAID = "partially_paid"
     FAILED = "failed"
 
 
@@ -132,6 +133,13 @@ class BatchCreate(WireModel):
         return invoice_ids
 
 
+class BatchRow(WireModel):
+    invoice_id: str
+    payout_id: str | None
+    state: PayoutState | None
+    outcome: PayoutState | None
+
+
 class Batch(WireModel):
     id: str
     invoice_ids: list[str]
@@ -140,7 +148,8 @@ class Batch(WireModel):
     required_approvals: int = Field(ge=0)
     status: BatchStatus
     quote: Quote | None = None
-    payout_id: str | None = None
+    payout_id: str | None = Field(default=None, description="Latest attempt of the first row.")
+    rows: list[BatchRow]
 
 
 class PayoutStarted(WireModel):

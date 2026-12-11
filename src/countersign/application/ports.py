@@ -1,5 +1,7 @@
 """Interfaces used by application use cases to access external capabilities."""
 
+from __future__ import annotations
+
 from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
@@ -138,6 +140,25 @@ class PayoutRepository(Protocol):
         ...
 
     def list(self) -> list[Payout]: ...
+
+    def list_for_batch(self, batch_id: str) -> list[Payout]:
+        """Return all attempts for the batch in the order they were enqueued."""
+        ...
+
+    def get_batch_request(self, batch_id: str, key: str) -> str | None:
+        """Return the payout ID originally returned for this batch request."""
+        ...
+
+    def enqueue_batch(
+        self,
+        batch_id: str,
+        key: str,
+        previous: list[Payout],
+        attempts: list[Payout],
+        response_id: str,
+    ) -> bool:
+        """Atomically enqueue attempts and save their response. False on a stale snapshot."""
+        ...
 
     def find_by_withdrawal_id(self, withdrawal_id: str) -> Payout | None: ...
 

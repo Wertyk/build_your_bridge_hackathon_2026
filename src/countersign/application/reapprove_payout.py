@@ -14,7 +14,7 @@ class ReapprovePayout:
         payout = self._payouts.get(payout_id)
         if payout is None:
             raise KeyError(payout_id)
-        batch = self._batches.get(payout_id)
+        batch = self._batches.get(payout.batch_id or payout.id)
         if batch is None or not batch.approved:
             raise InvalidTransition("An approved batch is required to reapprove a payout")
 

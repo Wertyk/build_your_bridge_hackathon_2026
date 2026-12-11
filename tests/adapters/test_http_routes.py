@@ -10,7 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import Mock
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import cv2
 import httpx
@@ -29,6 +29,7 @@ from countersign.domain.payout import (
     GaianStatus,
     LedgerStatus,
     Order,
+    OrderRejected,
     OrderStatus,
     Payout,
     PayoutRail,
@@ -480,6 +481,8 @@ def test_blocked_duplicate_and_multi_invoice_batches(scenario):
             assert (await _create_batch(client, [duplicate["id"]])).status_code == 409
             original = next(invoice for invoice in originals if not invoice["vop"]["blocked"])
             other = (await _upload(client, account="00123458")).json()
+            rejected = await _create_batch(client, [other["id"], blocked.json()["id"]])
+            assert rejected.status_code == 409
             batch = (await _create_batch(client, [original["id"], other["id"]])).json()
             batch_id = batch["id"]
             assert batch["ceilingUsdc"] == "2.5185186"
@@ -490,7 +493,135 @@ def test_blocked_duplicate_and_multi_invoice_batches(scenario):
             saved = (await client.get(f"/api/batches/{batch_id}")).json()
             assert {item["approver"] for item in saved["approvals"]} == {"Alice", "Bob"}
             assert saved["status"] == "approved"
+            assert (await _request_payout(client, batch_id)).status_code == 200
+
+    asyncio.run(workflow())
+
+
+def test_batch_rows_execute_in_order_resume_and_retry_only_the_failed_row(scenario, monkeypatch):
+    settings, gateway = scenario
+    requested = gateway.request_withdrawal
+    place_order = gateway.place_order
+    pause_second = True
+    app = create_app(settings)
+
+    def request_withdrawal(amount, destination, idempotency_key):
+        payouts = app.state.api_services.payouts.list()
+        active = next(payout for payout in payouts if payout.idempotency_key == idempotency_key)
+        assert [payout.id for payout in payouts if payout.active_vault] == [active.id]
+        assert all(
+            payout.state == PayoutState.REMAINDER_RETURNED
+            for payout in payouts
+            if payout.idempotency_key in gateway.withdrawal_keys
+        )
+        gateway.fiat_status = GaianStatus.AWAITING_DEPOSIT
+        gateway.transactions.clear()
+        return requested(amount, destination, idempotency_key)
+
+    def withdrawal_status(ref):
+        if pause_second and len(gateway.withdrawal_keys) == 2:
+            return Withdrawal(WithdrawalStatus.PENDING_APPROVAL)
+        return Withdrawal(WithdrawalStatus.SUCCESS, "funding-hash")
+
+    def order(quote_id, payer_address, key):
+        if len(gateway.withdrawal_keys) == 2:
+            raise OrderRejected("rejected")
+        return place_order(quote_id, payer_address, key)
+
+    def prepare_remainder(amount, treasury_address):
+        expected = "1.2592593" if len(gateway.withdrawal_keys) == 2 else "0.0246914"
+        assert (amount, treasury_address) == (Decimal(expected), RAIL.treasury_address)
+        return SignedTransaction("remainder-hash", "remainder-hash")
+
+    monkeypatch.setattr(gateway, "request_withdrawal", request_withdrawal)
+    monkeypatch.setattr(gateway, "withdrawal_status", withdrawal_status)
+    monkeypatch.setattr(gateway, "place_order", order)
+    monkeypatch.setattr(gateway, "prepare_remainder", prepare_remainder)
+    monkeypatch.setattr(bootstrap.ReflectorFxOracle, "usd_per_unit", lambda *_: None)
+
+    async def workflow():
+        nonlocal app, pause_second
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoice_ids = [
+                (await _upload(client, account=account)).json()["id"]
+                for account in ("00123456", "00123457", "00123458")
+            ]
+            created = (await _create_batch(client, invoice_ids)).json()
+            batch_id = created["id"]
+            payout_ids = [f"{batch_id}-{position}-1" for position in range(1, 4)]
+            assert created["rows"] == [
+                {"invoiceId": invoice, "payoutId": None, "state": None, "outcome": None}
+                for invoice in invoice_ids
+            ]
+            await _approve_batch(client, batch_id, ALICE)
             assert (await _request_payout(client, batch_id)).status_code == 409
+            await _approve_batch(client, batch_id, BOB)
+            first, repeated = await asyncio.gather(
+                _request_payout(client, batch_id), _request_payout(client, batch_id)
+            )
+            assert first.json() == repeated.json() == {"id": payout_ids[0]}
+            async with asyncio.timeout(5):
+                while len(gateway.withdrawal_keys) < 2:
+                    await asyncio.sleep(0.005)
+            pending = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert pending["status"] == "paying"
+            assert [row["payoutId"] for row in pending["rows"]] == payout_ids
+            assert pending["rows"][2]["state"] == "approved"
+            no_op_key = {"X-Idempotency-Key": "while-running"}
+            assert (await _request_payout(client, batch_id, no_op_key)).json() == first.json()
+
+        pause_second = False
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            await asyncio.wait_for(client.get(f"/api/payouts/{payout_ids[2]}/events"), 5)
+            partial = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert partial["status"] == "partially_paid"
+            assert [row["outcome"] for row in partial["rows"]] == [
+                "completed",
+                "failed",
+                "completed",
+            ]
+            assert gateway.withdrawal_keys == [
+                str(uuid5(NAMESPACE_URL, f"urn:countersign:batch-row:test-key:{position}"))
+                for position in range(1, 4)
+            ]
+            assert (await _request_payout(client, batch_id)).json() == first.json()
+            assert (await _request_payout(client, batch_id, no_op_key)).json() == first.json()
+            for position in (0, 2):
+                passport = await client.get(f"/api/passports/{payout_ids[position]}")
+                assert passport.status_code == 200, passport.text
+                invoice = (await client.get(f"/api/invoices/{invoice_ids[position]}")).json()
+                assert passport.json()["invoiceHash"] == invoice["invoiceHash"]
+            assert (await client.get(f"/api/passports/{payout_ids[1]}")).status_code == 404
+
+            retry_key = {"X-Idempotency-Key": "retry-second"}
+            retry = await _request_payout(client, batch_id, retry_key)
+            retried_id = f"{batch_id}-2-2"
+            assert retry.json() == {"id": retried_id}
+            await asyncio.wait_for(client.get(f"/api/payouts/{retried_id}/events"), 5)
+            final = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert final["status"] == "paid"
+            assert final["payoutId"] == payout_ids[0]
+            assert [row["payoutId"] for row in final["rows"]] == [
+                payout_ids[0],
+                retried_id,
+                payout_ids[2],
+            ]
+            assert (await _request_payout(client, batch_id, retry_key)).json() == retry.json()
+            assert len(gateway.withdrawal_keys) == 4
+            assert len(app.state.api_services.payouts.list()) == 4
+
+            new_invoice = (await _upload(client, account="00123459")).json()["id"]
+            overlapping = (await _create_batch(client, [new_invoice, invoice_ids[0]])).json()
+            overlapping_id = overlapping["id"]
+            await _approve_batch(client, overlapping_id, ALICE)
+            await _approve_batch(client, overlapping_id, BOB)
+            conflict = await _request_payout(
+                client, overlapping_id, {"X-Idempotency-Key": "overlap"}
+            )
+            assert conflict.status_code == 409
+            assert "payment intent" in conflict.json()["detail"]
+            assert app.state.api_services.payouts.list_for_batch(overlapping_id) == []
 
     asyncio.run(workflow())
 

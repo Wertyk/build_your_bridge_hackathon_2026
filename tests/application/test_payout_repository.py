@@ -1,5 +1,5 @@
 from dataclasses import replace
-from threading import Lock
+from threading import RLock
 
 from countersign.application.ports import PayoutConflict, VaultBusy
 from countersign.domain.payout import Payout
@@ -8,7 +8,8 @@ from countersign.domain.payout import Payout
 class MemoryPayoutRepository:
     def __init__(self):
         self.items: dict[str, Payout] = {}
-        self.lock = Lock()
+        self.lock = RLock()
+        self.requests = {}
 
     def get(self, payout_id):
         return self.items.get(payout_id)
@@ -30,6 +31,29 @@ class MemoryPayoutRepository:
 
     def list(self):
         return list(self.items.values())
+
+    def list_for_batch(self, batch_id):
+        with self.lock:
+            return [payout for payout in self.items.values() if payout.batch_id == batch_id]
+
+    def get_batch_request(self, batch_id, key):
+        with self.lock:
+            return self.requests.get((batch_id, key))
+
+    def enqueue_batch(self, batch_id, key, previous, attempts, response_id):
+        with self.lock:
+            if (batch_id, key) in self.requests or self.list_for_batch(batch_id) != previous:
+                return False
+            inserted = []
+            try:
+                for attempt in attempts:
+                    inserted.append(self.save(attempt).id)
+            except PayoutConflict:
+                for payout_id in inserted:
+                    del self.items[payout_id]
+                raise
+            self.requests[batch_id, key] = response_id
+            return True
 
     def save(self, payout):
         with self.lock:

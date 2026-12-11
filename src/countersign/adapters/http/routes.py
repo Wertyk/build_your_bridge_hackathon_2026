@@ -18,6 +18,7 @@ from countersign.application.approve_batch import ApproveBatch
 from countersign.application.build_passport import BuildPaymentPassport
 from countersign.application.cancel_payout import CancelPayout
 from countersign.application.create_batch import CreateBatch
+from countersign.application.execute_batch import latest_attempts
 from countersign.application.ingest_invoice import IngestInvoice
 from countersign.application.ports import (
     BatchRepository,
@@ -33,6 +34,7 @@ from countersign.domain.invoice import ExtractedFields, FieldValue
 from countersign.domain.payout import (
     TERMINAL_OUTCOMES,
     InvalidTransition,
+    Payout,
     PayoutEvent,
     PayoutState,
     amount,
@@ -331,16 +333,34 @@ async def upload_invoice(request: Request, operator: Operator, services: Service
     return await run_in_threadpool(_store_invoice, services, document, media_type, manual)
 
 
+def _batch_status(batch: Batch, attempts: dict[int, Payout]) -> dto.BatchStatus:
+    if not attempts:
+        return dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
+    if len(batch.invoice_ids) == 1:
+        payout = attempts[1]
+        outcome = payout.outcome or payout.state
+        if outcome == PayoutState.COMPLETED:
+            return dto.BatchStatus.PAID
+        if outcome in TERMINAL_OUTCOMES | {PayoutState.NEEDS_REAPPROVAL}:
+            return dto.BatchStatus.FAILED
+    elif all(payout.state == PayoutState.REMAINDER_RETURNED for payout in attempts.values()):
+        successes = sum(payout.outcome == PayoutState.COMPLETED for payout in attempts.values())
+        if successes == len(batch.invoice_ids):
+            return dto.BatchStatus.PAID
+        return dto.BatchStatus.PARTIALLY_PAID if successes else dto.BatchStatus.FAILED
+    return dto.BatchStatus.PAYING
+
+
 def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
-    payout = services.payouts.get(services.batch_payout_ids.get(batch.id, batch.id))
-    if payout is None:
-        status = dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
-    elif (payout.outcome or payout.state) == PayoutState.COMPLETED:
-        status = dto.BatchStatus.PAID
-    elif (payout.outcome or payout.state) in TERMINAL_OUTCOMES | {PayoutState.NEEDS_REAPPROVAL}:
-        status = dto.BatchStatus.FAILED
+    if len(batch.invoice_ids) == 1:
+        payout = services.payouts.get(services.batch_payout_ids.get(batch.id, batch.id))
+        attempts = {1: payout} if payout is not None else {}
     else:
-        status = dto.BatchStatus.PAYING
+        attempts = latest_attempts(services.payouts.list_for_batch(batch.id))
+    rows = [
+        mapping.map_batch_row(invoice_id, attempts.get(position))
+        for position, invoice_id in enumerate(batch.invoice_ids, start=1)
+    ]
     return dto.Batch(
         id=batch.id,
         invoice_ids=list(batch.invoice_ids),
@@ -354,9 +374,10 @@ def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
             for name, at in batch.approvals
         ],
         required_approvals=batch.required_approvals,
-        status=status,
+        status=_batch_status(batch, attempts),
         quote=mapping.map_quote(batch.quote),
-        payout_id=payout.id if payout is not None else None,
+        payout_id=rows[0].payout_id,
+        rows=rows,
     )
 
 
@@ -517,18 +538,16 @@ def payout_events(id: str, services: Services) -> PayoutStreamResponse:
 
 def _read_passport(id: str, services: ApiServices) -> dto.Passport:
     payout = services.payouts.get(id)
-    batch_id = next(
+    if payout is None or PayoutState.COMPLETED not in (payout.state, payout.outcome):
+        raise HTTPException(404, "Completed payout passport not found")
+    batch_id = payout.batch_id or next(
         (batch_id for batch_id, payout_id in services.batch_payout_ids.items() if payout_id == id),
         id,
     )
     batch = services.batches.get(batch_id)
-    if (
-        payout is None
-        or batch is None
-        or not (payout.state == PayoutState.COMPLETED or payout.outcome == PayoutState.COMPLETED)
-    ):
+    if batch is None:
         raise HTTPException(404, "Completed payout passport not found")
-    invoice = services.invoices.get(batch.invoice_ids[0])
+    invoice = services.invoices.get(batch.invoice_ids[payout.position - 1])
     if invoice is None:
         raise HTTPException(404, "Completed payout passport not found")
 

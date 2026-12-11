@@ -114,6 +114,7 @@
                 "type": "null"
               }
             ],
+            "description": "Latest attempt of the first row.",
             "title": "Payoutid"
           },
           "quote": {
@@ -131,6 +132,13 @@
             "title": "Requiredapprovals",
             "type": "integer"
           },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/BatchRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/BatchStatus"
           }
@@ -143,7 +151,8 @@
           "requiredApprovals",
           "status",
           "quote",
-          "payoutId"
+          "payoutId",
+          "rows"
         ],
         "title": "Batch",
         "type": "object"
@@ -167,12 +176,61 @@
         "title": "BatchCreate",
         "type": "object"
       },
+      "BatchRow": {
+        "additionalProperties": false,
+        "properties": {
+          "invoiceId": {
+            "title": "Invoiceid",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PayoutState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payoutId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutid"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PayoutState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "invoiceId",
+          "payoutId",
+          "state",
+          "outcome"
+        ],
+        "title": "BatchRow",
+        "type": "object"
+      },
       "BatchStatus": {
         "enum": [
           "awaiting_approval",
           "approved",
           "paying",
           "paid",
+          "partially_paid",
           "failed"
         ],
         "title": "BatchStatus",

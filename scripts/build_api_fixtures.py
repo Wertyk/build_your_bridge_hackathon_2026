@@ -16,6 +16,7 @@ from countersign.adapters.http.dto import (
     PayoutEvent,
 )
 from countersign.adapters.http.mapping import (
+    map_batch_row,
     map_invoice,
     map_payment_passport,
     map_payout_event,
@@ -105,6 +106,7 @@ def build_payout_fixtures(invoice: InvoiceRecord) -> tuple[Batch, list[PayoutEve
         status=BatchStatus.PAID,
         quote=map_quote(quote),
         payout_id=record.id,
+        rows=[map_batch_row(invoice.id, record)],
     )
     return batch, events, passport_dto
 
@@ -134,7 +136,12 @@ def main() -> None:
 
     batch, events, passport = build_payout_fixtures(records["match"])
     awaiting_approval = batch.model_copy(
-        update={"approvals": [], "status": BatchStatus.AWAITING_APPROVAL, "payout_id": None}
+        update={
+            "approvals": [],
+            "status": BatchStatus.AWAITING_APPROVAL,
+            "payout_id": None,
+            "rows": [map_batch_row(records["match"].id, None)],
+        }
     )
     batch_json = batch.model_dump(mode="json", by_alias=True)
     _write_json(args.output_dir / "invoices.json", invoice_json)

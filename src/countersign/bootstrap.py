@@ -30,7 +30,6 @@ from countersign.adapters.http.auth import OperatorTokens
 from countersign.adapters.http.dto import ApiMeta, InjectedText
 from countersign.adapters.http.health import router as health_router
 from countersign.adapters.http.routes import ApiServices
-from countersign.adapters.http.sse import stops_polling
 from countersign.adapters.http.webhooks import WebhookServices
 from countersign.adapters.http.webhooks import router as webhook_router
 from countersign.adapters.llm.factory import build_invoice_field_extractor
@@ -60,6 +59,7 @@ from countersign.application.apply_provider_event import ApplyProviderEvent
 from countersign.application.approve_batch import ApproveBatch
 from countersign.application.build_passport import BuildPaymentPassport
 from countersign.application.create_batch import CreateBatch
+from countersign.application.execute_batch import ExecuteBatch
 from countersign.application.execute_payout import ExecutePayout
 from countersign.application.ingest_invoice import IngestInvoice
 from countersign.application.ports import (
@@ -78,7 +78,7 @@ from countersign.application.start_payout import PaymentIdentityConflict, StartP
 from countersign.application.verify_payee import VerifyPayee
 from countersign.domain.batch import Batch
 from countersign.domain.passport import OracleRate
-from countersign.domain.payout import Payout, PayoutRail, WithdrawalRef
+from countersign.domain.payout import Payout, PayoutRail, WithdrawalRef, stops_polling
 from countersign.domain.qr import ParsedQr
 from countersign.domain.vop import VopResult
 from countersign.entrypoints.settings import Settings
@@ -262,7 +262,7 @@ class PayoutPoller:
         self, payouts: PayoutRepository, execute: ExecutePayout, *, interval: float = 3
     ) -> None:
         self._payouts = payouts
-        self._execute = execute
+        self._execute = ExecuteBatch(payouts, execute)
         self._interval = interval
         self._stopping = asyncio.Event()
         self._tasks: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
@@ -278,9 +278,19 @@ class PayoutPoller:
         self._tasks[payout_id] = (asyncio.create_task(self._poll(payout_id, wake)), wake)
 
     async def resume(self, batches: BatchRepository) -> None:
+        resumed_batches = set()
         for payout in await run_in_threadpool(self._payouts.list):
-            if not stops_polling(payout.state) and await run_in_threadpool(batches.get, payout.id):
-                self.schedule(payout.id)
+            batch_id = payout.batch_id
+            if batch_id is None:
+                if not stops_polling(payout.state) and await run_in_threadpool(
+                    batches.get, payout.id
+                ):
+                    self.schedule(payout.id)
+            elif batch_id not in resumed_batches:
+                resumed_batches.add(batch_id)
+                current = await run_in_threadpool(self._execute.current, batch_id)
+                if current is not None and not stops_polling(current.state):
+                    self.schedule(current.id)
 
     async def close(self) -> None:
         self._stopping.set()
@@ -296,11 +306,13 @@ class PayoutPoller:
             while not self._stopping.is_set():
                 wake.clear()
                 try:
-                    snapshot = await run_in_threadpool(self._payouts.get, payout_id)
-                    if snapshot is None or stops_polling(snapshot.state):
-                        return
                     payout = await run_in_threadpool(self._execute.run, payout_id)
-                    if stops_polling(payout.state):
+                    if payout is None or stops_polling(payout.state):
+                        if wake.is_set():
+                            continue
+                        return
+                    if payout.id != payout_id:
+                        self.schedule(payout.id)
                         return
                     delay = self._interval
                 except VaultBusy:

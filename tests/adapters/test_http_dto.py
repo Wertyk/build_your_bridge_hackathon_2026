@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from countersign.adapters.http.dto import (
     Approval,
     Batch,
+    BatchRow,
     Fx,
     InjectedText,
     PayoutEvent,
@@ -143,6 +144,7 @@ def test_batch_serializes_approval_records_and_nullable_fields():
         approvals=[Approval(approver="Operator", at=NOW, source="countersign")],
         required_approvals=2,
         status="awaiting_approval",
+        rows=[BatchRow(invoice_id="invoice-id", payout_id=None, state=None, outcome=None)],
     )
 
     assert batch.model_dump(mode="json") == {
@@ -156,6 +158,7 @@ def test_batch_serializes_approval_records_and_nullable_fields():
         "status": "awaiting_approval",
         "quote": None,
         "payoutId": None,
+        "rows": [{"invoiceId": "invoice-id", "payoutId": None, "state": None, "outcome": None}],
     }
 
 
@@ -168,6 +171,7 @@ def test_batch_rejects_unknown_status():
             approvals=[],
             required_approvals=2,
             status="pending_approval",
+            rows=[BatchRow(invoice_id="invoice-id", payout_id=None, state=None, outcome=None)],
         )
 
 

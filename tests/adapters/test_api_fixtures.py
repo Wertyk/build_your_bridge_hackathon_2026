@@ -178,7 +178,15 @@ def test_awaiting_approval_fixture_uses_the_same_recorded_batch():
     assert awaiting.approvals == []
     assert awaiting.payout_id is None
     assert json.loads(approval_json)["payoutId"] is None
-    state_fields = {"status", "approvals", "payout_id"}
+    assert awaiting.rows[0].model_dump(mode="json") == {
+        "invoiceId": paid.rows[0].invoice_id,
+        "payoutId": None,
+        "state": None,
+        "outcome": None,
+    }
+    assert paid.rows[0].payout_id == paid.payout_id
+    assert paid.rows[0].outcome == "completed"
+    state_fields = {"status", "approvals", "payout_id", "rows"}
     assert awaiting.model_dump(exclude=state_fields) == paid.model_dump(exclude=state_fields)
 
 

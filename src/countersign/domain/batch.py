@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from decimal import ROUND_CEILING, Context, Decimal
+from decimal import Decimal
 
-from countersign.domain.payout import Quote, amount
+from countersign.domain.payout import Quote, amount, approval_ceiling
 from countersign.domain.vop import VopResult
 
 
@@ -58,9 +58,7 @@ class Batch:
     def for_approval(
         cls, batch_id: str, invoice_ids: tuple[str, ...], quorum: int, quotes: tuple[Quote, ...]
     ) -> "Batch":
-        context = Context(prec=32, rounding=ROUND_CEILING)
-        total = sum(quote.usdc_amount for quote in quotes)
-        ceiling = context.quantize(context.multiply(total, Decimal("1.02")), Decimal("0.0000001"))
+        ceiling = sum((approval_ceiling(quote.usdc_amount) for quote in quotes), Decimal(0))
         return cls(batch_id, invoice_ids, quorum, quotes, amount(ceiling))
 
     @property

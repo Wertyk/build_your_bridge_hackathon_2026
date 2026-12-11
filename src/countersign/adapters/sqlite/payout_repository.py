@@ -1,5 +1,7 @@
 """Persist immutable payout snapshots with unique intents and atomic revisions."""
 
+from __future__ import annotations
+
 import json
 import sqlite3
 from contextlib import closing
@@ -54,6 +56,20 @@ _UPDATE = """
 UPDATE payouts SET active_vault = ?, revision = ?, payload = ?
 WHERE id = ? AND idempotency_key = ? AND revision = ? AND payment_identity IS ?
 """
+_BATCH_REQUESTS = """
+CREATE TABLE IF NOT EXISTS batch_payout_requests (
+    batch_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    payout_id TEXT NOT NULL,
+    PRIMARY KEY (batch_id, request_key)
+)
+"""
+_BATCH_QUEUE = """
+SELECT payload, revision FROM payouts WHERE json_extract(payload, '$.batch_id') = ? ORDER BY rowid
+"""
+_BATCH_RESPONSE = """
+SELECT payout_id FROM batch_payout_requests WHERE batch_id = ? AND request_key = ?
+"""
 
 
 class PayoutMigrationError(RuntimeError):
@@ -74,6 +90,12 @@ def _encode_value(value: object) -> str:
     if isinstance(value, datetime):
         return value.isoformat()
     raise TypeError(f"Cannot persist {type(value).__name__}")
+
+
+def _encode_snapshot(payout: Payout) -> str:
+    fields = asdict(payout)
+    del fields["revision"]
+    return json.dumps(fields, default=_encode_value, separators=(",", ":"))
 
 
 def _decode_snapshot(payload: str, revision: int) -> Payout:
@@ -121,6 +143,10 @@ class SQLitePayoutRepository:
         with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(_SCHEMA)
+            conn.execute(_BATCH_REQUESTS)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS payouts_batch ON payouts(json_extract(payload, '$.batch_id'))"
+            )
             if "payment_identity" not in {
                 row[1] for row in conn.execute("PRAGMA table_info(payouts)")
             }:
@@ -172,6 +198,42 @@ class SQLitePayoutRepository:
             rows = conn.execute("SELECT payload, revision FROM payouts ORDER BY id").fetchall()
         return [_decode_snapshot(*row) for row in rows]
 
+    def list_for_batch(self, batch_id: str) -> list[Payout]:
+        with closing(sqlite3.connect(self._path)) as conn:
+            return self._batch_queue(conn, batch_id)
+
+    @staticmethod
+    def _batch_queue(conn: sqlite3.Connection, batch_id: str) -> list[Payout]:
+        return [_decode_snapshot(*row) for row in conn.execute(_BATCH_QUEUE, (batch_id,))]
+
+    def get_batch_request(self, batch_id: str, key: str) -> str | None:
+        with closing(sqlite3.connect(self._path)) as conn:
+            row = conn.execute(_BATCH_RESPONSE, (batch_id, key)).fetchone()
+        return row[0] if row is not None else None
+
+    def enqueue_batch(
+        self,
+        batch_id: str,
+        key: str,
+        previous: list[Payout],
+        attempts: list[Payout],
+        response_id: str,
+    ) -> bool:
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if (
+                conn.execute(_BATCH_RESPONSE, (batch_id, key)).fetchone()
+                or self._batch_queue(conn, batch_id) != previous
+            ):
+                return False
+            for attempt in attempts:
+                saved = replace(attempt, revision=1)
+                self._insert(conn, saved, _encode_snapshot(saved), _payment_identity(saved.qr))
+            conn.execute(
+                "INSERT INTO batch_payout_requests VALUES (?, ?, ?)", (batch_id, key, response_id)
+            )
+        return True
+
     def find_by_withdrawal_id(self, withdrawal_id: str) -> Payout | None:
         return self._find_by_provider_id("$.withdrawal_ref.id", withdrawal_id)
 
@@ -186,36 +248,39 @@ class SQLitePayoutRepository:
             ).fetchall()
         return _decode_snapshot(*rows[0]) if len(rows) == 1 else None
 
+    def _insert(
+        self, conn: sqlite3.Connection, saved: Payout, payload: str, identity: str | None
+    ) -> None:
+        cursor = conn.execute(
+            _INSERT,
+            (
+                saved.id,
+                saved.idempotency_key,
+                saved.active_vault,
+                saved.revision,
+                payload,
+                identity,
+            ),
+        )
+        if cursor.rowcount == 1:
+            return
+        if not conn.execute(
+            "SELECT 1 FROM payouts WHERE id = ? OR idempotency_key = ?",
+            (saved.id, saved.idempotency_key),
+        ).fetchone():
+            existing = self._find_intent(conn, identity)
+            if existing is not None:
+                raise PaymentIdentityConflict(existing[0])
+        raise PayoutConflict(saved.id)
+
     def save(self, payout: Payout) -> Payout:
         saved = replace(payout, revision=payout.revision + 1)
-        fields = asdict(saved)
-        del fields["revision"]
-        payload = json.dumps(fields, default=_encode_value, separators=(",", ":"))
+        payload = _encode_snapshot(saved)
         identity = _payment_identity(saved.qr)
         try:
             with closing(sqlite3.connect(self._path)) as conn, conn:
                 if payout.revision == 0:
-                    cursor = conn.execute(
-                        _INSERT,
-                        (
-                            saved.id,
-                            saved.idempotency_key,
-                            saved.active_vault,
-                            saved.revision,
-                            payload,
-                            identity,
-                        ),
-                    )
-                    if (
-                        cursor.rowcount == 0
-                        and not conn.execute(
-                            "SELECT 1 FROM payouts WHERE id = ? OR idempotency_key = ?",
-                            (saved.id, saved.idempotency_key),
-                        ).fetchone()
-                    ):
-                        existing = self._find_intent(conn, identity)
-                        if existing is not None:
-                            raise PaymentIdentityConflict(existing[0])
+                    self._insert(conn, saved, payload, identity)
                 else:
                     cursor = conn.execute(
                         _UPDATE,
@@ -229,8 +294,8 @@ class SQLitePayoutRepository:
                             identity,
                         ),
                     )
-                if cursor.rowcount != 1:
-                    raise PayoutConflict(payout.id)
+                    if cursor.rowcount != 1:
+                        raise PayoutConflict(payout.id)
         except sqlite3.IntegrityError as error:
             # The INSERT handles ID/key conflicts explicitly; UPDATE leaves both columns intact.
             if error.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
