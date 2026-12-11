@@ -125,9 +125,11 @@ export function toVerdictView(invoice: Invoice, fileName?: string, paidAt?: stri
       `Outcome: Blocked (${outcomeMeta[vop.outcome].label})`,
       `Received: ${formatUtcDateTime(invoice.receivedAt)}`,
     ].join(' · '),
-    blockedGuidance: vop.blocked
-      ? `Contact ${invoice.supplierName.trim() || 'the supplier'} through a channel you already trust. Countersign will not pay this QR.`
-      : null,
+    blockedGuidance: !vop.blocked
+      ? null
+      : vop.outcome === 'DUPLICATE_INVOICE'
+        ? 'Check the earlier invoice in Batches or Passports. Countersign will not pay this QR again.'
+        : `Contact ${invoice.supplierName.trim() || 'the supplier'} through a channel you already trust. Countersign will not pay this QR.`,
     outcome: vop.outcome,
     blocked: vop.blocked,
     sentence: sentenceFor(invoice),
