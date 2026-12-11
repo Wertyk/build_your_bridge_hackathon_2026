@@ -85,6 +85,7 @@ export type TimelineStage = {
   orderId?: string | null
   requotes?: Requote[]
   terminal?: TerminalStep
+  notice?: { message: string; at: string; time: string }
   checks?: (XdrCheck & { label: string })[]
 }
 
@@ -195,12 +196,20 @@ export function presentTimeline(
     } else {
       const key = stepKey(event)
       if (key !== 'approved') {
-        reached.set(key, event)
+        // A notice (a retry or a re-quote) repeats a stage already reached: keep when it happened.
+        if (!(event.message && reached.has(key))) reached.set(key, event)
         currentStage = key as PlannedStage
       }
     }
   }
 
+  const notice = last?.message && !didFail(last.step) && last.step !== 'needs_reapproval' && !requoteApprovalCount(last)
+    ? { message: last.message, at: last.at, time: formatUtcDateTime(last.at, true) }
+    : undefined
+  // The server returns to vault_funded while it requests a replacement quote.
+  const noticeStage = last?.step === 'vault_funded' && notice?.message === 'Quote expired. Requesting a new price.'
+    ? 'quoted'
+    : currentStage
   const wasCancelled = terminal?.step === 'cancelled'
   const stopped = Boolean(terminal || last?.step === 'needs_reapproval' || last?.step === 'remainder_returned')
   const stageIndex = Math.max(
@@ -230,6 +239,7 @@ export function presentTimeline(
       transaction: hash && showHash && !sameTransaction ? { hash, url: stellarTransactionUrl(hash, network) } : undefined,
       orderId: id === 'ordered' ? orderId : null,
       terminal: problem ? { label: stageLabels[problem.step], at: problem.at, message: problem.message } : undefined,
+      notice: id === noticeStage ? notice : undefined,
       requotes: id === 'quoted' ? requotes : undefined,
       checks: id === 'xdr_verified' ? checkEvent?.xdrChecks?.map((check) => ({
         ...check, label: xdrCheckLabels.get(check.name) ?? check.name,

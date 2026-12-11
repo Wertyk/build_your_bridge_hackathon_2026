@@ -11,6 +11,7 @@ from test_payout_repository import MemoryPayoutRepository
 
 from countersign.adapters.gaian import GaianClient, GaianError
 from countersign.adapters.gaian.gateway import GaianOffRampGateway
+from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
 from countersign.application.execute_payout import ExecutePayout
 from countersign.domain.payout import (
     GaianStatus,
@@ -359,18 +360,36 @@ def test_publisher_timeout_keeps_saved_withdrawal(scenario, monkeypatch):
     assert gateways.logs.count("withdrawal") == 1
 
 
-def test_ambiguous_order_creation_stays_on_same_quote_after_its_expiration(scenario):
-    execute, _, gateways, clock, _ = scenario
+def test_restart_refunds_at_quote_expiry_after_lost_order_response(scenario, tmp_path):
+    _, repo, gateways, clock, events = scenario
+    path = tmp_path / "payouts.sqlite"
+    persisted = SQLitePayoutRepository(path)
+    persisted.save(replace(repo.get("payout"), revision=0))
+    execute = ExecutePayout(persisted, gateways, gateways, gateways, events, clock, RAIL)
     gateways.balance = D(10)
     gateways.timeout = "place_order"
     with pytest.raises(TimeoutError):
         execute.run("payout")
+    saved = persisted.get("payout")
+    assert saved.order_request_key in gateways.orders
+    assert saved.order is None
+
     gateways.hide_recovered_order = True
-    clock.time = gateways.quotes[0].expires_at
-    assert execute.run("payout").state == S.QUOTED
+    clock.time = saved.quote.expires_at
+    reopened = SQLitePayoutRepository(path)
+    restarted = ExecutePayout(reopened, gateways, gateways, gateways, events, clock, RAIL)
+    refunded = restarted.run("payout")
+    assert refunded.state == S.REMAINDER_RETURNED
+    assert refunded.outcome == S.FAILED
+    assert refunded.can_retry()
+    assert (refunded.quote, refunded.order_request_key) == (saved.quote, saved.order_request_key)
+    assert refunded.order is refunded.payment is None
+    assert reopened.get("payout") == refunded
     assert len(gateways.quotes) == 1
     assert gateways.logs.count("place_order") == 1
-    assert not gateways.transactions
+    assert gateways.logs.count("prepare_remainder") == 1
+    assert gateways.transactions == {"remainder-hash": LedgerStatus.CONFIRMED}
+    assert gateways.balance == 0
 
 
 def test_concurrent_click_does_not_send_another_order_request(scenario, monkeypatch):
@@ -691,10 +710,10 @@ def test_gaian_order_rejection_refunds_funded_vault_once(scenario, execute_with_
 
 
 @pytest.mark.parametrize("http_status", [None, 408, 409, 422, 429, 503])
-def test_gaian_ambiguous_order_keeps_funded_vault_and_never_reposts(
+def test_gaian_ambiguous_order_waits_then_refunds_without_reposting(
     scenario, execute_with_gaian, respx_mock, http_status
 ):
-    execute, repo, gateways, clock, _ = scenario
+    execute, repo, gateways, clock, events = scenario
     gateways.balance = D(10)
     for _ in range(3):
         execute.step("payout")
@@ -708,13 +727,29 @@ def test_gaian_ambiguous_order_keeps_funded_vault_and_never_reposts(
     with pytest.raises(GaianError):
         execute_with_gaian.run("payout")
     saved = repo.get("payout")
-    clock.time = saved.quote.expires_at
     assert saved.state == S.QUOTED
     assert saved.order_request_key
     assert execute_with_gaian.run("payout") == saved
     assert route.call_count == 1
     assert gateways.balance == D(10)
     assert "prepare_remainder" not in gateways.logs
+
+    clock.time = saved.quote.expires_at
+    refunded = execute_with_gaian.run("payout")
+    assert refunded.state == S.REMAINDER_RETURNED
+    assert refunded.outcome == S.FAILED
+    assert refunded.order is refunded.payment is None
+    assert refunded.can_retry()
+    assert refunded.failure_reason == (
+        "Gaian did not confirm the order before the quote expired. "
+        "No USDC was sent to Gaian; the vault returns it to the treasury."
+    )
+    assert events[-2].step == S.FAILED
+    assert events[-2].failure_reason == refunded.failure_reason
+    assert execute_with_gaian.run("payout") == refunded
+    assert route.call_count == 1
+    assert gateways.logs.count("prepare_remainder") == 1
+    assert gateways.balance == 0
 
 
 @pytest.mark.parametrize(("checkpoint", "steps"), [(S.SIGNED, 6), (S.SUBMITTED, 7)])
@@ -742,10 +777,10 @@ def test_final_ledger_failure_sets_stellar_status_and_preserves_gaian(scenario, 
 
 
 @pytest.mark.parametrize(
-    ("quoted_name", "expected"),
-    [("Another Holder", S.NEEDS_REAPPROVAL), ("orchid supply", S.REMAINDER_RETURNED)],
+    ("quoted_name", "outcome"),
+    [("Another Holder", S.FAILED), ("orchid supply", S.COMPLETED)],
 )
-def test_fresh_quote_checks_the_verified_bank_name(scenario, quoted_name, expected):
+def test_fresh_quote_checks_the_verified_bank_name(scenario, quoted_name, outcome):
     execute, repo, gateways, _, events = scenario
     repo.save(replace(repo.get("payout"), verified_name="Orchid Súpplý Ltd"))
     gateways.balance = D(10)
@@ -753,25 +788,19 @@ def test_fresh_quote_checks_the_verified_bank_name(scenario, quoted_name, expect
 
     payout = execute.run("payout")
 
-    assert payout.state == expected
-    if expected == S.NEEDS_REAPPROVAL:
+    assert payout.state == S.REMAINDER_RETURNED
+    assert payout.outcome == outcome
+    if outcome == S.FAILED:
         assert not gateways.orders
-        assert payout.failure_reason == "Bank account holder changed since approval: Another Holder"
-        assert events[-1].failure_reason == payout.failure_reason
-
-
-def test_reapproval_binds_the_new_holder_and_checks_the_following_quote(scenario):
-    execute, repo, gateways, clock, _ = scenario
-    repo.save(replace(repo.get("payout"), verified_name="Orchid Supply"))
-    gateways.balance = D(10)
-    gateways.recipient_name = "Second Holder"
-    paused = execute.run("payout")
-    assert paused.state == S.NEEDS_REAPPROVAL
-
-    repo.save(paused.reapprove("Alice", clock.now(), required=1))
-    gateways.recipient_name = "Third Holder"
-    paused = execute.run("payout")
-    assert paused.failure_reason == "Bank account holder changed since approval: Third Holder"
-    assert paused.verified_name == "Orchid Supply"
-    assert paused.reapproved_name == "Second Holder"
-    assert not gateways.orders
+        assert payout.order_request_key is payout.payment is None
+        assert not payout.can_retry()
+        assert payout.remainder_due() == D(10)
+        assert gateways.balance == 0
+        assert payout.failure_reason == (
+            "Bank account holder changed since the check: Another Holder. "
+            "Countersign will not pay this account."
+        )
+        assert repo.get("payout").failure_reason == payout.failure_reason
+        assert events[-2].step == S.FAILED
+        assert events[-2].failure_reason == payout.failure_reason
+        assert all(event.step != S.NEEDS_REAPPROVAL for event in events)

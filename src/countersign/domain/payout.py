@@ -328,6 +328,7 @@ class Payout:
     failure_reason: str | None = None
     revision: int = 0
     verified_name: str | None = None
+    # Older SQLite snapshots include this field.
     reapproved_name: str | None = None
     funded_amount: Decimal | None = None
     reapproval_round: int = 0
@@ -338,6 +339,7 @@ class Payout:
     position: int = 1
     attempt: int = 1
     paid_at: datetime | None = None
+    holder_changed: bool = False
 
     def __post_init__(self) -> None:
         if not self.id.strip() or not self.idempotency_key.strip():
@@ -403,6 +405,11 @@ class Payout:
 
     def reapprove(self, operator: str, at: datetime, required: int) -> "Payout":
         quote = self._decision_quote()
+        if self.bank_holder_changed(quote):
+            raise InvalidTransition(
+                "Bank account holder changed since the check. "
+                "Cancel the payout and upload the invoice again."
+            )
         voters = {vote.operator for vote in self.reapprovals if vote.round == self.reapproval_round}
         if operator in voters:
             return self
@@ -417,7 +424,6 @@ class Payout:
             PayoutState.VAULT_FUNDED,
             funded_amount=self.funded_amount or self.approved_ceiling,
             approved_ceiling=ceiling,
-            reapproved_name=quote.recipient_name or self.reapproved_name,
             reapprovals=votes,
             quote=None,
             failure_reason=None,
@@ -432,17 +438,23 @@ class Payout:
         )
 
     def account_holder(self, bank_name: str | None) -> str | None:
-        # A fresh quote can identify a different holder after explicit reapproval.
-        return (
-            self.reapproved_name or bank_name or (self.quote.recipient_name if self.quote else None)
-        )
+        return bank_name or (self.quote.recipient_name if self.quote else None)
 
     def bank_holder_changed(self, quote: Quote) -> bool:
-        approved_name = self.reapproved_name or self.verified_name
         return bool(
-            approved_name
+            self.verified_name
             and quote.recipient_name
-            and normalize_name(approved_name) != normalize_name(quote.recipient_name)
+            and normalize_name(self.verified_name) != normalize_name(quote.recipient_name)
+        )
+
+    def fail_for_holder_change(self, quote: Quote) -> "Payout":
+        return self.transition(
+            PayoutState.FAILED,
+            holder_changed=True,
+            failure_reason=(
+                f"Bank account holder changed since the check: {quote.recipient_name}. "
+                "Countersign will not pay this account."
+            ),
         )
 
     def accepts_price(self, quote: Quote) -> bool:
@@ -459,9 +471,13 @@ class Payout:
         return self.state == PayoutState.REMAINDER_RETURNED and self.outcome in RETRYABLE_OUTCOMES
 
     def can_retry(self) -> bool:
-        return self.refunded_failure and (
-            self.payment is None
-            or self.stellar_status in {StellarStatus.FAILED, StellarStatus.EXPIRED}
+        return (
+            self.refunded_failure
+            and not self.holder_changed
+            and (
+                self.payment is None
+                or self.stellar_status in {StellarStatus.FAILED, StellarStatus.EXPIRED}
+            )
         )
 
     def remainder_due(self) -> Decimal:

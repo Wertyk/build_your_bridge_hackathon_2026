@@ -236,49 +236,53 @@ class ExecutePayout:
         quote = payout.quote
         assert quote is not None
         key = payout.order_request_key
-        try:
-            if key is not None:
-                # A crash or timeout can leave an order without a locally known orderId.
-                order = self._offramp.recover_order(quote.id, self._rail.vault_address, key)
-                if order is None:
-                    return payout
-            else:
-                if quote.is_expired(self._clock.now()):
-                    return self._requote(payout)
-                if quote.recipient is None or quote.recipient != payout.recipient:
-                    return self._fail(payout, "quote recipient differs from verified payee")
-                if not payout.matches_fiat_terms(quote):
-                    return self._fail(payout, "Quote does not match the approved fiat terms")
-                if payout.bank_holder_changed(quote):
-                    return self._persist(
-                        payout,
-                        payout.needs_reapproval(
-                            f"Bank account holder changed since approval: {quote.recipient_name}"
-                        ),
-                    )
-                if not payout.accepts_price(quote):
-                    return self._persist(
-                        payout, payout.needs_reapproval("Quote exceeds the approved USDC ceiling")
-                    )
-                funded_amount = payout.funded_amount
-                if funded_amount is not None:
-                    balance = amount(self._ledger.usdc_balance(self._rail.vault_address))
-                    if quote.usdc_amount > balance:
-                        return self._persist(
-                            payout, payout.needs_reapproval("Quote exceeds the funded USDC amount")
-                        )
-                    funded_amount = balance
-
-                key = sha256(f"{payout.idempotency_key}\0{quote.id}".encode()).hexdigest()
-                payout = self._persist(
-                    payout,
-                    replace(payout, order_request_key=key, funded_amount=funded_amount),
-                )
-                order = self._offramp.place_order(quote.id, self._rail.vault_address, key)
-        except QuoteExpired:
+        if key is None and quote.is_expired(self._clock.now()):
             return self._requote(payout)
-        except OrderRejected as rejection:
-            return self._fail(payout, str(rejection))
+        if payout.bank_holder_changed(quote):
+            return self._persist(payout, payout.fail_for_holder_change(quote))
+
+        if key is not None:
+            order = self._offramp.recover_order(quote.id, self._rail.vault_address, key)
+            if order is None:
+                if payout.order is None and quote.is_expired(self._clock.now()):
+                    # A deposit needs the order response's XDR signed by the vault.
+                    # Without a saved order there was no XDR to sign. After quote
+                    # expiry we abandon any order that may have been created.
+                    return self._fail(
+                        payout,
+                        "Gaian did not confirm the order before the quote expired. "
+                        "No USDC was sent to Gaian; the vault returns it to the treasury.",
+                    )
+                return payout
+        else:
+            if quote.recipient is None or quote.recipient != payout.recipient:
+                return self._fail(payout, "quote recipient differs from verified payee")
+            if not payout.matches_fiat_terms(quote):
+                return self._fail(payout, "Quote does not match the approved fiat terms")
+            if not payout.accepts_price(quote):
+                return self._persist(
+                    payout, payout.needs_reapproval("Quote exceeds the approved USDC ceiling")
+                )
+            funded_amount = payout.funded_amount
+            if funded_amount is not None:
+                balance = amount(self._ledger.usdc_balance(self._rail.vault_address))
+                if quote.usdc_amount > balance:
+                    return self._persist(
+                        payout, payout.needs_reapproval("Quote exceeds the funded USDC amount")
+                    )
+                funded_amount = balance
+
+            key = sha256(f"{payout.idempotency_key}\0{quote.id}".encode()).hexdigest()
+            payout = self._persist(
+                payout,
+                replace(payout, order_request_key=key, funded_amount=funded_amount),
+            )
+            try:
+                order = self._offramp.place_order(quote.id, self._rail.vault_address, key)
+            except QuoteExpired:
+                return self._requote(payout)
+            except OrderRejected as rejection:
+                return self._fail(payout, str(rejection))
         return self._move(payout, PayoutState.ORDERED, order=order, gaian_status=order.status)
 
     def _expired_order(self, payout: Payout, order: Order) -> Payout | None:

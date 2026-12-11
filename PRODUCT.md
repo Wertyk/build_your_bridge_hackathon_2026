@@ -35,7 +35,7 @@ a stablecoin treasury pays it out in local currency.
 
 Business Email Compromise cost $3 billion in 2025 (FBI IC3) [research]. A fraudster sends an invoice from a known
 supplier with a QR code that points to the fraudster's account. In the euro area, Verification of Payee is
-mandatory since 9 October 2025 [research]; stablecoin-to-bank payouts have no such check. Countersign adds it:
+mandatory since October 2025 [research]; stablecoin-to-bank payouts have no such check. Countersign adds it:
 the bank's own account-holder name (returned by Gaian `parseQr`) is compared with the supplier registry before any
 money moves. Success: a payout reaches the right supplier, and a swapped account is blocked before funds leave
 the treasury.
