@@ -73,9 +73,14 @@ class StartPayout:
     def _start_single(self, batch: Batch, key: str) -> Payout:
         invoice = self._payable_invoice(batch.invoice_ids[0])
         if linked := self._payouts.list_for_batch(batch.id):
-            return linked[0]
+            existing = linked[0]
+            if existing.holder_changed and existing.idempotency_key != key:
+                raise BatchConflict(self._retry_block_reason(existing, invoice))
+            return existing
         if existing := self._payouts.get(batch.id):
             if existing.idempotency_key != key:
+                if existing.holder_changed:
+                    raise BatchConflict(self._retry_block_reason(existing, invoice))
                 raise BatchConflict("The batch or idempotency key already has a payout")
             return existing
         check_batch_ceiling(batch.ceiling_usdc, self._max_batch_usdc)
@@ -132,25 +137,39 @@ class StartPayout:
             raise BatchConflict("The row ceilings exceed the approved batch ceiling")
 
         attempts = []
+        blocked = []
         rows = zip(batch.invoice_ids, ceilings, strict=True)
         for position, (invoice_id, ceiling) in enumerate(rows, start=1):
             previous = latest.get(position)
             if previous is not None and not previous.can_retry():
                 if previous.refunded_failure:
-                    invoice = self._payable_invoice(invoice_id)
-                    label = invoice.invoice_number or invoice_id
-                    detail = (
-                        "was sent to Gaian on Stellar and then failed at Gaian."
-                        if previous.stellar_status == StellarStatus.CONFIRMED
-                        else "has a Stellar payment that may have reached Gaian."
-                    )
-                    raise BatchConflict(
-                        f"{label} {detail} Reconcile it with Gaian before paying again."
-                    )
+                    blocked.append((invoice_id, previous))
                 continue
             attempt = previous.attempt + 1 if previous is not None else 1
             invoice = self._payable_invoice(invoice_id)
             row_key = str(uuid5(NAMESPACE_URL, f"urn:countersign:batch-row:{key}:{position}"))
             payout = self._new_payout(f"{batch.id}-{position}-{attempt}", row_key, invoice, ceiling)
             attempts.append(replace(payout, batch_id=batch.id, position=position, attempt=attempt))
+        if not attempts and blocked:
+            raise BatchConflict(
+                " ".join(
+                    self._retry_block_reason(payout, self._payable_invoice(invoice_id))
+                    for invoice_id, payout in blocked
+                )
+            )
         return attempts
+
+    @staticmethod
+    def _retry_block_reason(payout: Payout, invoice: InvoiceRecord) -> str:
+        label = invoice.invoice_number or invoice.id
+        if payout.holder_changed:
+            return (
+                f"{label}: the bank names a different account holder than at the check. "
+                "Upload the invoice again to check it."
+            )
+        detail = (
+            "was sent to Gaian on Stellar and then failed at Gaian."
+            if payout.stellar_status == StellarStatus.CONFIRMED
+            else "has a Stellar payment that may have reached Gaian."
+        )
+        return f"{label} {detail} Reconcile it with Gaian before paying again."

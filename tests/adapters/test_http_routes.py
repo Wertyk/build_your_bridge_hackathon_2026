@@ -242,12 +242,14 @@ def _png(pixels):
     return data.tobytes()
 
 
-async def _upload(client, *, png=None, account="00123456", supplier="Orchid Supply"):
+async def _upload(
+    client, *, png=None, account="00123456", supplier="Orchid Supply", number="INV-001"
+):
     image = png if png is not None else _png(_qr_pixels(_qr(account)))
     return await client.post(
         "/api/invoices",
         files={"file": ("invoice.png", image, "image/png")},
-        data={"supplierName": supplier, "invoiceNumber": "INV-001"},
+        data={"supplierName": supplier, "invoiceNumber": number},
         headers=ALICE,
     )
 
@@ -1499,9 +1501,15 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 
 
-def test_http_payout_stops_when_the_fresh_quote_names_another_holder(scenario):
+def test_retry_names_the_invoice_blocked_by_a_changed_holder(scenario, monkeypatch):
     settings, gateway = scenario
     normal_quote = gateway.quote
+
+    def prepare_remainder(amount, treasury_address):
+        assert (amount, treasury_address) == (Decimal("1.2592593"), RAIL.treasury_address)
+        return SignedTransaction("remainder-hash", "remainder-hash")
+
+    monkeypatch.setattr(gateway, "prepare_remainder", prepare_remainder)
 
     async def run():
         app = create_app(settings)
@@ -1517,12 +1525,19 @@ def test_http_payout_stops_when_the_fresh_quote_names_another_holder(scenario):
             assert (await _request_payout(client, payout_id)).status_code == 200
             events = _events(await client.get(f"/api/payouts/{payout_id}/events"))
 
-            held = services.payouts.get(payout_id)
-            assert held.verified_name == "Orchid Supply"
-            assert events[-1]["step"] == "needs_reapproval"
-            assert "TRAN THI B" in events[-1]["message"]
+            blocked = services.payouts.get(payout_id)
+            assert blocked.verified_name == "Orchid Supply"
+            assert [event["step"] for event in events][-2:] == ["failed", "remainder_returned"]
+            assert "TRAN THI B" in events[-2]["message"]
             summary = (await client.get(f"/api/payouts/{payout_id}")).json()
-            assert summary["decision"]["holderName"] == "TRAN THI B"
+            assert summary["decision"] is None
+            retry = await _request_payout(client, payout_id, {"X-Idempotency-Key": "retry-holder"})
+            assert retry.status_code == 409, retry.text
+            assert retry.json()["detail"] == (
+                "INV-001: the bank names a different account holder than at the check. "
+                "Upload the invoice again to check it."
+            )
+            assert services.payouts.get(payout_id) == blocked
             gateway.place_order.assert_not_called()
 
     asyncio.run(run())
@@ -1606,8 +1621,8 @@ def test_retry_rejects_batch_after_gaian_fails_with_confirmed_payment(scenario, 
     async def run():
         async with app.router.lifespan_context(app), _client(app) as client:
             invoices = [
-                (await _upload(client, account=account)).json()
-                for account in ("00123456", "00123457")
+                (await _upload(client, account=account, number=f"INV-{position:03}")).json()
+                for position, account in enumerate(("00123456", "00123457"), start=1)
             ]
             batch_id = (await _create_batch(client, [row["id"] for row in invoices])).json()["id"]
             await _approve_batch(client, batch_id, ALICE)
@@ -1619,10 +1634,16 @@ def test_retry_rejects_batch_after_gaian_fails_with_confirmed_payment(scenario, 
             assert previous.state == PayoutState.REMAINDER_RETURNED
             assert previous.outcome == PayoutState.FAILED
             assert previous.stellar_status == StellarStatus.CONFIRMED
+            assert all(
+                row.refunded_failure and not row.can_retry()
+                for row in repo.list_for_batch(batch_id)
+            )
             retry = await _request_payout(client, batch_id, {"X-Idempotency-Key": "retry-failed"})
             assert retry.status_code == 409, retry.text
             assert retry.json()["detail"] == (
                 "INV-001 was sent to Gaian on Stellar and then failed at Gaian. "
+                "Reconcile it with Gaian before paying again. "
+                "INV-002 was sent to Gaian on Stellar and then failed at Gaian. "
                 "Reconcile it with Gaian before paying again."
             )
             assert len(repo.list_for_batch(batch_id)) == 2
