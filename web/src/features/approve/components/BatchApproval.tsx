@@ -220,7 +220,7 @@ export function BatchApproval({ approval, selectionLabel }: { approval: Approval
             render={<Button variant="ghost" className={dialogButton} />}
             disabled={approval.pending}
           >
-            {recordedReview || step === 'signed' ? 'Close' : 'Cancel'}
+            {!recordedReview && step !== 'signed' && ((showApprove && approval.canApprove) || canRetry) ? 'Cancel' : 'Close'}
           </DialogClose>
           {approval.switchOperator && (
             <Button type="button" className={dialogButton} onClick={approval.switchOperator}>

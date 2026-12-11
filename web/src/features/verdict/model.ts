@@ -106,7 +106,7 @@ export function toVerdictView(invoice: Invoice, fileName?: string, paidAt?: stri
   const accountText = ({ bankBin, account }: AccountView) => `${bankBin} ${account}`
   const bankSupplier = vop.bankNameSupplier
   const bankNameFact = bankSupplier && vop.blocked
-    ? `The bank names ${bankSupplier}, a supplier already in your registry, but this account is not on file for them. Countersign will not pay this QR.`
+    ? `The bank names ${bankSupplier}, a supplier already in your registry, but this account is not on file for them.`
     : bankSupplier && vop.outcome === 'NEW_PAYEE'
       ? `The bank names ${bankSupplier}, already in your registry under different accounts. Two approvers must confirm this is a new account for them.`
       : null
