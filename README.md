@@ -6,7 +6,7 @@ Verification of Payee for stablecoin-to-bank supplier payouts on Stellar.
 
 - Live demo · [Landing](https://countersign-vop.fly.dev/) · [Read-only replay](https://countersign-vop.fly.dev/app/)
 - Demo video: added at submission <!-- VIDEO_URL -->
-- [Pitch deck](docs/deck.pdf) (added in M5)
+- [Pitch deck (PDF, 8 slides)](docs/deck.pdf)
 - [Leer en español](README.es.md)
 
 ## The problem
