@@ -227,7 +227,7 @@ describe('Batch approval at /app/', () => {
       await user.click(dialog.getByRole('button', { name: /^Approve as .* · up to / }))
       expect(await dialog.findByText('1 of 2')).toBeInTheDocument()
       expect(dialog.getByText(/You approved at .* The next approval must come from another operator/)).toHaveAttribute('role', 'status')
-      expect(dialog.getByText(/The ceiling holds/)).toBeVisible()
+      expect(dialog.getByText('Waiting for another operator. After the second approval and vault funding, Countersign takes a fresh quote and checks it against this ceiling.')).toBeVisible()
       expect(dialog.queryByRole('progressbar')).not.toBeInTheDocument()
       expect(approveBatch).toHaveBeenCalledOnce()
     },

@@ -4,7 +4,7 @@ import { Alert, AlertTitle } from '@/components/ui/alert'
 import { OutcomeBadge } from '@/components/outcome-badge'
 import { ReviewDialogContent } from '@/components/ui/review-dialog'
 import { Details } from '@/components/ui/details'
-import { ceilingHelp, secondApprovalQuote } from '@/lib/approvals'
+import { batchSecondApprovalQuote, ceilingHelp } from '@/lib/approvals'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -122,16 +122,17 @@ function BatchReview({ review, recorded, quoteUsedAt }: { review: Review; record
                 <Clock aria-hidden className="size-4 shrink-0" />
                 Quote used for this payout{quoteUsedAt && `, ${quoteUsedAt}`}
               </p>
-            ) : review.awaitingSecondApproval ? (
-              <p className="text-xs text-muted-foreground">{secondApprovalQuote}</p>
-            ) : review.awaitingApproval && <QuoteCountdown countdown={quote.countdown} expiredText="Quote expired. A fresh quote is taken after the vault is funded." />}
+            ) : review.awaitingApproval && !review.awaitingSecondApproval && (
+              <QuoteCountdown countdown={quote.countdown} expiredText="Quote expired. A fresh quote is taken after the vault is funded." />
+            )}
           </>
-        ) : (
+        ) : (recorded || !review.awaitingSecondApproval) && (
           <p className="flex items-start gap-2 text-muted-foreground">
             <Clock className="size-4 shrink-0" aria-hidden />
             A quote is taken after the vault is funded.
           </p>
         )}
+        {!recorded && review.awaitingSecondApproval && <p className="text-xs text-muted-foreground">{batchSecondApprovalQuote}</p>}
       </section>
 
       {review.aboveCeiling && (

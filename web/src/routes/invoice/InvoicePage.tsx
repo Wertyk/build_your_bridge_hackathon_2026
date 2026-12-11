@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { AppShell } from '@/components/app-shell/AppShell'
 import { OperatorControls } from '@/features/operator/OperatorControls'
 import { useInvoiceVerdict } from '@/features/verdict/hooks/useInvoiceVerdict'
-import { VerdictError, VerdictPanel, VerdictPanelSkeleton } from '@/features/verdict/components/VerdictPanel'
+import { VerdictError, VerdictNotFound, VerdictPanel, VerdictPanelSkeleton } from '@/features/verdict/components/VerdictPanel'
 import { usePageTitle } from '@/lib/usePageTitle'
 
 /** One invoice's verdict on its own page. */
@@ -24,6 +24,7 @@ export function InvoicePage({ invoiceId }: { invoiceId: string }) {
         </header>
         <div className="max-w-[30rem] overflow-hidden rounded-md border bg-background wrap-anywhere">
           {state.status === 'loading' && <VerdictPanelSkeleton />}
+          {state.status === 'not-found' && <VerdictNotFound />}
           {state.status === 'error' && <VerdictError message={state.message} onRetry={state.retry} />}
           {state.status === 'ready' && <VerdictPanel verdict={state.verdict} sandbox={state.sandbox} showIdentity={false} onCopyEvidence={state.copyEvidence} copyMessage={state.copyMessage} />}
         </div>

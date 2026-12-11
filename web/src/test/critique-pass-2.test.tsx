@@ -82,7 +82,7 @@ it('lets the operator select a registry name or explicitly enter a new supplier'
   await user.type(supplier, 'New')
   await user.click(await screen.findByRole('option', { name: 'New supplier…' }))
   expect(screen.getByLabelText('Supplier name as printed on the invoice')).toHaveAccessibleDescription(
-    'Not in your registry: this invoice will need two approvals.',
+    'Not in your registry. Countersign checks the name with the bank: a close match needs two approvals, a mismatch is blocked.',
   )
   expect(listSuppliers).toHaveBeenCalledTimes(1)
 })

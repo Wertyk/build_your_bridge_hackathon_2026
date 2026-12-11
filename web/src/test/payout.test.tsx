@@ -66,7 +66,7 @@ describe('Payout timeline at /app/payouts/:id', () => {
     expect(statuses.getByText('Stellar payment to Gaian')).toBeVisible()
     expect(statuses.getByText('Confirmed')).toBeVisible()
     expect(statuses.getByText('Gaian payout')).toBeVisible()
-    expect(statuses.getByText('Paid')).toBeVisible()
+    expect(statuses.getByText('Completed')).toBeVisible()
     expect(screen.getByRole('link', { name: 'Open payment passport' })).toHaveAttribute('href', `/app/passports/${recordedId}`)
   })
 
@@ -174,7 +174,7 @@ describe('Payout timeline at /app/payouts/:id', () => {
 
     act(() => send(recorded[9]))
     expect(statuses.getByText('Confirmed')).toBeVisible()
-    expect(statuses.getByText('Paid')).toBeVisible()
+    expect(statuses.getByText('Completed')).toBeVisible()
     expect(await screen.findByRole('link', { name: 'Open payment passport' })).toBeVisible()
   })
 
@@ -194,7 +194,7 @@ describe('Payout timeline at /app/payouts/:id', () => {
         return unsubscribe
       })
     const { unmount } = renderPayout({ ...fixturesApi, subscribePayout })
-    expect(screen.getByRole('status')).toHaveTextContent('Waiting for payout events')
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for the first status')
     expect(stageRows().every((row) => row.querySelector('time') === null)).toBe(true)
     expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
 
@@ -264,13 +264,13 @@ describe('Payout timeline at /app/payouts/:id', () => {
     })
 
     act(() => signals?.onError?.({ retrying: true }))
-    expect(await screen.findByText('Connection to payout updates lost. Reconnecting.')).toHaveAttribute('role', 'status')
+    expect(await screen.findByText('Status unavailable. Retrying…')).toHaveAttribute('role', 'status')
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeVisible()
     expect(stageRows()[0].querySelector('time')).toHaveAttribute('datetime', recorded[0].at)
 
     act(() => signals?.onError?.({ retrying: false }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not connect to payout updates')
-    expect(screen.queryByText('Connection to payout updates lost. Reconnecting.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Status unavailable. Retrying…')).not.toBeInTheDocument()
   })
 
   it('offers no reconnect once a live stream has ended', async () => {

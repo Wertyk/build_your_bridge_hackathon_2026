@@ -32,7 +32,7 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   expect(await screen.findByText(replayNotice)).toBeVisible()
   expect(screen.getByText('Live payouts need an operator.', { exact: false })).toBeVisible()
   expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#main-content')
-  expect(screen.getByRole('link', { name: '2. Blocked invoice' })).toHaveAttribute('href', '/app/invoices/details_changed')
+  expect(await screen.findByRole('link', { name: '2. Blocked invoice' })).toHaveAttribute('href', '/app/invoices/details_changed')
   await userEvent.click(await screen.findByRole('button', { name: 'Blocked 1' }))
   expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Approve batch' })).not.toBeInTheDocument()
