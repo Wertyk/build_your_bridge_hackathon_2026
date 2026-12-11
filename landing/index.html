@@ -50,10 +50,14 @@
           <h2 id="inbox-title">Three invoices, three answers</h2>
           <p class="lead">Gaian asks the bank who holds the account in the QR. Countersign checks that name against the supplier on record.</p>
         </div>
+        <div class="inbox-body">
         <figure class="capture inbox-capture">
           <div data-slot="inbox" data-kind="product" data-alt="The inbox with three invoices and their checks">
-            <img src="images/screens/inbox.png" width="1312" height="320" loading="lazy"
-                 alt="The inbox: INV-2026-0412 is a Match and needs one approval, INV-2026-0418 is a New payee and needs two, INV-2026-0421 has Details changed and is blocked.">
+            <picture>
+              <source media="(max-width: 40rem)" srcset="images/screens/inbox-phone.png" width="716" height="580">
+              <img src="images/screens/inbox.png" width="2320" height="713" loading="lazy"
+                   alt="The inbox: INV-2026-0412 is a Match and needs one approval, INV-2026-0418 is a New payee and needs two, INV-2026-0421 has Details changed and is blocked. Beside it, the check for INV-2026-0412: the bank confirms the account belongs to TRAN MINH QUANG.">
+            </picture>
           </div>
         </figure>
         <dl class="rules">
@@ -62,6 +66,7 @@
           <div><dt>Details changed</dt><dd>Known supplier, unknown account. Blocked.</dd></div>
           <div><dt>Duplicate</dt><dd>Already paid, even re-encoded. Blocked.</dd></div>
         </dl>
+        </div>
       </div>
     </section>
 
@@ -94,8 +99,11 @@
       <div class="container grid-12">
         <figure class="capture rail-visual">
           <div data-slot="payout" data-kind="product" data-alt="The payout timeline of the recorded testnet run">
-            <img src="images/screens/payout.png" width="1536" height="2458" loading="lazy"
-                 alt="The payout timeline: Stellar confirmed, Gaian payout completed, and every stage from the treasury withdrawal to the XDR checks, each check passed.">
+            <picture>
+              <source media="(max-width: 40rem)" srcset="images/screens/payout-phone.png" width="780" height="2763">
+              <img src="images/screens/payout.png" width="1536" height="2458" loading="lazy"
+                   alt="The payout timeline: Stellar confirmed, Gaian payout completed, and every stage from the treasury withdrawal to the XDR checks, each check passed.">
+            </picture>
           </div>
         </figure>
         <div class="rail-copy">
@@ -155,8 +163,11 @@
         </div>
         <figure class="capture passport-visual">
           <div data-slot="passport" data-kind="product" data-alt="The payment passport of the recorded testnet run">
-            <img src="images/screens/passport.png" width="1536" height="1782" loading="lazy"
-                 alt="The payment passport: 2,450,000 VND for 95.8447980 USDC, payee verification Match, the approval, the two Stellar transactions with the memo and the Gaian order, the exchange rate and the invoice QR hash.">
+            <picture>
+              <source media="(max-width: 40rem)" srcset="images/screens/passport-phone.png" width="780" height="2567">
+              <img src="images/screens/passport.png" width="1536" height="1783" loading="lazy"
+                   alt="The payment passport: 2,450,000 VND for 95.8447980 USDC, payee verification Match, the approval made in Fystack, the two Stellar transactions with the memo and the Gaian order, the exchange rate and the invoice QR hash.">
+            </picture>
           </div>
         </figure>
       </div>
