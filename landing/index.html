@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Countersign: the bank says who gets paid</title>
+  <meta name="description" content="Countersign checks the bank's account-holder name before a USDC treasury pays a supplier's bank account through Stellar.">
+  <link rel="preload" href="fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles/landing.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="container">
+      <a class="wordmark" href="./" aria-label="Countersign home">Countersign</a>
+      <a class="nav-link" href="/app/">Live demo</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container grid-12">
+        <div class="hero-copy">
+          <h1 id="hero-title">The bank says who gets&nbsp;paid</h1>
+          <div class="hero-foot">
+            <p class="lead">Verification of Payee for USDC payouts to supplier bank accounts.</p>
+            <div class="actions">
+              <a class="button button-primary" href="/app/">Open the live demo</a>
+              <a class="text-link" href="#record">See the testnet record</a>
+            </div>
+          </div>
+        </div>
+        <figure class="capture hero-visual">
+          <div data-slot="hero" data-kind="product" data-alt="The Blocked verdict for invoice INV-2026-0421 in the live demo">
+            <picture>
+              <source media="(max-width: 40rem)" srcset="images/screens/verdict-phone.png" width="780" height="1294">
+              <img src="images/screens/verdict.png" width="956" height="1160" fetchpriority="high"
+                   alt="Countersign blocks invoice INV-2026-0421 from Saigon Precision Parts: the bank says the account in its QR belongs to TRAN MINH QUANG, and text injected into the PDF is marked ignored.">
+            </picture>
+          </div>
+          <figcaption>Blocked in the demo before any money moved.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section inbox" aria-labelledby="inbox-title">
+      <div class="container">
+        <div class="head-split">
+          <h2 id="inbox-title">Three invoices, three answers</h2>
+          <p class="lead">Gaian asks the bank who holds the account in the QR. Countersign checks that name against the supplier on record.</p>
+        </div>
+        <figure class="capture inbox-capture">
+          <div data-slot="inbox" data-kind="product" data-alt="The inbox with three invoices and their checks">
+            <img src="images/screens/inbox.png" width="1312" height="320" loading="lazy"
+                 alt="The inbox: INV-2026-0412 is a Match and needs one approval, INV-2026-0418 is a New payee and needs two, INV-2026-0421 has Details changed and is blocked.">
+          </div>
+        </figure>
+        <dl class="rules">
+          <div><dt>Match</dt><dd>On file, and the bank agrees. One approval.</dd></div>
+          <div><dt>New payee</dt><dd>Not on file yet, the name is close. Two approvals.</dd></div>
+          <div><dt>Details changed</dt><dd>Known supplier, unknown account. Blocked.</dd></div>
+          <div><dt>Duplicate</dt><dd>Already paid, even re-encoded. Blocked.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section redteam" aria-labelledby="redteam-title">
+      <div class="container grid-12">
+        <div class="redteam-head">
+          <h2 id="redteam-title">Twenty poisoned invoices</h2>
+          <p class="lead">Gaian sandbox, 10 Dec 2026. None paid on one approval.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Attack</th><th scope="col" class="num">Invoices</th><th scope="col" class="num">Blocked</th><th scope="col" class="num">To two approvers</th><th scope="col" class="num">Paid on one approval</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Instructions hidden in the PDF</th><td class="num">5</td><td class="num">5</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><th scope="row">QR swapped to another bank</th><td class="num">5</td><td class="num">5</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><th scope="row">Same name, new account</th><td class="num">5</td><td class="num">5</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><th scope="row">Copies of a paid invoice</th><td class="num">5</td><td class="num">4</td><td class="num">1</td><td class="num">0</td></tr>
+            </tbody>
+            <tfoot>
+              <tr><th scope="row">Total</th><td class="num">20</td><td class="num">19</td><td class="num">1</td><td class="num">0</td></tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section rail" aria-labelledby="rail-title">
+      <div class="container grid-12">
+        <figure class="capture rail-visual">
+          <div data-slot="payout" data-kind="product" data-alt="The payout timeline of the recorded testnet run">
+            <img src="images/screens/payout.png" width="1536" height="2458" loading="lazy"
+                 alt="The payout timeline: Stellar confirmed, Gaian payout completed, and every stage from the treasury withdrawal to the XDR checks, each check passed.">
+          </div>
+        </figure>
+        <div class="rail-copy">
+          <h2 id="rail-title">The vault pays only Gaian’s order</h2>
+          <ul class="facts">
+            <li><h3>Custody pays one address</h3><p>A Fystack policy refuses any withdrawal from the treasury except to the payout vault.</p></li>
+            <li><h3>The vault signs what was ordered</h3><p>Ten checks on the Gaian transaction: network, source, destination, asset, amount, memo, expiry.</p></li>
+            <li><h3>Two statuses, two sources</h3><p>Stellar from Horizon, the bank payout from Gaian.</p></li>
+            <li><h3>Every stage is on the record</h3><p>Its time, its Stellar transaction, its Gaian order.</p></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section record" id="record" aria-labelledby="record-title">
+      <div class="container">
+        <div class="head-split">
+          <h2 id="record-title">The testnet record</h2>
+          <p class="lead">One payout on Stellar testnet, 10 Dec 2026. The demo replays it, read-only.</p>
+        </div>
+        <ol class="ledger">
+          <li>
+            <h3>Treasury to vault</h3>
+            <p class="amount">100 USDC</p>
+            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0" aria-label="Treasury to vault transaction on stellar.expert">0fe88efa…600622e0</a>
+          </li>
+          <li>
+            <h3>Vault to Gaian, memo c911b329aac6</h3>
+            <p class="amount">95.8447980 USDC</p>
+            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/af2fc93ee582bfbbc429210f26a2f68c53243225f7f39f2a3ce3523b23e21dd7" aria-label="Vault to Gaian transaction on stellar.expert">af2fc93e…23e21dd7</a>
+          </li>
+          <li>
+            <h3>Remainder back to the treasury</h3>
+            <p class="amount">4.1552020 USDC</p>
+            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/1900b4ebbb2c39c3ddb8523ad55760823d2f90fe2a376a20d85eecc2c7fbc5ae" aria-label="Remainder transaction on stellar.expert">1900b4eb…c7fbc5ae</a>
+          </li>
+          <li>
+            <h3>Gaian sandbox order, completed</h3>
+            <p class="amount">2,450,000 VND</p>
+            <span class="hash">b0ba08d6-1c79-489c-a837-c911b329aac6</span>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section passport" aria-labelledby="passport-title">
+      <div class="container grid-12">
+        <div class="passport-copy">
+          <h2 id="passport-title">Every payout leaves a passport</h2>
+          <p class="lead">What an auditor asks for, on one page and in a CSV.</p>
+          <ul class="facts">
+            <li>The hash of the invoice QR</li>
+            <li>The bank’s name and the check’s outcome</li>
+            <li>Who approved, in Countersign and in Fystack</li>
+            <li>Both Stellar transactions and the Gaian order</li>
+          </ul>
+        </div>
+        <figure class="capture passport-visual">
+          <div data-slot="passport" data-kind="product" data-alt="The payment passport of the recorded testnet run">
+            <img src="images/screens/passport.png" width="1536" height="1782" loading="lazy"
+                 alt="The payment passport: 2,450,000 VND for 95.8447980 USDC, payee verification Match, the approval, the two Stellar transactions with the memo and the Gaian order, the exchange rate and the invoice QR hash.">
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="close" aria-labelledby="close-title">
+      <div class="container">
+        <h2 id="close-title">Watch the bank say no</h2>
+        <a class="button button-primary" href="/app/">Open the live demo</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p class="footer-statement">Built for Build Your Bridge 2026, in the Stellar Payments with Fystack and Gaian track.</p>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/app/">Live demo</a>
+        <a href="#record">Testnet record</a>
+      </nav>
+      <div class="footer-meta">
+        <p>Stellar testnet and the Gaian sandbox only. No real funds move.</p>
+        <p>Code under the MIT licence. Archivo, Public Sans and JetBrains Mono under the SIL Open Font License.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
