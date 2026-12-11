@@ -96,6 +96,8 @@ class PdfInvoiceTextReader:
         if content_type != "application/pdf":
             return []
 
+        import pypdfium2 as pdfium
+
         spans = []
         try:
             with _PDFIUM_LOCK, pdfium.PdfDocument(document) as pdf:

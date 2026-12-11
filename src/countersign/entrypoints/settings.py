@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_ignore_empty=True, hide_input_in_errors=True)
 
     countersign_mode: Literal["live", "replay"] = "live"
+    replay_snapshot: Path | None = None
     replay_speedup: float = Field(default=8, gt=0, allow_inf_nan=False)
     gaian_api_key: SecretStr | None = None
     gaian_secret: SecretStr | None = None
