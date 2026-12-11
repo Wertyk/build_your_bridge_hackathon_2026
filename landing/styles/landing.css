@@ -1,0 +1,172 @@
+/* Hallmark · shape: Workbench, the product in the order the money moves · genre: modern-minimal · theme: brand (countersign/DESIGN.md) · job: try
+ * paper: oklch(100% 0 0) · accent: oklch(87.7% 0.1745 92.5) · display: Archivo Variable, wdth 112 to 125 · body: Public Sans Variable · hero: Stage, the real Blocked verdict as a portrait capture on five columns · nav: slab, the product's black rail as a bar, wordmark and one link · footer: statement · signature: the bank names the account holder and the invoice loses, captured from the live demo
+ * axes: light/grotesk-heavy/chromatic-yellow · posture: Restrained · contrast: pass · fold: pass · imagery: screenshots 4 with phone captures (capture.mjs) · v2.0.0
+ * hero-review: fix · 4 findings · 4 resolved · finish-review: subagent · 8 findings · 8 resolved · gap: none · sweep: Floor 0 FAIL · Reflex 0 · WARN 0 */
+/* Hallmark · pre-emit critique: P4 H5 E4 S5 R4 V4 · weakest: P, the argument is the product principle the bank's word beats the invoice's, so the hero says it and the verdict capture proves it */
+@import url("./tokens.css");
+@import url("./base.css");
+
+body { font-variant-numeric: tabular-nums; }
+
+.grid-12 { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gap-columns); }
+
+/* Nav: a slab in the product's rail colour */
+.nav { background: var(--color-shell); color: var(--color-shell-text); }
+.nav .container { display: flex; align-items: center; justify-content: space-between; min-height: 64px; }
+.wordmark { font-family: var(--font-display); font-weight: 700; font-stretch: 125%; font-size: var(--text-lg); letter-spacing: -0.02em; color: var(--color-shell-text); text-decoration: none; }
+.nav-link { color: var(--color-shell-text); font-size: var(--text-md); text-decoration: underline; text-decoration-color: var(--color-shell-muted); text-underline-offset: 0.22em; padding-block: var(--space-sm); white-space: nowrap; transition: text-decoration-color var(--dur-short) var(--ease-out); }
+.nav-link:hover { text-decoration-color: var(--color-shell-text); }
+.nav a:focus-visible { outline-color: var(--color-shell-text); }
+
+/* Hero */
+.hero { padding-block: var(--space-2xl); min-height: calc(100dvh - 64px); display: flex; align-items: center; }
+/* The copy column stands as tall as the capture: the head lines up with the Blocked bar, the action with the capture's foot */
+.hero .grid-12 { align-items: stretch; width: 100%; }
+.hero-copy { grid-column: 1 / span 6; display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-xl); padding-bottom: var(--space-xl); }
+.hero-foot { display: grid; gap: var(--space-lg); }
+.hero h1 { font-size: clamp(2.75rem, 7vw, 6.5rem); font-stretch: 125%; font-weight: 700; line-height: 0.96; max-width: none; }
+.hero .lead { color: var(--color-ink-2); max-width: 34ch; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md) var(--space-lg); margin-top: var(--space-xs); }
+
+.button { display: inline-flex; align-items: center; min-height: 48px; padding-inline: var(--space-lg); border-radius: var(--radius-card); font-weight: 600; font-size: var(--text-md); text-decoration: none; white-space: nowrap; border: 1px solid transparent; transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out); }
+.button-primary { background: var(--color-accent); color: var(--color-accent-ink); border-color: var(--color-accent); }
+.button-primary:hover { background: color-mix(in oklab, var(--color-accent) 88%, var(--color-ink)); }
+.button-primary:active { background: color-mix(in oklab, var(--color-accent) 80%, var(--color-ink)); }
+.text-link { color: var(--color-ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--color-stroke); text-underline-offset: 0.22em; padding-block: var(--space-sm); transition: text-decoration-color var(--dur-short) var(--ease-out); }
+.text-link:hover { text-decoration-color: var(--color-ink); }
+
+/* Product captures: the product's radius, an inset ink outline, no chrome */
+.capture { margin: 0; display: grid; gap: var(--space-sm); }
+.capture [data-slot] { border-radius: var(--radius-card); background: var(--color-paper-2); }
+.capture [data-slot]::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; outline: 1px solid color-mix(in oklab, var(--color-ink) 9%, transparent); outline-offset: -1px; pointer-events: none; }
+.capture figcaption { font-size: var(--text-sm); color: var(--color-muted); max-width: 60ch; text-wrap: balance; }
+.hero-visual { grid-column: 8 / span 5; }
+.hero-visual [data-slot] { aspect-ratio: 956 / 1160; }
+.hero-visual [data-slot] img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.hero-visual picture { display: contents; }
+
+@media (max-width: 60rem) {
+  .hero { min-height: 0; padding-block: var(--space-xl) var(--space-2xl); }
+  .hero-copy, .hero-visual { grid-column: 1 / -1; }
+  .hero-copy { justify-content: flex-start; padding-bottom: 0; gap: var(--space-lg); }
+  .hero .grid-12 { row-gap: var(--space-xl); }
+}
+/* On a phone the product's own phone layout of the verdict, so its text stays readable */
+@media (max-width: 40rem) {
+  .hero-visual [data-slot] { aspect-ratio: 780 / 1294; }
+}
+
+/* Sections: the outer element owns the rhythm, the container the width */
+.section { padding-top: var(--section-gap); }
+/* The red team sits on a band of the product's muted surface: the one seam that changes paper before the close */
+.section.redteam { margin-top: var(--section-gap); padding-block: var(--section-gap-s); background: var(--color-paper-2); }
+.section.rail { padding-top: var(--section-gap-s); }
+.section.passport { padding-top: var(--section-gap-l); }
+.section.record { padding-top: var(--section-gap-l); }
+.head-split { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gap-columns); align-items: end; margin-bottom: var(--space-2xl); }
+.head-split h2 { grid-column: 1 / span 6; }
+.head-split .lead { grid-column: 8 / span 5; color: var(--color-ink-2); }
+.head-stack { display: grid; gap: var(--space-md); max-width: 44rem; margin-bottom: var(--space-2xl); }
+.head-stack .lead { color: var(--color-ink-2); }
+
+/* Three invoices: the inbox screen across the width at about the product's own scale, the four rules beneath */
+.inbox-body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: var(--gap-columns); row-gap: var(--space-2xl); }
+.inbox-capture { grid-column: 1 / -1; }
+.inbox-capture [data-slot] { aspect-ratio: 2320 / 713; }
+.inbox-capture [data-slot] img { object-position: left top; }
+.capture picture { display: contents; }
+.capture [data-slot] picture img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.inbox-capture [data-slot] picture img { object-position: left top; }
+.rules { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: var(--gap-columns); row-gap: var(--space-xl); margin: 0; }
+.rules > div { border-top: 3px solid var(--tone, var(--color-ink)); padding-top: var(--space-md); display: grid; align-content: start; gap: var(--space-xs); }
+.rules > div:nth-child(1) { --tone: var(--color-success); }
+.rules > div:nth-child(2) { --tone: var(--color-info); }
+.rules > div:nth-child(3), .rules > div:nth-child(4) { --tone: var(--color-danger); }
+.rules dt { font-family: var(--font-display); font-weight: 700; font-size: var(--text-title); letter-spacing: -0.01em; line-height: 1.2; }
+.rules dd { margin: 0; color: var(--color-ink-2); max-width: 32ch; text-wrap: balance; }
+
+/* Red team: the head on four columns beside the table on eight */
+.redteam .grid-12 { align-items: start; }
+.redteam-head { grid-column: 1 / span 4; display: grid; gap: var(--space-md); }
+.redteam-head .lead { color: var(--color-ink-2); }
+.table-wrap { grid-column: 5 / span 8; }
+table { width: 100%; border-collapse: collapse; }
+thead th { font-size: var(--text-sm); font-weight: 400; color: var(--color-muted); text-align: left; vertical-align: bottom; padding: 0 var(--space-md) var(--space-sm) 0; border-bottom: 1px solid var(--color-ink); }
+tbody th, tfoot th { text-align: left; font-weight: 600; padding: var(--space-lg) var(--space-md) var(--space-lg) 0; }
+td { padding: var(--space-lg) var(--space-md); font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; }
+th.num, td.num { text-align: right; }
+tbody tr { border-bottom: 1px solid var(--color-rule); }
+tfoot tr { border-top: 2px solid var(--color-ink); }
+tfoot th, tfoot td { font-weight: 700; }
+/* The column the page is about: paid on one approval */
+tr > :last-child { background: var(--color-wash); padding-right: var(--space-md); }
+
+/* Money after the checks: the timeline on six columns, the rules beside it */
+.rail .grid-12 { align-items: center; }
+.rail-visual { grid-column: 1 / span 7; }
+.rail-visual [data-slot] { aspect-ratio: 4 / 5; }
+.rail-visual [data-slot] img { object-position: top center; }
+.rail-copy { grid-column: 9 / span 4; display: grid; gap: var(--space-xl); }
+.facts { list-style: none; margin: 0; padding: 0; }
+.facts li { display: grid; gap: var(--space-xs); padding-block: var(--space-lg); border-top: 1px solid var(--color-rule); }
+.facts li:last-child { border-bottom: 1px solid var(--color-rule); }
+.facts p { color: var(--color-ink-2); max-width: 46ch; }
+
+/* Passport: what it holds on five columns, the whole passport on seven at about the product's own scale */
+.passport .grid-12 { align-items: center; }
+.passport-copy { grid-column: 1 / span 5; display: grid; gap: var(--space-lg); }
+.passport-copy .lead { color: var(--color-ink-2); }
+.passport-copy .facts li { font-size: var(--text-lg); line-height: 1.35; }
+.passport-visual { grid-column: 6 / span 7; }
+.passport-visual [data-slot] { aspect-ratio: 1536 / 1783; }
+
+/* The testnet record: one row per transaction */
+.ledger { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-ink); }
+.ledger li { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gap-columns); align-items: baseline; padding-block: var(--space-xl); border-bottom: 1px solid var(--color-rule); }
+.ledger h3 { grid-column: 1 / span 5; }
+.ledger .amount { grid-column: 6 / span 3; font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; text-align: right; }
+.ledger .hash { grid-column: 9 / span 4; justify-self: end; font-family: var(--font-outlier); font-size: var(--text-sm); color: var(--color-ink-2); overflow-wrap: anywhere; }
+.ledger a.hash { color: var(--color-ink); text-decoration-color: var(--color-stroke); text-underline-offset: 0.22em; padding-block: var(--space-xs); transition: text-decoration-color var(--dur-short) var(--ease-out); }
+.ledger a.hash:hover { text-decoration-color: var(--color-ink); }
+
+/* Close: the product's ink rail as a band, the one action again */
+.close { margin-top: var(--section-gap-l); background: var(--color-shell); color: var(--color-shell-text); padding-block: var(--section-gap-s); }
+.close .container { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-start; gap: var(--space-lg) var(--space-2xl); }
+.close h2 { font-size: var(--text-display-s); font-stretch: 125%; max-width: 16ch; }
+.close .button:focus-visible { outline-color: var(--color-shell-text); }
+
+/* Footer: one closing statement, the real links, the terms */
+.footer { padding-block: var(--space-3xl) var(--space-2xl); }
+.footer .container { display: grid; gap: var(--space-xl); }
+.footer-statement { font-family: var(--font-display); font-weight: 700; font-size: var(--text-2xl); letter-spacing: -0.02em; line-height: 1.15; max-width: 30ch; text-wrap: balance; }
+.footer-links { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-xl); }
+.footer-links a { font-weight: 600; text-decoration-color: var(--color-stroke); text-underline-offset: 0.22em; padding-block: var(--space-xs); transition: text-decoration-color var(--dur-short) var(--ease-out); }
+.footer-links a:hover { text-decoration-color: var(--color-ink); }
+.footer-meta { display: grid; gap: var(--space-2xs); padding-top: var(--space-lg); border-top: 1px solid var(--color-rule); font-size: var(--text-sm); color: var(--color-muted); }
+
+@media (max-width: 60rem) {
+  .head-split h2, .head-split .lead { grid-column: 1 / -1; }
+  .head-split { row-gap: var(--space-md); margin-bottom: var(--space-xl); }
+  .inbox-body { row-gap: var(--space-xl); }
+  .rules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .redteam-head, .table-wrap, .rail-visual, .rail-copy, .passport-copy, .passport-visual { grid-column: 1 / -1; }
+  .redteam .grid-12, .rail .grid-12, .passport .grid-12 { row-gap: var(--space-xl); }
+  .ledger li { row-gap: var(--space-xs); }
+  .ledger h3 { grid-column: 1 / span 7; }
+  .ledger .amount { grid-column: 8 / span 5; }
+  .ledger .hash { grid-column: 1 / -1; justify-self: start; }
+}
+@media (max-width: 40rem) {
+  .rules { grid-template-columns: minmax(0, 1fr); }
+  /* Every attack class has five invoices and the head says twenty: the phone drops that column so the rest stay whole */
+  thead th:nth-child(2), tbody td:nth-child(2), tfoot td:nth-child(2) { display: none; }
+  thead th { font-size: var(--text-xs); padding-inline: var(--space-sm) 0; }
+  tbody th, tfoot th { font-size: var(--text-sm); padding-block: var(--space-md); }
+  td { font-size: var(--text-md); padding: var(--space-md) var(--space-2xs); }
+  tr > :last-child { padding-right: var(--space-xs); }
+  .ledger h3, .ledger .amount { grid-column: 1 / -1; text-align: left; }
+  /* On a phone each capture is the product's own phone layout at about its own size */
+  .inbox-capture [data-slot] { aspect-ratio: 716 / 580; }
+  .rail-visual [data-slot] { aspect-ratio: 780 / 975; }
+  .passport-visual [data-slot] { aspect-ratio: 780 / 1300; }
+}

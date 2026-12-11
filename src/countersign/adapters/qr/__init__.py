@@ -1,12 +1,15 @@
 """Read QR payloads and PDF text from invoice uploads."""
 
+from __future__ import annotations
+
 from contextlib import closing
 from dataclasses import dataclass, field
 from threading import Lock
+from typing import TYPE_CHECKING
 
-import cv2
-import numpy as np
-import pypdfium2 as pdfium
+if TYPE_CHECKING:
+    import cv2
+    import numpy as np
 
 from countersign.domain.invoice_text import TextSpan
 
@@ -37,6 +40,8 @@ class _QrScan:
     invalid_utf8: bool = False
 
     def add(self, decoded: tuple[str, ...], points: np.ndarray | None, scale: int) -> None:
+        import cv2
+
         self.payloads.update(payload for payload in decoded if payload)
         if points is None:
             return
@@ -57,6 +62,8 @@ class _QrScan:
 
 
 def _same_qr_area(first: np.ndarray, second: np.ndarray) -> bool:
+    import cv2
+
     # Detectors can report slightly different corners for the same symbol.
     intersection, _ = cv2.intersectConvexConvex(first, second)
     union = cv2.contourArea(first) + cv2.contourArea(second) - intersection
@@ -65,6 +72,8 @@ def _same_qr_area(first: np.ndarray, second: np.ndarray) -> bool:
 
 class PdfImageQrDecoder:
     def decode(self, document: bytes, media_type: str) -> str:
+        import cv2
+
         detectors = cv2.QRCodeDetectorAruco(), cv2.QRCodeDetector()
         if media_type == "application/pdf":
             payloads, unreadable = _pdf_payloads(document, detectors)
@@ -121,6 +130,9 @@ def _read_payloads(
 
 
 def _image_payloads(document: bytes, detectors: _Detectors) -> tuple[set[str], str | None]:
+    import cv2
+    import numpy as np
+
     try:
         image = cv2.imdecode(np.frombuffer(document, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
     except cv2.error:
@@ -133,6 +145,8 @@ def _image_payloads(document: bytes, detectors: _Detectors) -> tuple[set[str], s
 
 
 def _pdf_payloads(document: bytes, detectors: _Detectors) -> tuple[set[str], str | None]:
+    import pypdfium2 as pdfium
+
     payloads: set[str] = set()
     unreadable = None
     try:
