@@ -9,6 +9,7 @@ from threading import Event, Lock
 from time import monotonic, sleep
 from uuid import NAMESPACE_URL, uuid5
 
+import cv2
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -582,6 +583,57 @@ def test_cli_verification_uses_invoices_from_http_database(shared_entrypoints):
     assert "VoP=Duplicate invoice" in result.output
     assert repository.list() == []
     assert fystack.request_keys == []
+
+
+@pytest.mark.parametrize(
+    ("purpose", "outcome", "cli_outcome", "approvals"),
+    [
+        ("Updated reference", "POSSIBLE_DUPLICATE", "Possible duplicate", 2),
+        (None, "DUPLICATE_INVOICE", "Duplicate invoice", 0),
+    ],
+    ids=["changed-purpose", "exact-repeat"],
+)
+def test_standalone_cli_payout_is_seen_by_http_intake_and_cli_verify(
+    shared_entrypoints, purpose, outcome, cli_outcome, approvals
+):
+    client, services, _, fystack, repository = shared_entrypoints
+    result = pay(None)
+    assert result.exit_code == 0, result.output
+    (saved,) = repository.list()
+    assert saved.batch_id is None and saved.outcome == PayoutState.COMPLETED
+    assert services.invoices.list() == []
+
+    qr = generate_vietqr(
+        bank_bin="970407", account_number="00123456", amount=Decimal(79000), purpose=purpose
+    )
+    verified = CliRunner().invoke(app, ["verify", qr, "--supplier-name", SUPPLIER])
+    symbol = cv2.QRCodeEncoder_create().encode(qr)
+    pixels = cv2.resize(symbol, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+    success, png = cv2.imencode(".png", pixels)
+    assert success
+    uploaded = client.post(
+        "/api/invoices",
+        files={"file": ("invoice.png", png.tobytes(), "image/png")},
+        data={"supplierName": SUPPLIER},
+        headers={"Authorization": "Bearer demo-alice"},
+    )
+
+    assert uploaded.status_code == 201, uploaded.text
+    invoice = uploaded.json()
+    vop = invoice["vop"]
+    assert (vop["outcome"], vop["requiredApprovals"], vop["blocked"]) == (
+        outcome,
+        approvals,
+        approvals == 0,
+    )
+    assert f"VoP={cli_outcome} requiredApprovals={approvals}" in verified.output
+    assert verified.exit_code == int(approvals == 0), verified.output
+    if purpose is not None:
+        assert saved.id in invoice["duplicateWarning"]["reason"]
+    else:
+        assert "VoP blocked this payout." in verified.output
+        assert invoice["duplicateWarning"] is None
+    assert fystack.request_keys == [fystack_withdrawal_key(saved.idempotency_key)]
 
 
 @pytest.mark.parametrize("cli_qr", [QR, REENCODED_QR], ids=["same-qr", "reencoded-qr"])
