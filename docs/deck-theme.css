@@ -268,12 +268,27 @@ section.signature .meta,
   line-height: 1.2;
 }
 
+/* Arrows are drawn with CSS: no glyph, so no font outside DESIGN.md ends up in the PDF. */
 .payment-flow li:not(:last-child)::after {
   position: absolute;
-  right: -25px;
-  width: 24px;
-  color: var(--ink-muted);
-  content: "→";
+  top: calc(50% - 1px);
+  right: -20px;
+  width: 14px;
+  height: 0;
+  border-top: 2px solid var(--ink-muted);
+  content: "";
+}
+
+.payment-flow li:not(:last-child)::before {
+  position: absolute;
+  top: calc(50% - 5px);
+  right: -22px;
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid var(--ink-muted);
+  content: "";
 }
 
 .payment-flow small {
