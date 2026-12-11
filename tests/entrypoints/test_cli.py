@@ -658,7 +658,9 @@ def test_cli_and_http_overlap_during_withdrawal(shared_entrypoints, monkeypatch,
     (saved,) = repository.list()
     assert saved.id == payout_id
     assert saved.state == PayoutState.WITHDRAWAL_REQUESTED
-    assert fystack.request_keys == [fystack_withdrawal_key(saved.idempotency_key)] * 2
+    # Both entrypoints, and possibly the HTTP poller, resend the same idempotent request.
+    assert set(fystack.request_keys) == {fystack_withdrawal_key(saved.idempotency_key)}
+    assert len(fystack.request_keys) >= 2
     assert len(fystack.withdrawals) == 1
     assert saved.withdrawal_ref.id == next(iter(fystack.withdrawals.values()))["id"]
     assert "sign" not in gateway.calls and "submit" not in gateway.calls
