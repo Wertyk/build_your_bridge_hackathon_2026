@@ -8,11 +8,12 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from countersign.domain.batch import InvoiceRecord
-from countersign.domain.qr import parse_qr
+from countersign.domain.qr import QrError, parse_qr
 from countersign.domain.vop import VopOutcome
 from countersign.domain.vop.engine import SeenInvoice, check_invoice_duplicates, payment_keys
 
 _INVOICE = TypeAdapter(InvoiceRecord)
+_PAYOUT_PREFIX = "payout:"
 
 
 class SQLiteInvoiceRepository:
@@ -55,13 +56,36 @@ class SQLiteInvoiceRepository:
             """SELECT id, verified_hash, json_extract(CAST(payload AS TEXT), '$.qr') FROM invoices
                WHERE verified_hash IS NOT NULL ORDER BY rowid"""
         )
-        return tuple(
+        history = [
             SeenInvoice(invoice_id, invoice_hash, payment_keys(parse_qr(qr)))
             for invoice_id, invoice_hash, qr in rows
+        ]
+        payout_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'payouts'"
+        ).fetchone()
+        if payout_table is None:
+            return tuple(history)
+
+        # A single-invoice payout may use the invoice ID with no explicit batch_id.
+        payouts = conn.execute(
+            """SELECT id, json_extract(CAST(payload AS TEXT), '$.qr') FROM payouts
+               WHERE json_extract(CAST(payload AS TEXT), '$.batch_id') IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM invoices WHERE invoices.id = payouts.id)
+               ORDER BY rowid"""
         )
+        for payout_id, qr in payouts:
+            try:
+                keys = payment_keys(parse_qr(qr))
+            except QrError:
+                # The payout repository also accepts snapshots without a parseable QR.
+                keys = None
+            history.append(SeenInvoice(f"{_PAYOUT_PREFIX}{payout_id}", "", keys))
+        return tuple(history)
 
     def seen_keys(self) -> tuple[SeenInvoice, ...]:
         with closing(sqlite3.connect(self._path)) as conn:
+            # Keep invoice and payout history on the same read snapshot.
+            conn.execute("BEGIN")
             return self._seen_keys(conn)
 
     @staticmethod
@@ -92,6 +116,14 @@ class SQLiteInvoiceRepository:
                     keys=payment_keys(parse_qr(invoice.qr)),
                     seen_invoices=self._seen_keys(conn),
                 )
+                warning = vop.duplicate_warning
+                if warning is not None and warning.invoice_id.startswith(_PAYOUT_PREFIX):
+                    payout_id = warning.invoice_id.removeprefix(_PAYOUT_PREFIX)
+                    warning = replace(
+                        warning,
+                        reason=f"Same bank account and amount as earlier payout {payout_id}",
+                    )
+                    vop = replace(vop, duplicate_warning=warning)
                 invoice = replace(invoice, vop=vop)
             if not self._insert(conn, invoice):
                 raise sqlite3.IntegrityError(
