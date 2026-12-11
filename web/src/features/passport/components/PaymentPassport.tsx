@@ -154,7 +154,7 @@ export function PaymentPassport({ view, copyMessage, onCopy, onCopyIdentifier, o
             <Copy aria-hidden />Copy reference
           </Button>
         </div>
-        <p className="overflow-x-auto font-mono text-xs leading-relaxed">
+        <p className="max-w-[80ch] overflow-x-auto font-mono text-xs leading-relaxed">
           <code>{view.referenceParts.map((part, index) => (
             <Fragment key={index}>
               <span className="whitespace-nowrap">{part}{index < view.referenceParts.length - 1 && ' · '}</span>
