@@ -892,6 +892,19 @@ def test_operator_resolves_price_increase(scenario, decision):
                 ]
                 assert gateway.withdrawal_keys == [KEY["X-Idempotency-Key"]]
 
+        if decision == "cancel":
+            restarted = create_app(settings)
+            async with restarted.router.lifespan_context(restarted), _client(restarted) as client:
+                listing = await client.get("/api/batches")
+                assert listing.status_code == 200
+                assert {item["id"]: item["status"] for item in listing.json()} == {
+                    payout_id: "cancelled",
+                    other_batch: "paid",
+                }
+                detail = await client.get(f"/api/batches/{payout_id}")
+                assert detail.status_code == 200
+                assert detail.json()["status"] == "cancelled"
+
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 
 

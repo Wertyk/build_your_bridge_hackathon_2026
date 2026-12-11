@@ -140,6 +140,7 @@ def test_openapi_documents_batch_status_and_nullable_payout_id():
         "paying",
         "paid",
         "failed",
+        "cancelled",
     }
     batch = schemas["Batch"]
     assert batch["properties"]["status"] == {"$ref": "#/components/schemas/BatchStatus"}

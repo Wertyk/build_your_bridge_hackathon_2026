@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import type { PayoutEvent } from '@/data/types'
 import { useApi } from '@/data/useApi'
@@ -14,6 +14,10 @@ export function usePayoutTimeline(payoutId: string) {
   const [events, setEvents] = useState<PayoutEvent[]>([])
   const [attempt, setAttempt] = useState(0)
   const [connection, setConnection] = useState<PayoutConnection>('loading')
+  const resubscribe = useCallback(() => {
+    setConnection('loading')
+    setAttempt((previous) => previous + 1)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -57,12 +61,10 @@ export function usePayoutTimeline(payoutId: string) {
   const timeline = presentTimeline(events)
   return {
     ...timeline,
+    events,
     recorded,
     connection,
     canReconnect: connection === 'error' || connection === 'retrying',
-    reconnect() {
-      setConnection('loading')
-      setAttempt((previous) => previous + 1)
-    },
+    resubscribe,
   }
 }

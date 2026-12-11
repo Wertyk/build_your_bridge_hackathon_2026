@@ -162,6 +162,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/payouts/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Payout
+         * @description Cancel the payout and schedule return of the vault balance to treasury.
+         */
+        post: operations["cancel_payout_api_payouts__id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/payouts/{id}/events": {
         parameters: {
             query?: never;
@@ -173,6 +193,26 @@ export interface paths {
         get: operations["payout_events_api_payouts__id__events_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/payouts/{id}/reapprove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reapprove Payout
+         * @description Record a distinct operator's vote. A quorum resumes execution with a new quote.
+         */
+        post: operations["reapprove_payout_api_payouts__id__reapprove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -209,6 +249,11 @@ export interface components {
              * Format: date-time
              */
             at: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "countersign" | "fystack";
         };
         /** Batch */
         Batch: {
@@ -236,7 +281,7 @@ export interface components {
          * BatchStatus
          * @enum {string}
          */
-        BatchStatus: "awaiting_approval" | "approved" | "paying" | "paid" | "failed";
+        BatchStatus: "awaiting_approval" | "approved" | "paying" | "paid" | "failed" | "cancelled";
         /** DiffSegment */
         DiffSegment: {
             /**
@@ -362,6 +407,14 @@ export interface components {
             vaultToGaianUrl?: string | null;
             vop: components["schemas"]["VopResult"];
         };
+        /** PayoutDecision */
+        PayoutDecision: {
+            /** Ceilingusdc */
+            ceilingUsdc: string;
+            /** Id */
+            id: string;
+            state: components["schemas"]["PayoutState"];
+        };
         /** PayoutEvent */
         PayoutEvent: {
             /**
@@ -392,7 +445,7 @@ export interface components {
          * PayoutState
          * @enum {string}
          */
-        PayoutState: "approved" | "withdrawal_requested" | "vault_funded" | "quoted" | "needs_reapproval" | "ordered" | "xdr_verified" | "signed" | "submitted" | "gaian_verified" | "completed" | "failed" | "expired" | "remainder_returned";
+        PayoutState: "approved" | "withdrawal_requested" | "vault_funded" | "quoted" | "needs_reapproval" | "ordered" | "xdr_verified" | "signed" | "submitted" | "gaian_verified" | "completed" | "failed" | "expired" | "cancelled" | "remainder_returned";
         /** QrDetails */
         QrDetails: {
             /** Account */
@@ -1023,6 +1076,83 @@ export interface operations {
             };
         };
     };
+    cancel_payout_api_payouts__id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutDecision"];
+                };
+            };
+            /** @description A valid operator token is required. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Payout not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Payout is not awaiting this decision. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Provider settings are missing. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     payout_events_api_payouts__id__events_get: {
         parameters: {
             query?: never;
@@ -1034,7 +1164,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A stream of default SSE messages with one JSON PayoutEvent per data field. A completed stream sends a named `end` event with data `{}` before closing. */
+            /** @description A stream of default SSE messages with one JSON PayoutEvent per data field. The stream ends at `needs_reapproval` or `remainder_returned` with a named `end` event and data `{}`. Reconnect after reapproval quorum or cancellation to receive the decision (`vault_funded` or `cancelled`) and subsequent steps. */
             200: {
                 headers: {
                     "Cache-Control"?: string;
@@ -1060,6 +1190,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reapprove_payout_api_payouts__id__reapprove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutDecision"];
+                };
+            };
+            /** @description A valid operator token is required. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description This is a read-only replay of a recorded testnet run. Live actions need an operator in live mode. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Payout not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Payout is not awaiting this decision. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Provider settings are missing. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

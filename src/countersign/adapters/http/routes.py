@@ -337,6 +337,8 @@ def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
         status = dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
     elif (payout.outcome or payout.state) == PayoutState.COMPLETED:
         status = dto.BatchStatus.PAID
+    elif payout.outcome == PayoutState.CANCELLED:
+        status = dto.BatchStatus.CANCELLED
     elif (payout.outcome or payout.state) in TERMINAL_OUTCOMES | {PayoutState.NEEDS_REAPPROVAL}:
         status = dto.BatchStatus.FAILED
     else:

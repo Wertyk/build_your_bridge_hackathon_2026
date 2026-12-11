@@ -79,12 +79,15 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
           <h2 className={heading}>Approvals</h2>
           {view.approvals.length === 0 ? <p className="text-muted-foreground">No approvals recorded.</p> : (
             <ul className="space-y-2">
-              {view.approvals.map(({ approver, at, label }) => (
-                <li key={JSON.stringify([approver, at])} className="flex items-start gap-2">
+              {view.approvals.map(({ approver, at, label, sourceLabel }) => (
+                <li key={JSON.stringify([approver, at, sourceLabel])} className="flex items-start gap-2">
                   <UserRound aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 wrap-anywhere">
                     <span className="block font-medium">{approver}</span>
-                    <time dateTime={at} className="text-xs text-muted-foreground tabular-nums">{label}</time>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <time dateTime={at} className="tabular-nums">{label}</time>
+                      <span>{sourceLabel}</span>
+                    </div>
                   </div>
                 </li>
               ))}

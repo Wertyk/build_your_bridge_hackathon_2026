@@ -173,7 +173,8 @@
           "approved",
           "paying",
           "paid",
-          "failed"
+          "failed",
+          "cancelled"
         ],
         "title": "BatchStatus",
         "type": "string"

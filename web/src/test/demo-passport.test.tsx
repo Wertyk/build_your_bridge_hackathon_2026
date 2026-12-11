@@ -114,6 +114,27 @@ it('lists paid passports and handles empty and retryable batch results', async (
   expect(screen.queryByRole('link', { name: 'Passport' })).not.toBeInTheDocument()
 })
 
+it('shows approval sources in chronological order across time zones', async () => {
+  const passport = await fixturesApi.getPassport(recordedPassport.payoutId)
+  renderAt(passportPath, {
+    ...fixturesApi,
+    getPassport: async () => ({
+      ...passport,
+      approvals: [
+        { approver: 'Second signer', at: '2026-12-10T11:00:00-03:00', source: 'fystack' },
+        { approver: 'First signer', at: '2026-12-10T18:00:00+05:00', source: 'countersign' },
+      ],
+    }),
+  })
+
+  const heading = await screen.findByRole('heading', { name: 'Approvals' })
+  const approvals = within(heading.parentElement!).getAllByRole('listitem')
+  expect(approvals[0]).toHaveTextContent('First signer')
+  expect(approvals[0]).toHaveTextContent('Approved in Countersign')
+  expect(approvals[1]).toHaveTextContent('Second signer')
+  expect(approvals[1]).toHaveTextContent('Approved in Fystack')
+})
+
 it('opens a direct passport, copies its reference, offers a fixture CSV and invokes print', async () => {
   const print = vi.spyOn(window, 'print').mockImplementation(() => {})
   const user = userEvent.setup()

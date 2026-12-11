@@ -119,6 +119,7 @@ class BatchStatus(StrEnum):
     PAYING = "paying"
     PAID = "paid"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class BatchCreate(WireModel):

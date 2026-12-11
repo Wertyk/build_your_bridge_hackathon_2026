@@ -1,14 +1,18 @@
 import { cn } from 'cn'
-import { ArrowRight, CircleAlert, Clock, List, RotateCw } from 'lucide-react'
+import { ArrowRight, CircleAlert, CircleX, Clock, List, RotateCw } from 'lucide-react'
 
 import { AppShell } from '@/components/app-shell/AppShell'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { OperatorControls } from '@/features/operator/OperatorControls'
+import { PayoutDecision, PayoutDecisionNotice } from '@/features/payout/components/PayoutDecision'
 import { PayoutStages } from '@/features/payout/components/PayoutStages'
 import { PayoutStatuses } from '@/features/payout/components/PayoutStatuses'
+import { usePayoutDecision } from '@/features/payout/hooks/usePayoutDecision'
 import { usePayoutTimeline } from '@/features/payout/hooks/usePayoutTimeline'
 
 export function PayoutPage({ payoutId }: { payoutId: string }) {
-  const { stages, statuses, connection, recorded, hasPassport, canReconnect, reconnect } = usePayoutTimeline(payoutId)
+  const { events, stages, statuses, outcome, connection, recorded, hasPassport, canReconnect, resubscribe } = usePayoutTimeline(payoutId)
+  const decision = usePayoutDecision(payoutId, events, resubscribe)
 
   return (
     <AppShell current="batches">
@@ -20,6 +24,7 @@ export function PayoutPage({ payoutId }: { payoutId: string }) {
             </h1>
             {recorded && <p className="mt-2 text-xs text-muted-foreground">Recorded payout · read-only</p>}
           </div>
+          {decision.view.visible && <OperatorControls />}
           {hasPassport && (
             <a
               href={`/app/passports/${encodeURIComponent(payoutId)}`}
@@ -32,6 +37,12 @@ export function PayoutPage({ payoutId }: { payoutId: string }) {
         </header>
 
         {statuses && <PayoutStatuses statuses={statuses} />}
+        {outcome && (
+          <p role="status" className="mt-4 flex items-center gap-2 text-sm font-medium text-danger">
+            <CircleX aria-hidden className="size-4 shrink-0" />
+            {outcome.label}
+          </p>
+        )}
 
         {connection === 'loading' && (
           <p role="status" className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
@@ -58,13 +69,16 @@ export function PayoutPage({ payoutId }: { payoutId: string }) {
           </p>
         )}
         {canReconnect && (
-          <Button type="button" variant="outline" onClick={reconnect} className="mt-3 rounded-md border-input">
+          <Button type="button" variant="outline" onClick={resubscribe} className="mt-3 rounded-md border-input">
             <RotateCw aria-hidden />
             Reconnect
           </Button>
         )}
 
-        {connection !== 'empty' && <PayoutStages stages={stages} />}
+        {decision.view.visible ? <PayoutDecision decision={decision} /> : (decision.feedback || decision.ceiling) && (
+          <div className="mt-4"><PayoutDecisionNotice feedback={decision.feedback} ceiling={decision.ceiling} /></div>
+        )}
+        {(connection !== 'empty' || events.length > 0) && <PayoutStages stages={stages} />}
       </div>
     </AppShell>
   )

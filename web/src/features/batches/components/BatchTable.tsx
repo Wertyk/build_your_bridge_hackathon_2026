@@ -12,6 +12,7 @@ const statuses: Record<BatchRow['batch']['status'], { label: string; Icon: Lucid
   paying: { label: 'Paying', Icon: CircleDot, tone: 'border-info/35 bg-info/10 text-info' },
   paid: { label: 'Paid', Icon: CircleCheck, tone: 'border-success/35 bg-success/10 text-success' },
   failed: { label: 'Failed', Icon: CircleX, tone: 'border-danger/35 bg-danger/10 text-danger' },
+  cancelled: { label: 'Cancelled', Icon: CircleX, tone: 'border-danger/35 bg-danger/10 text-danger' },
 }
 
 const column = 'text-xs text-muted-foreground'

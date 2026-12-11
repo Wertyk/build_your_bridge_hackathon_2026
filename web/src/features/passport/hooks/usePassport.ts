@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react'
 
 import { ApiResponseError, type CountersignApi } from '@/data/api'
-import type { Passport } from '@/data/types'
+import type { Approval, Passport } from '@/data/types'
 import { useApi } from '@/data/useApi'
 import { formatMoney, formatRate } from '@/lib/money'
 import { formatUtcDateTime } from '@/lib/time'
 
 function transaction(hash: string, url?: string | null) {
   return { hash, shortHash: `${hash.slice(0, 10)}…${hash.slice(-8)}`, url }
+}
+
+const approvalSources: Record<Approval['source'], string> = {
+  countersign: 'Approved in Countersign',
+  fystack: 'Approved in Fystack',
 }
 
 function presentPassport(passport: Passport, csvUrl?: string) {
@@ -18,7 +23,9 @@ function presentPassport(passport: Passport, csvUrl?: string) {
     fiat: formatMoney(passport.fiatAmount, fiatCurrency),
     usdc: formatMoney(passport.usdcAmount, 'USDC', { exact: true }),
     payee: passport.vop,
-    approvals: passport.approvals.map(({ approver, at }) => ({ approver, at, label: formatUtcDateTime(at) })),
+    approvals: passport.approvals
+      .toSorted((first, second) => Date.parse(first.at) - Date.parse(second.at))
+      .map(({ approver, at, source }) => ({ approver, at, label: formatUtcDateTime(at), sourceLabel: approvalSources[source] })),
     treasuryToVault: transaction(passport.treasuryToVaultTx, passport.treasuryToVaultUrl),
     vaultToGaian: transaction(passport.vaultToGaianTx, passport.vaultToGaianUrl),
     memo: passport.memo,

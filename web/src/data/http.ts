@@ -67,6 +67,12 @@ export const httpApi: CountersignApi = {
       headers: { 'X-Idempotency-Key': idempotencyKey },
     })
   },
+  reapprovePayout(id) {
+    return requestJson(`/api/payouts/${encodeURIComponent(id)}/reapprove`, { method: 'POST' })
+  },
+  cancelPayout(id) {
+    return requestJson(`/api/payouts/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+  },
   subscribePayout(id, onEvent, handlers = {}) {
     const stream = new EventSource(`/api/payouts/${encodeURIComponent(id)}/events`)
     const detach = () => {
