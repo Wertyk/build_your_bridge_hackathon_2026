@@ -139,6 +139,8 @@ def test_openapi_documents_batch_status_and_nullable_payout_id():
         "approved",
         "paying",
         "paid",
+        "partially_paid",
+        "needs_decision",
         "failed",
         "cancelled",
     }
@@ -146,6 +148,9 @@ def test_openapi_documents_batch_status_and_nullable_payout_id():
     assert batch["properties"]["status"] == {"$ref": "#/components/schemas/BatchStatus"}
     assert "payoutId" in batch["required"]
     assert batch["properties"]["payoutId"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
+    assert "rows" in batch["required"]
+    assert batch["properties"]["rows"]["items"] == {"$ref": "#/components/schemas/BatchRow"}
+    assert schemas["BatchRow"]["required"] == ["invoiceId", "payoutId", "state", "outcome"]
 
 
 def test_openapi_documents_multipart_upload_and_write_authentication():

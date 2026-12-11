@@ -429,7 +429,7 @@ def test_expired_unknown_payment_waits_for_stellar_reconciliation(scenario):
 
 
 def test_confirmed_ledger_expiry_returns_full_funding(scenario):
-    execute, _, gateways, clock, _ = scenario
+    execute, _, gateways, clock, events = scenario
     gateways.balance = D(10)
     for _ in range(6):
         signed = execute.step("payout")
@@ -442,6 +442,9 @@ def test_confirmed_ledger_expiry_returns_full_funding(scenario):
     assert payout.state == S.REMAINDER_RETURNED
     assert "signed-payment" not in gateways.logs
     assert gateways.envelopes["signed-remainder"][1] == D(10)
+    assert (
+        next(event for event in events if event.step == S.EXPIRED).tx_hash == signed.payment.tx_hash
+    )
 
 
 @pytest.mark.parametrize("reject_on_sign", [False, True])
@@ -487,7 +490,7 @@ def test_policy_denial_fails_without_sweeping_unrelated_funds(scenario):
     "gaian,outcome", [(GaianStatus.FAILED, S.FAILED), (GaianStatus.EXPIRED, S.EXPIRED)]
 )
 def test_bank_failure_refunds_only_unspent_usdc(scenario, gaian, outcome):
-    execute, _, gateways, _, _ = scenario
+    execute, _, gateways, _, events = scenario
     gateways.balance = D(12)
     gateways.payout_status = gaian
     payout = execute.run("payout")
@@ -495,6 +498,9 @@ def test_bank_failure_refunds_only_unspent_usdc(scenario, gaian, outcome):
     assert payout.state == S.REMAINDER_RETURNED
     assert gateways.envelopes["signed-remainder"][1] == D(2)
     assert gateways.balance == D(2)
+    assert (
+        next(event for event in events if event.step == outcome).tx_hash == payout.payment.tx_hash
+    )
 
 
 @pytest.mark.parametrize("status", ["processing", "verified"])

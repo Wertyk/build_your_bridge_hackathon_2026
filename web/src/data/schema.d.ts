@@ -250,6 +250,11 @@ export interface components {
              */
             at: string;
             /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "batch" | "reapproval" | "custody";
+            /**
              * Source
              * @enum {string}
              */
@@ -265,11 +270,16 @@ export interface components {
             id: string;
             /** Invoiceids */
             invoiceIds: string[];
-            /** Payoutid */
+            /**
+             * Payoutid
+             * @description Latest attempt of the first row.
+             */
             payoutId: string | null;
             quote: components["schemas"]["Quote"] | null;
             /** Requiredapprovals */
             requiredApprovals: number;
+            /** Rows */
+            rows: components["schemas"]["BatchRow"][];
             status: components["schemas"]["BatchStatus"];
         };
         /** BatchCreate */
@@ -277,11 +287,20 @@ export interface components {
             /** Invoiceids */
             invoiceIds: string[];
         };
+        /** BatchRow */
+        BatchRow: {
+            /** Invoiceid */
+            invoiceId: string;
+            outcome: components["schemas"]["PayoutState"] | null;
+            /** Payoutid */
+            payoutId: string | null;
+            state: components["schemas"]["PayoutState"] | null;
+        };
         /**
          * BatchStatus
          * @enum {string}
          */
-        BatchStatus: "awaiting_approval" | "approved" | "paying" | "paid" | "failed" | "cancelled";
+        BatchStatus: "awaiting_approval" | "approved" | "paying" | "paid" | "partially_paid" | "needs_decision" | "failed" | "cancelled";
         /** DiffSegment */
         DiffSegment: {
             /**
@@ -624,13 +643,23 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description The request is invalid or the batch ceiling exceeds the USDC limit. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The operator or IP has reached the write request limit. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description The provider request failed. */
@@ -750,6 +779,16 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The operator or IP has reached the write request limit. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     start_payout_api_batches__id__payout_post: {
@@ -811,13 +850,23 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description The request is invalid or the batch ceiling exceeds the USDC limit. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The operator or IP has reached the write request limit. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Provider settings are missing. */
@@ -909,6 +958,16 @@ export interface operations {
             /** @description The invoice upload exceeds 10 MiB. */
             413: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The operator or IP has reached the write request limit. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1142,6 +1201,16 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The operator or IP has reached the write request limit. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Provider settings are missing. */
             503: {
                 headers: {
@@ -1251,13 +1320,23 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description The request is invalid or the batch ceiling exceeds the USDC limit. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The operator or IP has reached the write request limit. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Provider settings are missing. */

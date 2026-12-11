@@ -53,6 +53,8 @@ def payout_event_tx_hash(payout: Payout, step: PayoutState) -> str | None:
             | PayoutState.SUBMITTED
             | PayoutState.GAIAN_VERIFIED
             | PayoutState.COMPLETED
+            | PayoutState.FAILED
+            | PayoutState.EXPIRED
         ):
             return payout.payment.tx_hash if payout.payment else None
         case PayoutState.REMAINDER_RETURNED:
@@ -131,7 +133,7 @@ class ExecutePayout:
             # A concurrent worker committed a newer checkpoint.
             return self._get(payout.id)
 
-    def _persist(self, previous: Payout, payout: Payout) -> Payout:
+    def _persist(self, previous: Payout, payout: Payout, *, message: str | None = None) -> Payout:
         if payout == previous:
             return previous
         saved = self._repository.save(payout)
@@ -149,7 +151,7 @@ class ExecutePayout:
                     tx_hash=payout_event_tx_hash(saved, saved.state),
                     order_id=saved.order.id if saved.order else None,
                     at=self._clock.now(),
-                    failure_reason=saved.failure_reason,
+                    failure_reason=message or saved.failure_reason,
                 ),
             )
         return saved
@@ -203,7 +205,11 @@ class ExecutePayout:
         return self._move(payout, PayoutState.QUOTED, quote=quote)
 
     def _requote(self, payout: Payout) -> Payout:
-        return self._move(payout, PayoutState.VAULT_FUNDED, quote=None, order_request_key=None)
+        return self._persist(
+            payout,
+            payout.transition(PayoutState.VAULT_FUNDED, quote=None, order_request_key=None),
+            message="Quote expired. Requesting a new price.",
+        )
 
     def _order(self, payout: Payout) -> Payout:
         quote = payout.quote
@@ -390,7 +396,7 @@ class ExecutePayout:
             if payout.state == PayoutState.CANCELLED:
                 amount_due = amount(self._ledger.usdc_balance(self._rail.vault_address))
                 if not amount_due:
-                    return payout
+                    return self._move(payout, PayoutState.REMAINDER_RETURNED)
             else:
                 amount_due = payout.remainder_due()
                 if not amount_due:

@@ -121,13 +121,13 @@ it('resumes an awaiting batch and starts payout from its dialog after a second o
   const awaiting = await fixturesApi.getBatch('batch-match')
   const at = recorded.approvals[0].at
   const batch = { ...awaiting, invoiceIds: [invoice.id], requiredApprovals: 2 }
-  const firstApproval = { approver: 'First approver', at, source: 'countersign' } as const
+  const firstApproval = { approver: 'First approver', at, source: 'countersign', kind: 'batch' } as const
   const approveBatch = vi.fn<CountersignApi['approveBatch']>()
     .mockResolvedValueOnce({ ...batch, approvals: [firstApproval] })
     .mockResolvedValueOnce({
       ...batch,
       status: 'approved',
-      approvals: [firstApproval, { approver: 'Second approver', at, source: 'countersign' }],
+      approvals: [firstApproval, { approver: 'Second approver', at, source: 'countersign', kind: 'batch' }],
     })
   const startPayout = vi.fn<CountersignApi['startPayout']>()
     .mockRejectedValueOnce(new ApiResponseError(409, 'Payout is temporarily unavailable'))

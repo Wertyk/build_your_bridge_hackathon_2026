@@ -341,7 +341,9 @@ def test_webhooks_wake_existing_poller_and_match_polling_without_extra_money_ste
 
         def configure_poller(settings, clients, payouts, offramp, clock, events):
             execute = ExecutePayout(payouts, gateway, offramp, gateway, events, clock, RAIL)
-            return bootstrap.PayoutPoller(payouts, execute, interval=60 if via_webhooks else 0.01)
+            return bootstrap.PayoutPoller(
+                payouts, execute, events, clock, interval=60 if via_webhooks else 0.01
+            )
 
         monkeypatch.setattr(bootstrap, "_configure_poller", configure_poller)
         app = create_app(Settings(db_path=path / "payouts.sqlite3"))

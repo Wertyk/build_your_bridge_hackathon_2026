@@ -26,6 +26,13 @@ def amount(value: Decimal) -> Decimal:
     return normalized.copy_abs()
 
 
+def approval_ceiling(usdc_amount: Decimal) -> Decimal:
+    context = Context(prec=32, rounding=ROUND_CEILING)
+    return amount(
+        context.quantize(context.multiply(usdc_amount, Decimal("1.02")), _AMOUNT_PRECISION)
+    )
+
+
 def _positive_amount(value: Decimal) -> Decimal:
     normalized = amount(value)
     if not normalized:
@@ -253,6 +260,13 @@ class SignedTransaction:
 TERMINAL_OUTCOMES = frozenset(
     {PayoutState.COMPLETED, PayoutState.FAILED, PayoutState.EXPIRED, PayoutState.CANCELLED}
 )
+RETRYABLE_OUTCOMES = TERMINAL_OUTCOMES - {PayoutState.COMPLETED}
+
+
+def stops_polling(step: PayoutState) -> bool:
+    # Terminal outcomes may still need a vault refund. A decision hold keeps the vault claimed.
+    return step in {PayoutState.REMAINDER_RETURNED, PayoutState.NEEDS_REAPPROVAL}
+
 
 _TRANSITIONS = {
     PayoutState.APPROVED: {PayoutState.WITHDRAWAL_REQUESTED, PayoutState.FAILED},
@@ -310,6 +324,9 @@ class Payout:
     reapprovals: tuple[OperatorDecision, ...] = ()
     cancellation: OperatorDecision | None = None
     custody_approvals: tuple[CustodyApproval, ...] = ()
+    batch_id: str | None = None
+    position: int = 1
+    attempt: int = 1
 
     def __post_init__(self) -> None:
         if not self.id.strip() or not self.idempotency_key.strip():
@@ -375,14 +392,10 @@ class Payout:
         if len(voters) + 1 < required:
             return replace(self, reapprovals=votes)
 
-        context = Context(prec=28, rounding=ROUND_CEILING)
-        ceiling = context.quantize(
-            context.multiply(quote.usdc_amount, Decimal("1.02")), _AMOUNT_PRECISION
-        )
         return self.transition(
             PayoutState.VAULT_FUNDED,
             funded_amount=self.funded_amount or self.approved_ceiling,
-            approved_ceiling=ceiling,
+            approved_ceiling=approval_ceiling(quote.usdc_amount),
             reapproved_name=quote.recipient_name or self.reapproved_name,
             reapprovals=votes,
             quote=None,

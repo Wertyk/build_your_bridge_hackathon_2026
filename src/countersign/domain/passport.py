@@ -57,6 +57,7 @@ class FxComparison:
 
 
 type ApprovalSource = Literal["countersign", "fystack"]
+type ApprovalKind = Literal["batch", "reapproval", "custody"]
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class PassportApproval:
     approver: str
     at: datetime
     source: ApprovalSource
+    kind: ApprovalKind
 
 
 @dataclass(frozen=True)

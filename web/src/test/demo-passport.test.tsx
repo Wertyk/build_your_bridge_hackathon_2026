@@ -121,8 +121,8 @@ it('shows approval sources in chronological order across time zones', async () =
     getPassport: async () => ({
       ...passport,
       approvals: [
-        { approver: 'Second signer', at: '2026-12-10T11:00:00-03:00', source: 'fystack' },
-        { approver: 'First signer', at: '2026-12-10T18:00:00+05:00', source: 'countersign' },
+        { approver: 'Second signer', at: '2026-12-10T11:00:00-03:00', source: 'fystack', kind: 'custody' },
+        { approver: 'First signer', at: '2026-12-10T18:00:00+05:00', source: 'countersign', kind: 'batch' },
       ],
     }),
   })

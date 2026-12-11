@@ -28,6 +28,10 @@ _PLAN = (
     PayoutState.REMAINDER_RETURNED,
 )
 _UNSUCCESSFUL = {PayoutState.NEEDS_REAPPROVAL, PayoutState.FAILED, PayoutState.EXPIRED}
+_EVENT_HASH_NAMES = {
+    PayoutState.VAULT_FUNDED: "fundingTxHash",
+    PayoutState.REMAINDER_RETURNED: "remainderTxHash",
+}
 
 
 def _read_qr(qr: str) -> str:
@@ -78,7 +82,7 @@ class _ConsoleEvents:
     def publish(self, payout_id: str, event: PayoutEvent) -> None:
         line = _status(event.step, event.stellar_status, event.gaian_status)
         if event.tx_hash:
-            line += f" paymentTxHash={event.tx_hash}"
+            line += f" {_EVENT_HASH_NAMES.get(event.step, 'paymentTxHash')}={event.tx_hash}"
         if event.order_id:
             line += f" orderId={event.order_id}"
         typer.echo(line)

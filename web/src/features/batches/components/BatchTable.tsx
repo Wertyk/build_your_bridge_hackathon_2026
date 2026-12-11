@@ -1,4 +1,4 @@
-import { ArrowRight, CircleCheck, CircleDot, CircleX, Clock, type LucideIcon } from 'lucide-react'
+import { ArrowRight, CircleAlert, CircleCheck, CircleDot, CircleX, Clock, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { Badge } from '@/components/ui/badge'
@@ -11,6 +11,8 @@ const statuses: Record<BatchRow['batch']['status'], { label: string; Icon: Lucid
   approved: { label: 'Approved', Icon: CircleCheck, tone: 'border-success/35 bg-success/10 text-success' },
   paying: { label: 'Paying', Icon: CircleDot, tone: 'border-info/35 bg-info/10 text-info' },
   paid: { label: 'Paid', Icon: CircleCheck, tone: 'border-success/35 bg-success/10 text-success' },
+  partially_paid: { label: 'Partly paid', Icon: CircleAlert, tone: 'border-warning/35 bg-warning/10 text-warning' },
+  needs_decision: { label: 'Needs a decision', Icon: CircleAlert, tone: 'border-warning/35 bg-warning/10 text-warning' },
   failed: { label: 'Failed', Icon: CircleX, tone: 'border-danger/35 bg-danger/10 text-danger' },
   cancelled: { label: 'Cancelled', Icon: CircleX, tone: 'border-danger/35 bg-danger/10 text-danger' },
 }

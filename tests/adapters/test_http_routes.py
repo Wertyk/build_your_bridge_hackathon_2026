@@ -10,7 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import Mock
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import cv2
 import httpx
@@ -23,17 +23,21 @@ from stellar_sdk import Network
 from countersign import bootstrap
 from countersign.adapters.fystack import FystackClient
 from countersign.adapters.fystack.gateway import FystackCustodyGateway
+from countersign.adapters.http import auth
+from countersign.adapters.http.api_contract import create_contract_app
 from countersign.adapters.http.sse import PayoutEventJournal, current_event
 from countersign.application.execute_payout import ExecutePayout
 from countersign.domain.payout import (
     GaianStatus,
     LedgerStatus,
     Order,
+    OrderRejected,
     OrderStatus,
     Payout,
     PayoutRail,
     PayoutState,
     Quote,
+    QuoteExpired,
     SignedTransaction,
     StellarStatus,
     Withdrawal,
@@ -62,25 +66,25 @@ def test_runtime_openapi_matches_the_checked_in_api():
     ]["properties"].keys()
 
 
-@pytest.mark.parametrize(
-    "route",
-    [
-        "/invoices",
-        "/batches",
-        "/batches/one/approve",
-        "/batches/one/payout",
-        "/payouts/one/reapprove",
-        "/payouts/one/cancel",
-    ],
-)
+WRITE_ROUTES = [
+    (method, path.replace("{id}", "one"))
+    for path, operations in create_contract_app().openapi()["paths"].items()
+    if path.startswith("/api/")
+    for method in operations
+    if method in {"post", "put", "patch", "delete"}
+]
+
+
+@pytest.mark.parametrize(("method", "route"), WRITE_ROUTES)
 @pytest.mark.parametrize("authorization", [None, "Bearer unknown"])
-def test_writes_require_a_valid_operator_even_before_body_validation(route, authorization):
+def test_writes_require_a_valid_operator_even_before_body_validation(method, route, authorization):
     async def request():
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=create_app()), base_url="http://test"
         ) as client:
-            return await client.post(
-                "/api" + route,
+            return await client.request(
+                method,
+                route,
                 content="{malformed",
                 headers={
                     "Content-Type": "application/json",
@@ -186,7 +190,7 @@ def scenario(tmp_path, monkeypatch):
 
     def configure_poller(settings, clients, payouts, offramp, clock, events):
         execute = ExecutePayout(payouts, gateway, offramp, gateway, events, clock, RAIL)
-        return bootstrap.PayoutPoller(payouts, execute, interval=0.005)
+        return bootstrap.PayoutPoller(payouts, execute, events, clock, interval=0.005)
 
     monkeypatch.setattr(bootstrap, "_configure_gaian", lambda settings, clients: gateway)
     monkeypatch.setattr(bootstrap, "_configure_poller", configure_poller)
@@ -265,6 +269,99 @@ def _events(response):
     return [json.loads(frame[6:]) for frame in frames if frame.startswith("data: ")]
 
 
+@pytest.mark.parametrize(("limit", "status"), [("2.50", 422), ("2.5185186", 201)])
+def test_batch_ceiling_limit_applies_to_the_sum_before_persisting(scenario, limit, status):
+    settings, gateway = scenario
+    settings = settings.model_copy(update={"max_batch_usdc": Decimal(limit)})
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            ids = [
+                (await _upload(client, account=account)).json()["id"]
+                for account in ("00123456", "00123457")
+            ]
+            response = await _create_batch(client, ids)
+            assert response.status_code == status, response.text
+            batches = app.state.api_services.batches.list()
+            if status == 422:
+                assert "2.50 USDC" in response.json()["detail"]
+                assert batches == []
+            else:
+                (batch,) = batches
+                assert batch.ceiling_usdc == Decimal(limit)
+            assert gateway.withdrawal_keys == []
+
+    asyncio.run(workflow())
+
+
+@pytest.mark.parametrize(("method", "route"), WRITE_ROUTES)
+def test_each_write_uses_the_same_operator_budget(scenario, method, route):
+    settings, _ = scenario
+    settings = settings.model_copy(update={"write_rate_per_minute": 1})
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            assert (await client.request(method, route, headers=ALICE)).status_code != 429
+            response = await client.post("/api/batches", headers=ALICE)
+            assert response.status_code == 429
+            assert 1 <= int(response.headers["Retry-After"]) <= 60
+            assert "limit" in response.json()["detail"].lower()
+            assert (await client.get("/api/batches", headers=ALICE)).status_code == 200
+            assert (await client.post("/api/batches", headers=BOB)).status_code == 422
+
+    asyncio.run(workflow())
+
+
+def test_ip_limit_is_shared_and_expires_with_retry_after(scenario, monkeypatch):
+    settings, _ = scenario
+    settings = settings.model_copy(update={"write_rate_per_ip_per_minute": 1})
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(auth, "monotonic", clock, raising=False)
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            assert (await client.post("/api/batches", headers=ALICE)).status_code == 422
+            clock.return_value = 120.5
+            blocked = await client.post(
+                "/api/batches", headers={**BOB, "X-Forwarded-For": "192.0.2.11"}
+            )
+            assert blocked.status_code == 429
+            assert blocked.headers["Retry-After"] == "40"
+            assert (await client.post("/webhooks/gaian", headers=BOB)).status_code == 503
+            other_ip = httpx.ASGITransport(app=app, client=("192.0.2.11", 10000))
+            async with httpx.AsyncClient(transport=other_ip, base_url="http://test") as other:
+                assert (await other.post("/api/batches", headers=BOB)).status_code == 422
+            clock.return_value = 160.0
+            assert (await client.post("/api/batches", headers=BOB)).status_code == 422
+
+    asyncio.run(workflow())
+
+
+def test_lowered_ceiling_limit_blocks_starting_a_saved_batch(scenario):
+    settings, gateway = scenario
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoice = (await _upload(client)).json()
+            batch_id = (await _create_batch(client, [invoice["id"]])).json()["id"]
+            await _approve_batch(client, batch_id, ALICE)
+            await _approve_batch(client, batch_id, BOB)
+
+        app = create_app(settings.model_copy(update={"max_batch_usdc": Decimal("1.25")}))
+        async with app.router.lifespan_context(app), _client(app) as client:
+            response = await _request_payout(client, batch_id)
+            assert response.status_code == 422
+            assert "1.25 USDC" in response.json()["detail"]
+            assert app.state.api_services.payouts.list() == []
+            assert gateway.withdrawal_keys == []
+
+    asyncio.run(workflow())
+
+
 def test_list_batches_is_public_and_empty_in_live_mode(scenario):
     settings, _ = scenario
 
@@ -307,9 +404,12 @@ def test_list_batches_shows_newest_first_after_approval(scenario):
     asyncio.run(workflow())
 
 
-def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
+def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypatch):
     settings, gateway = scenario
     gateway.timeout_once = True
+    order = gateway.place_order
+    place_order = Mock(side_effect=[QuoteExpired("expired"), order("quote", "", "")])
+    monkeypatch.setattr(gateway, "place_order", place_order)
     recorded_withdrawal = json.loads(
         (ROOT / "tests/fixtures/fystack/live/e2e-withdrawal-status.json").read_bytes()
     )
@@ -377,8 +477,20 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
 
             events_url = f"/api/payouts/{payout_id}/events"
             steps = _events(await asyncio.wait_for(client.get(events_url), timeout=5))
-            assert [event["step"] for event in steps if event["step"] != "approved"] == [
+            retrying = "Provider connection interrupted. Retrying the payout."
+            assert [event["message"] for event in steps if event["message"]] == [
+                retrying,
+                "Quote expired. Requesting a new price.",
+            ]
+            assert "sensitive value" not in json.dumps(steps)
+            assert [
+                event["step"]
+                for event in steps
+                if event["step"] != "approved" and event["message"] != retrying
+            ] == [
                 "withdrawal_requested",
+                "vault_funded",
+                "quoted",
                 "vault_funded",
                 "quoted",
                 "ordered",
@@ -397,6 +509,7 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
             replayed = _events(await client.get(events_url))
             assert replayed == [event for event in steps if event["step"] != "approved"]
             assert gateway.withdrawal_keys == ["test-key"]
+            assert place_order.call_count == 2
             assert gateway.transactions == {"payment-hash", "remainder-hash"}
             assert (await client.get(f"/api/batches/{batch_id}")).json()["status"] == "paid"
 
@@ -411,12 +524,13 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
                         "approver": "Fystack approver",
                         "at": fystack_at.isoformat().replace("+00:00", "Z"),
                         "source": "fystack",
+                        "kind": "custody",
                     },
                 ],
                 key=lambda approval: approval["at"],
             )
             assert {a["source"] for a in second["approvals"]} == {"countersign"}
-            assert all(set(a) == {"approver", "at", "source"} for a in evidence["approvals"])
+            assert {a["kind"] for a in second["approvals"]} == {"batch"}
             saved = app.state.api_services.payouts.get(payout_id)
             assert [(a.role, a.at) for a in saved.custody_approvals] == [
                 ("Fystack approver", fystack_at)
@@ -428,11 +542,13 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog):
             )
             assert evidence["vaultToGaianUrl"].endswith("/testnet/tx/payment-hash")
             assert evidence["fx"]["source"] == "none"
+            assert evidence["fx"]["gaianRate"] == "101250.0001"
             csv_response = await client.get(f"/api/passports/{payout_id}/csv")
             assert csv_response.headers["content-type"].startswith("text/csv")
             assert csv_response.headers["content-disposition"].startswith("attachment; ")
             (row,) = csv.DictReader(io.StringIO(csv_response.text))
             assert json.loads(row["approvals"]) == evidence["approvals"]
+            assert row["fx.gaianRate"] == evidence["fx"]["gaianRate"]
             for field in ("memo", "treasuryToVaultUrl", "vaultToGaianUrl"):
                 assert row[field] == evidence[field]
 
@@ -480,6 +596,8 @@ def test_blocked_duplicate_and_multi_invoice_batches(scenario):
             assert (await _create_batch(client, [duplicate["id"]])).status_code == 409
             original = next(invoice for invoice in originals if not invoice["vop"]["blocked"])
             other = (await _upload(client, account="00123458")).json()
+            rejected = await _create_batch(client, [other["id"], blocked.json()["id"]])
+            assert rejected.status_code == 409
             batch = (await _create_batch(client, [original["id"], other["id"]])).json()
             batch_id = batch["id"]
             assert batch["ceilingUsdc"] == "2.5185186"
@@ -490,7 +608,142 @@ def test_blocked_duplicate_and_multi_invoice_batches(scenario):
             saved = (await client.get(f"/api/batches/{batch_id}")).json()
             assert {item["approver"] for item in saved["approvals"]} == {"Alice", "Bob"}
             assert saved["status"] == "approved"
+            assert (await _request_payout(client, batch_id)).status_code == 200
+
+    asyncio.run(workflow())
+
+
+def test_batch_rows_execute_in_order_resume_and_retry_only_the_failed_row(scenario, monkeypatch):
+    settings, gateway = scenario
+    requested = gateway.request_withdrawal
+    place_order = gateway.place_order
+    pause_second = True
+    app = create_app(settings)
+
+    def request_withdrawal(amount, destination, idempotency_key):
+        payouts = app.state.api_services.payouts.list()
+        active = next(payout for payout in payouts if payout.idempotency_key == idempotency_key)
+        assert [payout.id for payout in payouts if payout.active_vault] == [active.id]
+        assert all(
+            payout.state == PayoutState.REMAINDER_RETURNED
+            for payout in payouts
+            if payout.idempotency_key in gateway.withdrawal_keys
+        )
+        gateway.fiat_status = GaianStatus.AWAITING_DEPOSIT
+        gateway.transactions.clear()
+        return requested(amount, destination, idempotency_key)
+
+    def withdrawal_status(ref):
+        if pause_second and len(gateway.withdrawal_keys) == 2:
+            return Withdrawal(WithdrawalStatus.PENDING_APPROVAL)
+        return Withdrawal(WithdrawalStatus.SUCCESS, "funding-hash")
+
+    def order(quote_id, payer_address, key):
+        if len(gateway.withdrawal_keys) == 2:
+            raise OrderRejected("rejected")
+        return place_order(quote_id, payer_address, key)
+
+    def prepare_remainder(amount, treasury_address):
+        expected = "1.2592593" if len(gateway.withdrawal_keys) == 2 else "0.0246914"
+        assert (amount, treasury_address) == (Decimal(expected), RAIL.treasury_address)
+        return SignedTransaction("remainder-hash", "remainder-hash")
+
+    monkeypatch.setattr(gateway, "request_withdrawal", request_withdrawal)
+    monkeypatch.setattr(gateway, "withdrawal_status", withdrawal_status)
+    monkeypatch.setattr(gateway, "place_order", order)
+    monkeypatch.setattr(gateway, "prepare_remainder", prepare_remainder)
+    monkeypatch.setattr(bootstrap.ReflectorFxOracle, "usd_per_unit", lambda *_: None)
+
+    async def workflow():
+        nonlocal app, pause_second
+        async with app.router.lifespan_context(app), _client(app) as client:
+            invoice_ids = [
+                (await _upload(client, account=account)).json()["id"]
+                for account in ("00123456", "00123457", "00123458")
+            ]
+            created = (await _create_batch(client, invoice_ids)).json()
+            batch_id = created["id"]
+            payout_ids = [f"{batch_id}-{position}-1" for position in range(1, 4)]
+            assert created["rows"] == [
+                {"invoiceId": invoice, "payoutId": None, "state": None, "outcome": None}
+                for invoice in invoice_ids
+            ]
+            await _approve_batch(client, batch_id, ALICE)
             assert (await _request_payout(client, batch_id)).status_code == 409
+            await _approve_batch(client, batch_id, BOB)
+            first, repeated = await asyncio.gather(
+                _request_payout(client, batch_id), _request_payout(client, batch_id)
+            )
+            assert first.json() == repeated.json() == {"id": payout_ids[0]}
+            async with asyncio.timeout(5):
+                while len(gateway.withdrawal_keys) < 2:
+                    await asyncio.sleep(0.005)
+            pending = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert pending["status"] == "paying"
+            assert [row["payoutId"] for row in pending["rows"]] == payout_ids
+            assert pending["rows"][2]["state"] == "approved"
+            no_op_key = {"X-Idempotency-Key": "while-running"}
+            assert (await _request_payout(client, batch_id, no_op_key)).json() == first.json()
+
+        pause_second = False
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            await asyncio.wait_for(client.get(f"/api/payouts/{payout_ids[2]}/events"), 5)
+            failed_events = _events(await client.get(f"/api/payouts/{payout_ids[1]}/events"))
+            assert [event["step"] for event in failed_events][-2:] == [
+                "failed",
+                "remainder_returned",
+            ]
+            assert failed_events[-2]["message"].startswith("Gaian rejected the order")
+            assert failed_events[-1]["txHash"] == "remainder-hash"
+            partial = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert partial["status"] == "partially_paid"
+            assert [row["outcome"] for row in partial["rows"]] == [
+                "completed",
+                "failed",
+                "completed",
+            ]
+            assert gateway.withdrawal_keys == [
+                str(uuid5(NAMESPACE_URL, f"urn:countersign:batch-row:test-key:{position}"))
+                for position in range(1, 4)
+            ]
+            assert (await _request_payout(client, batch_id)).json() == first.json()
+            assert (await _request_payout(client, batch_id, no_op_key)).json() == first.json()
+            for position in (0, 2):
+                passport = await client.get(f"/api/passports/{payout_ids[position]}")
+                assert passport.status_code == 200, passport.text
+                invoice = (await client.get(f"/api/invoices/{invoice_ids[position]}")).json()
+                assert passport.json()["invoiceHash"] == invoice["invoiceHash"]
+            assert (await client.get(f"/api/passports/{payout_ids[1]}")).status_code == 404
+
+            retry_key = {"X-Idempotency-Key": "retry-second"}
+            retry = await _request_payout(client, batch_id, retry_key)
+            retried_id = f"{batch_id}-2-2"
+            assert retry.json() == {"id": retried_id}
+            await asyncio.wait_for(client.get(f"/api/payouts/{retried_id}/events"), 5)
+            final = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert final["status"] == "paid"
+            assert final["payoutId"] == payout_ids[0]
+            assert [row["payoutId"] for row in final["rows"]] == [
+                payout_ids[0],
+                retried_id,
+                payout_ids[2],
+            ]
+            assert (await _request_payout(client, batch_id, retry_key)).json() == retry.json()
+            assert len(gateway.withdrawal_keys) == 4
+            assert len(app.state.api_services.payouts.list()) == 4
+
+            new_invoice = (await _upload(client, account="00123459")).json()["id"]
+            overlapping = (await _create_batch(client, [new_invoice, invoice_ids[0]])).json()
+            overlapping_id = overlapping["id"]
+            await _approve_batch(client, overlapping_id, ALICE)
+            await _approve_batch(client, overlapping_id, BOB)
+            conflict = await _request_payout(
+                client, overlapping_id, {"X-Idempotency-Key": "overlap"}
+            )
+            assert conflict.status_code == 409
+            assert "payment intent" in conflict.json()["detail"]
+            assert app.state.api_services.payouts.list_for_batch(overlapping_id) == []
 
     asyncio.run(workflow())
 
@@ -763,11 +1016,15 @@ def test_factory_mounts_the_web_build_at_app(tmp_path, monkeypatch):
     asyncio.run(workflow())
 
 
-@pytest.mark.parametrize("decision", ["cancel", "reapprove"])
-def test_operator_resolves_price_increase(scenario, decision):
+@pytest.mark.parametrize(
+    ("decision", "limit"), [("cancel", "250"), ("reapprove", "250"), ("reapprove", "1.30")]
+)
+def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch):
     settings, gateway = scenario
+    settings = settings.model_copy(update={"max_batch_usdc": Decimal(limit)})
     normal_quote = gateway.quote
     gateway.quote = Mock(side_effect=normal_quote)
+    monkeypatch.setattr(bootstrap.ReflectorFxOracle, "usd_per_unit", lambda *_: None)
 
     async def run():
         app = create_app(settings)
@@ -794,6 +1051,8 @@ def test_operator_resolves_price_increase(scenario, decision):
             assert _events(await client.get(event_url))[-1]["step"] == "needs_reapproval"
             gateway.place_order.assert_not_called()
             assert services.payouts.get(payout_id).active_vault == RAIL.vault_address
+            held_batch = (await client.get(f"/api/batches/{payout_id}")).json()
+            assert held_batch["status"] == "needs_decision"
 
             if decision == "cancel":
                 gateway.quote.side_effect = normal_quote
@@ -858,10 +1117,17 @@ def test_operator_resolves_price_increase(scenario, decision):
                 gateway.place_order.assert_not_called()
 
                 accepted = await client.post(decision_url, headers=BOB)
+                if limit == "1.30":
+                    assert accepted.status_code == 422
+                    assert "1.30 USDC" in accepted.json()["detail"]
+                    assert services.payouts.get(payout_id) == held
+                    gateway.place_order.assert_not_called()
+                    return
                 assert accepted.status_code == 200
                 assert accepted.json()["ceilingUsdc"] == "1.3362002"
                 events = _events(await client.get(event_url))
                 assert events[0]["step"] == "vault_funded"
+                assert events[0]["message"] == "New price approved by 2 operators"
                 assert events[-1]["step"] == "needs_reapproval"
                 assert events[-1]["message"] == "Quote exceeds the funded USDC amount"
                 gateway.place_order.assert_not_called()
@@ -890,6 +1156,18 @@ def test_operator_resolves_price_increase(scenario, decision):
                     (2, "Bob"),
                     (2, "Alice"),
                 ]
+                passport = (await client.get(f"/api/passports/{payout_id}")).json()
+                assert [vote["kind"] for vote in passport["approvals"]] == [
+                    "batch",
+                    "batch",
+                    "reapproval",
+                    "reapproval",
+                    "reapproval",
+                    "reapproval",
+                ]
+                assert [vote["at"] for vote in passport["approvals"]] == sorted(
+                    vote["at"] for vote in passport["approvals"]
+                )
                 assert gateway.withdrawal_keys == [KEY["X-Idempotency-Key"]]
 
         if decision == "cancel":

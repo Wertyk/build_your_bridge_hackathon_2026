@@ -18,6 +18,7 @@ from countersign.application.approve_batch import ApproveBatch
 from countersign.application.build_passport import BuildPaymentPassport
 from countersign.application.cancel_payout import CancelPayout
 from countersign.application.create_batch import CreateBatch
+from countersign.application.execute_batch import latest_attempts
 from countersign.application.ingest_invoice import IngestInvoice
 from countersign.application.ports import (
     BatchRepository,
@@ -28,11 +29,18 @@ from countersign.application.ports import (
 )
 from countersign.application.reapprove_payout import ReapprovePayout
 from countersign.application.start_payout import StartPayout
-from countersign.domain.batch import Batch, BatchConflict, BatchNotFound, InvoiceRecord
+from countersign.domain.batch import (
+    Batch,
+    BatchConflict,
+    BatchLimitExceeded,
+    BatchNotFound,
+    InvoiceRecord,
+)
 from countersign.domain.invoice import ExtractedFields, FieldValue
 from countersign.domain.payout import (
     TERMINAL_OUTCOMES,
     InvalidTransition,
+    Payout,
     PayoutEvent,
     PayoutState,
     amount,
@@ -71,16 +79,36 @@ _UPLOAD_SCHEMA = {
         },
     }
 }
-_AUTH_REQUIRED = {
+_WRITE_ERRORS = {
     401: {
         "model": dto.ErrorResponse,
         "description": "A valid operator token is required.",
         "headers": {"WWW-Authenticate": {"schema": {"type": "string", "example": "Bearer"}}},
     },
     403: {"model": dto.ErrorResponse, "description": READ_ONLY_DETAIL},
+    429: {
+        "model": dto.ErrorResponse,
+        "description": "The operator or IP has reached the write request limit.",
+        "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 1}}},
+    },
 }
 _UNAVAILABLE = {503: {"model": dto.ErrorResponse, "description": "Provider settings are missing."}}
 _PROVIDER_ERROR = {502: {"model": dto.ErrorResponse, "description": "The provider request failed."}}
+_CEILING_ERROR = {
+    422: {
+        "description": "The request is invalid or the batch ceiling exceeds the USDC limit.",
+        "content": {
+            "application/json": {
+                "schema": {
+                    "oneOf": [
+                        {"$ref": "#/components/schemas/HTTPValidationError"},
+                        {"$ref": "#/components/schemas/ErrorResponse"},
+                    ]
+                }
+            }
+        },
+    }
+}
 _BATCH_ERRORS = {
     404: {"model": dto.ErrorResponse, "description": "The batch or invoice is unknown."},
     409: {"model": dto.ErrorResponse, "description": "The batch cannot start a payout."},
@@ -88,7 +116,7 @@ _BATCH_ERRORS = {
 
 
 _DECISION_ERRORS = {
-    **_AUTH_REQUIRED,
+    **_WRITE_ERRORS,
     **_UNAVAILABLE,
     404: {"model": dto.ErrorResponse, "description": "Payout not found."},
     409: {"model": dto.ErrorResponse, "description": "Payout is not awaiting this decision."},
@@ -314,7 +342,7 @@ def _store_invoice(
     response_model=dto.Invoice,
     openapi_extra=_UPLOAD_SCHEMA,
     responses={
-        **_AUTH_REQUIRED,
+        **_WRITE_ERRORS,
         **_UNAVAILABLE,
         **_PROVIDER_ERROR,
         400: {
@@ -331,18 +359,52 @@ async def upload_invoice(request: Request, operator: Operator, services: Service
     return await run_in_threadpool(_store_invoice, services, document, media_type, manual)
 
 
-def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
+def _batch_status(batch: Batch, attempts: dict[int, Payout]) -> dto.BatchStatus:
+    if not attempts:
+        return dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
+    if any(payout.state == PayoutState.NEEDS_REAPPROVAL for payout in attempts.values()):
+        # A payout held for an operator decision is neither paid nor failed yet.
+        return dto.BatchStatus.NEEDS_DECISION
+    if len(batch.invoice_ids) == 1:
+        payout = attempts[1]
+        outcome = payout.outcome or payout.state
+        if outcome == PayoutState.COMPLETED:
+            return dto.BatchStatus.PAID
+        if outcome == PayoutState.CANCELLED:
+            return dto.BatchStatus.CANCELLED
+        if outcome in TERMINAL_OUTCOMES:
+            return dto.BatchStatus.FAILED
+    elif all(payout.state == PayoutState.REMAINDER_RETURNED for payout in attempts.values()):
+        outcomes = [payout.outcome for payout in attempts.values()]
+        successes = outcomes.count(PayoutState.COMPLETED)
+        if successes == len(batch.invoice_ids):
+            return dto.BatchStatus.PAID
+        if successes:
+            return dto.BatchStatus.PARTIALLY_PAID
+        if all(outcome == PayoutState.CANCELLED for outcome in outcomes):
+            return dto.BatchStatus.CANCELLED
+        return dto.BatchStatus.FAILED
+    return dto.BatchStatus.PAYING
+
+
+def _single_payout(batch: Batch, services: ApiServices) -> Payout | None:
     payout = services.payouts.get(services.batch_payout_ids.get(batch.id, batch.id))
-    if payout is None:
-        status = dto.BatchStatus.APPROVED if batch.approved else dto.BatchStatus.AWAITING_APPROVAL
-    elif (payout.outcome or payout.state) == PayoutState.COMPLETED:
-        status = dto.BatchStatus.PAID
-    elif payout.outcome == PayoutState.CANCELLED:
-        status = dto.BatchStatus.CANCELLED
-    elif (payout.outcome or payout.state) in TERMINAL_OUTCOMES | {PayoutState.NEEDS_REAPPROVAL}:
-        status = dto.BatchStatus.FAILED
+    if payout is not None:
+        return payout
+    return next(iter(services.payouts.list_for_batch(batch.id)), None)
+
+
+def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
+    if len(batch.invoice_ids) == 1:
+        payout = _single_payout(batch, services)
+        attempts = {1: payout} if payout is not None else {}
     else:
-        status = dto.BatchStatus.PAYING
+        attempts = latest_attempts(services.payouts.list_for_batch(batch.id))
+    rows = [
+        mapping.map_batch_row(invoice_id, attempts.get(position))
+        for position, invoice_id in enumerate(batch.invoice_ids, start=1)
+    ]
+    replay_batch = batch.id in services.batch_payout_ids
     return dto.Batch(
         id=batch.id,
         invoice_ids=list(batch.invoice_ids),
@@ -351,14 +413,16 @@ def _batch_dto(batch: Batch, services: ApiServices) -> dto.Batch:
             dto.Approval(
                 approver=name,
                 at=at,
-                source="fystack" if batch.id in services.batch_payout_ids else "countersign",
+                source="fystack" if replay_batch else "countersign",
+                kind="custody" if replay_batch else "batch",
             )
             for name, at in batch.approvals
         ],
         required_approvals=batch.required_approvals,
-        status=status,
+        status=_batch_status(batch, attempts),
         quote=mapping.map_quote(batch.quote),
-        payout_id=payout.id if payout is not None else None,
+        payout_id=rows[0].payout_id,
+        rows=rows,
     )
 
 
@@ -373,7 +437,7 @@ def list_batches(services: Services) -> list[dto.Batch]:
     status_code=201,
     response_model=dto.Batch,
     responses={
-        **_AUTH_REQUIRED,
+        **_WRITE_ERRORS,
         **_UNAVAILABLE,
         **_PROVIDER_ERROR,
         404: {"model": dto.ErrorResponse, "description": "At least one invoice ID is unknown."},
@@ -381,6 +445,7 @@ def list_batches(services: Services) -> list[dto.Batch]:
             "model": dto.ErrorResponse,
             "description": "At least one invoice is blocked or already has a payable batch.",
         },
+        **_CEILING_ERROR,
     },
 )
 def create_batch(batch: dto.BatchCreate, operator: Operator, services: Services) -> dto.Batch:
@@ -394,6 +459,8 @@ def create_batch(batch: dto.BatchCreate, operator: Operator, services: Services)
         raise HTTPException(404, str(error)) from None
     except BatchConflict as error:
         raise HTTPException(409, str(error)) from None
+    except BatchLimitExceeded as error:
+        raise HTTPException(422, str(error)) from None
     except (GaianError, httpx.HTTPError, ValueError):
         raise HTTPException(502, "The provider could not quote the selected invoices") from None
     return _batch_dto(created, services)
@@ -410,7 +477,7 @@ def get_batch(id: str, services: Services) -> dto.Batch:
 @router.post(
     "/batches/{id}/approve",
     response_model=dto.Batch,
-    responses={**_AUTH_REQUIRED, 404: _BATCH_ERRORS[404]},
+    responses={**_WRITE_ERRORS, 404: _BATCH_ERRORS[404]},
 )
 def approve_batch(id: str, operator: Operator, services: Services) -> dto.Batch:
     try:
@@ -423,7 +490,7 @@ def approve_batch(id: str, operator: Operator, services: Services) -> dto.Batch:
 @router.post(
     "/batches/{id}/payout",
     response_model=dto.PayoutStarted,
-    responses={**_AUTH_REQUIRED, **_UNAVAILABLE, **_BATCH_ERRORS},
+    responses={**_WRITE_ERRORS, **_UNAVAILABLE, **_BATCH_ERRORS, **_CEILING_ERROR},
 )
 async def start_payout(
     id: str,
@@ -439,6 +506,8 @@ async def start_payout(
         raise HTTPException(404, str(error)) from None
     except BatchConflict as error:
         raise HTTPException(409, str(error)) from None
+    except BatchLimitExceeded as error:
+        raise HTTPException(422, str(error)) from None
     services.schedule_payout(payout.id)
     return mapping.map_payout(payout)
 
@@ -454,16 +523,19 @@ async def _decide_payout(
         raise HTTPException(404, "Payout not found") from None
     except InvalidTransition as error:
         raise HTTPException(409, str(error)) from None
+    except BatchLimitExceeded as error:
+        raise HTTPException(422, str(error)) from None
     except PayoutConflict:
         raise HTTPException(409, "The payout changed while recording the decision") from None
 
     if payout.state != PayoutState.NEEDS_REAPPROVAL:
         if isinstance(services.events, PayoutDecisionJournal):
             event = current_event(payout, services.clock.now())
+            votes = sum(vote.round == payout.reapproval_round for vote in payout.reapprovals)
             message = (
                 f"Payout cancelled by {operator}; returning vault funds to treasury"
                 if payout.state == PayoutState.CANCELLED
-                else f"Payout reapproved with a ceiling of {payout.approved_ceiling:f} USDC"
+                else f"New price approved by {votes} operators"
             )
             services.events.resume(id, replace(event, failure_reason=message))
         services.schedule_payout(id)
@@ -471,7 +543,9 @@ async def _decide_payout(
 
 
 @router.post(
-    "/payouts/{id}/reapprove", response_model=dto.PayoutDecision, responses=_DECISION_ERRORS
+    "/payouts/{id}/reapprove",
+    response_model=dto.PayoutDecision,
+    responses={**_DECISION_ERRORS, **_CEILING_ERROR},
 )
 async def reapprove_payout(id: str, operator: Operator, services: Services) -> dto.PayoutDecision:
     """Record a distinct operator's vote. A quorum resumes execution with a new quote."""
@@ -519,29 +593,33 @@ def payout_events(id: str, services: Services) -> PayoutStreamResponse:
 
 def _read_passport(id: str, services: ApiServices) -> dto.Passport:
     payout = services.payouts.get(id)
-    batch_id = next(
-        (batch_id for batch_id, payout_id in services.batch_payout_ids.items() if payout_id == id),
-        id,
+    if payout is None:
+        batch = services.batches.get(id)
+        if batch is not None and len(batch.invoice_ids) == 1:
+            payout = _single_payout(batch, services)
+    if payout is None or PayoutState.COMPLETED not in (payout.state, payout.outcome):
+        raise HTTPException(404, "Completed payout passport not found")
+    batch_id = payout.batch_id or next(
+        (key for key, payout_id in services.batch_payout_ids.items() if payout_id == payout.id),
+        payout.id,
     )
     batch = services.batches.get(batch_id)
-    if (
-        payout is None
-        or batch is None
-        or not (payout.state == PayoutState.COMPLETED or payout.outcome == PayoutState.COMPLETED)
-    ):
+    if batch is None:
         raise HTTPException(404, "Completed payout passport not found")
-    invoice = services.invoices.get(batch.invoice_ids[0])
+    invoice = services.invoices.get(batch.invoice_ids[payout.position - 1])
     if invoice is None:
         raise HTTPException(404, "Completed payout passport not found")
 
+    # A CLI attempt predates its HTTP link. Batch votes did not authorize that withdrawal.
+    cli_payout = len(batch.invoice_ids) == 1 and payout.id != batch.id
     passport = services.build_passport(
         payout,
         invoice_hash=invoice.invoice_hash,
         vop=invoice.vop,
-        approvals=() if batch_id in services.batch_payout_ids else batch.approvals,
+        approvals=() if cli_payout else batch.approvals,
         stellar_source=services.stellar_source,
         gaian_source=services.gaian_source,
-        gaian_rate=services.gaian_rates.get(id),
+        gaian_rate=services.gaian_rates.get(payout.id),
     )
     reference = (
         f"order {passport.order_id} · vault-tx {passport.vault_to_gaian_tx}"

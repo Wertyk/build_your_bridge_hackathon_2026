@@ -9,16 +9,11 @@ from threading import Lock
 from fastapi.responses import StreamingResponse
 
 from countersign.application.execute_payout import payout_event_tx_hash
-from countersign.domain.payout import Payout, PayoutEvent, PayoutState
+from countersign.domain.payout import Payout, PayoutEvent, stops_polling
 
 from .mapping import map_payout_event
 
 END_EVENT = "event: end\ndata: {}\n\n"
-
-
-def stops_polling(step: PayoutState) -> bool:
-    # Completed, failed and expired payouts can still need to return vault funds.
-    return step in {PayoutState.REMAINDER_RETURNED, PayoutState.NEEDS_REAPPROVAL}
 
 
 def current_event(payout: Payout, at: datetime) -> PayoutEvent:

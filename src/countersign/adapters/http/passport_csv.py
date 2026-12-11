@@ -54,7 +54,7 @@ def _flatten(values: dict[str, object], prefix: str = "") -> dict[str, object]:
 
 
 def export_passports_csv(passports: Iterable[Passport]) -> str:
-    """Write dotted keys, JSON arrays with approval sources, and empty cells for nulls."""
+    """Write dotted keys, JSON arrays with approval sources and kinds, and empty cells for nulls."""
     output = StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=_COLUMNS)
     writer.writeheader()

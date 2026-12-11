@@ -248,6 +248,9 @@ def run(lookup_mode: str) -> dict:
             gaian_user_id="local-quote",
             vault_public="local-vault",
             operator_tokens=SecretStr(f"test:{OPERATOR}"),
+            # The in-process fixture run uploads and creates a batch for each invoice.
+            write_rate_per_minute=2 * len(documents),
+            write_rate_per_ip_per_minute=2 * len(documents),
         )
         with (
             patch.object(bootstrap, "_configure_gaian", return_value=offramp),

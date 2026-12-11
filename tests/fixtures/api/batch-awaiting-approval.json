@@ -14,5 +14,13 @@
     "fiatCurrency": "VND",
     "expiresAt": "2026-12-10T18:34:59.044000Z"
   },
-  "payoutId": null
+  "payoutId": null,
+  "rows": [
+    {
+      "invoiceId": "match",
+      "payoutId": null,
+      "state": null,
+      "outcome": null
+    }
+  ]
 }

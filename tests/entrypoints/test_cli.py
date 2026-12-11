@@ -193,7 +193,10 @@ def test_pay_runs_verified_payout_and_prints_timeline(wired_cli, tmp_path, input
     ]
     (payout,) = repository.list()
     assert payout.recipient == BankDetails("970407", "00123456")
-    assert "step=vault_funded" in result.output
+    funding = next(
+        line for line in result.output.splitlines() if line.startswith("step=vault_funded")
+    )
+    assert f"fundingTxHash={FUNDING_HASH}" in funding
     assert "step=submitted Stellar=confirmed Gaian=awaiting_deposit" in result.output
     assert "step=remainder_returned Stellar=confirmed Gaian=completed" in result.output
     assert f"withdrawalTxHash={FUNDING_HASH}" in result.output
@@ -224,7 +227,14 @@ def test_pay_prints_final_stellar_failure(wired_cli, monkeypatch, after_submit):
     assert result.exit_code == 1
     assert ("submit" in replay.calls) == after_submit
     assert "gaian_verify" not in replay.calls
-    assert "step=failed Stellar=failed Gaian=awaiting_deposit" in result.output
+    assert (
+        f"step=failed Stellar=failed Gaian=awaiting_deposit paymentTxHash={PAYMENT_HASH}"
+        in result.output
+    )
+    assert (
+        "step=remainder_returned Stellar=failed Gaian=awaiting_deposit remainderTxHash=remainder-hash"
+        in result.output
+    )
     assert "result step=remainder_returned Stellar=failed Gaian=awaiting_deposit" in result.output
     (saved,) = repository.list()
     assert saved.stellar_status is StellarStatus.FAILED
@@ -576,8 +586,9 @@ def test_cli_verification_uses_invoices_from_http_database(shared_entrypoints):
 
 @pytest.mark.parametrize("cli_qr", [QR, REENCODED_QR], ids=["same-qr", "reencoded-qr"])
 @pytest.mark.parametrize("first", ["cli", "http"])
-def test_cli_and_http_resume_one_payment(shared_entrypoints, cli_qr, first):
+def test_cli_and_http_resume_one_payment(shared_entrypoints, cli_qr, first, monkeypatch):
     client, services, gateway, fystack, repository = shared_entrypoints
+    monkeypatch.setattr(bootstrap.ReflectorFxOracle, "usd_per_unit", lambda *_: None)
     if first == "cli":
         initial = pay(None, cli_qr)
         assert initial.exit_code == 0, initial.output
@@ -595,6 +606,12 @@ def test_cli_and_http_resume_one_payment(shared_entrypoints, cli_qr, first):
     (saved,) = repository.list()
     assert saved.id == payout_id
     assert saved.outcome == PayoutState.COMPLETED
+    batch = client.get("/api/batches/demo-batch").json()
+    assert (batch["payoutId"], batch["status"]) == (payout_id, "paid")
+    response = client.get("/api/passports/demo-batch")
+    assert response.status_code == 200
+    assert response.json() == client.get(f"/api/passports/{payout_id}").json()
+    assert response.json()["invoiceHash"] == services.invoices.get("demo-batch").invoice_hash
     assert fystack.request_keys == [fystack_withdrawal_key(saved.idempotency_key)]
     assert len(fystack.withdrawals) == 1
     assert gateway.calls.count("sign") == gateway.calls.count("submit") == 1
