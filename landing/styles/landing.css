@@ -1,8 +1,10 @@
 /* Hallmark · shape: Workbench, the product in the order the money moves · genre: modern-minimal · theme: brand (countersign/DESIGN.md) · job: try
- * paper: oklch(100% 0 0) · accent: oklch(87.7% 0.1745 92.5) · display: Archivo Variable, wdth 112 to 125 · body: Public Sans Variable · hero: Stage, the real Blocked verdict as a portrait capture on five columns · nav: slab, the product's black rail as a bar, wordmark and one link · footer: statement · signature: the bank names the account holder and the invoice loses, captured from the live demo
+ * paper: oklch(100% 0 0) · surface: absolute (DESIGN.md paper) · accent: oklch(87.7% 0.1745 92.5) · display: Archivo Variable, wdth 112 to 125 · body: Public Sans Variable · hero: Stage, the real Blocked verdict as a portrait capture on five columns · nav: slab, the product's black rail as a bar, wordmark and one link · footer: statement · signature: the bank names the account holder and the invoice loses, captured from the live demo
  * axes: light/grotesk-heavy/chromatic-yellow · posture: Restrained · contrast: pass · fold: pass · imagery: screenshots 4 with phone captures (capture.mjs) · v2.0.0
- * hero-review: fix · 4 findings · 4 resolved · finish-review: subagent · 8 findings · 8 resolved · gap: none · sweep: Floor 0 FAIL · Reflex 0 · WARN 0 */
+ * hero-review: fix · 4 findings · 4 resolved · finish-review: subagent · 8 findings · 8 resolved · gap: none · sweep: Floor 0 FAIL · Reflex 3 (3 waived: 7b ×2, 22) · WARN 0 */
 /* Hallmark · pre-emit critique: P4 H5 E4 S5 R4 V4 · weakest: P, the argument is the product principle the bank's word beats the invoice's, so the hero says it and the verdict capture proves it */
+/* Hallmark · waive 7b · --color-paper oklch(100% 0 0) in tokens.css and the body background in base.css · countersign/DESIGN.md fixes the paper as pure white, shared with the app, so the landing and the product stay one system */
+/* Hallmark · waive 22 · --color-paper is the only zero-chroma neutral; ink and rules carry chroma · the same DESIGN.md paper; tinting it would split the landing from the app screenshots it shows */
 @import url("./tokens.css");
 @import url("./base.css");
 
@@ -41,7 +43,7 @@ body { font-variant-numeric: tabular-nums; }
 .capture [data-slot]::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; outline: 1px solid color-mix(in oklab, var(--color-ink) 9%, transparent); outline-offset: -1px; pointer-events: none; }
 .capture figcaption { font-size: var(--text-sm); color: var(--color-muted); max-width: 60ch; text-wrap: balance; }
 .hero-visual { grid-column: 8 / span 5; }
-.hero-visual [data-slot] { aspect-ratio: 956 / 1160; }
+.hero-visual [data-slot] { aspect-ratio: 956 / 1328; }
 .hero-visual [data-slot] img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
 .hero-visual picture { display: contents; }
 
@@ -53,7 +55,7 @@ body { font-variant-numeric: tabular-nums; }
 }
 /* On a phone the product's own phone layout of the verdict, so its text stays readable */
 @media (max-width: 40rem) {
-  .hero-visual [data-slot] { aspect-ratio: 780 / 1294; }
+  .hero-visual [data-slot] { aspect-ratio: 712 / 1544; }
 }
 
 /* Sections: the outer element owns the rhythm, the container the width */
@@ -104,7 +106,7 @@ tr > :last-child { background: var(--color-wash); padding-right: var(--space-md)
 /* Money after the checks: the timeline on six columns, the rules beside it */
 .rail .grid-12 { align-items: center; }
 .rail-visual { grid-column: 1 / span 7; }
-.rail-visual [data-slot] { aspect-ratio: 4 / 5; }
+.rail-visual [data-slot] { aspect-ratio: 1536 / 2126; }
 .rail-visual [data-slot] img { object-position: top center; }
 .rail-copy { grid-column: 9 / span 4; display: grid; gap: var(--space-xl); }
 .facts { list-style: none; margin: 0; padding: 0; }
@@ -118,7 +120,7 @@ tr > :last-child { background: var(--color-wash); padding-right: var(--space-md)
 .passport-copy .lead { color: var(--color-ink-2); }
 .passport-copy .facts li { font-size: var(--text-lg); line-height: 1.35; }
 .passport-visual { grid-column: 6 / span 7; }
-.passport-visual [data-slot] { aspect-ratio: 1536 / 1783; }
+.passport-visual [data-slot] { aspect-ratio: 1536 / 1920; }
 
 /* The testnet record: one row per transaction */
 .ledger { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-ink); }

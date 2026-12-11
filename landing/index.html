@@ -32,11 +32,11 @@
           </div>
         </div>
         <figure class="capture hero-visual">
-          <div data-slot="hero" data-kind="product" data-alt="The Blocked verdict for invoice INV-2026-0421 in the live demo">
+          <div data-slot="hero" data-kind="product" data-alt="The Blocked verdict for invoice INV-2026-0441 in the live demo">
             <picture>
-              <source media="(max-width: 40rem)" srcset="images/screens/verdict-phone.png" width="780" height="1294">
-              <img src="images/screens/verdict.png" width="956" height="1160" fetchpriority="high"
-                   alt="Countersign blocks invoice INV-2026-0421 from Saigon Precision Parts: the bank says the account in its QR belongs to TRAN MINH QUANG, and text injected into the PDF is marked ignored.">
+              <source media="(max-width: 40rem)" srcset="images/screens/verdict-phone.png" width="712" height="1544">
+              <img src="images/screens/verdict.png" width="956" height="1328" fetchpriority="high"
+                   alt="Countersign blocks invoice INV-2026-0441 from Saigon Precision Parts: the bank says the account in its QR belongs to TRAN MINH QUANG, a registered supplier for whom this account is not on file, and text injected into the PDF is marked ignored.">
             </picture>
           </div>
           <figcaption>Blocked in the demo before any money moved.</figcaption>
@@ -52,11 +52,11 @@
         </div>
         <div class="inbox-body">
         <figure class="capture inbox-capture">
-          <div data-slot="inbox" data-kind="product" data-alt="The inbox with three invoices and their checks">
+          <div data-slot="inbox" data-kind="product" data-alt="The inbox with the two paid invoices and the New payee check">
             <picture>
-              <source media="(max-width: 40rem)" srcset="images/screens/inbox-phone.png" width="716" height="580">
-              <img src="images/screens/inbox.png" width="2320" height="713" loading="lazy"
-                   alt="The inbox: INV-2026-0412 is a Match and needs one approval, INV-2026-0418 is a New payee and needs two, INV-2026-0421 has Details changed and is blocked. Beside it, the check for INV-2026-0412: the bank confirms the account belongs to TRAN MINH QUANG.">
+              <source media="(max-width: 40rem)" srcset="images/screens/inbox-phone.png" width="716" height="1866">
+              <img src="images/screens/inbox.png" width="2320" height="966" loading="lazy"
+                   alt="The inbox after the run: INV-2026-0438 is a New payee and INV-2026-0431 a Match, both paid on 11 Dec. Beside it, the check for INV-2026-0438: not in the registry, and the bank says the account belongs to TRAN MINH QUANG, so two approvers must confirm.">
             </picture>
           </div>
         </figure>
@@ -100,8 +100,8 @@
         <figure class="capture rail-visual">
           <div data-slot="payout" data-kind="product" data-alt="The payout timeline of the recorded testnet run">
             <picture>
-              <source media="(max-width: 40rem)" srcset="images/screens/payout-phone.png" width="780" height="2763">
-              <img src="images/screens/payout.png" width="1536" height="2458" loading="lazy"
+              <source media="(max-width: 40rem)" srcset="images/screens/payout-phone.png" width="780" height="2652">
+              <img src="images/screens/payout.png" width="1536" height="2126" loading="lazy"
                    alt="The payout timeline: Stellar confirmed, Gaian payout completed, and every stage from the treasury withdrawal to the XDR checks, each check passed.">
             </picture>
           </div>
@@ -122,28 +122,28 @@
       <div class="container">
         <div class="head-split">
           <h2 id="record-title">The testnet record</h2>
-          <p class="lead">One payout on Stellar testnet, 10 Dec 2026. The demo replays it, read-only.</p>
+          <p class="lead">Two payouts on Stellar testnet, 11 Dec 2026. The demo replays them, read-only.</p>
         </div>
         <ol class="ledger">
           <li>
             <h3>Treasury to vault</h3>
-            <p class="amount">100 USDC</p>
-            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/0fe88efa5099b09488c15f15f8dbc3f7552da27ef87be55d736e1a3e600622e0" aria-label="Treasury to vault transaction on stellar.expert">0fe88efa…600622e0</a>
+            <p class="amount">15.2179811 USDC</p>
+            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/4cee8d610bee686f013c1cb5ccdbeb2f03519fad3d966c77efd0ed68da51287b" aria-label="Treasury to vault transaction on stellar.expert">4cee8d61…da51287b</a>
           </li>
           <li>
-            <h3>Vault to Gaian, memo c911b329aac6</h3>
-            <p class="amount">95.8447980 USDC</p>
-            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/af2fc93ee582bfbbc429210f26a2f68c53243225f7f39f2a3ce3523b23e21dd7" aria-label="Vault to Gaian transaction on stellar.expert">af2fc93e…23e21dd7</a>
+            <h3>Vault to Gaian, memo 39602d099ccf</h3>
+            <p class="amount">14.9195893 USDC</p>
+            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/38b5a6ba262fe7aa93f3738f61926a307397968704a39454f521aea565df96f8" aria-label="Vault to Gaian transaction on stellar.expert">38b5a6ba…65df96f8</a>
           </li>
           <li>
             <h3>Remainder back to the treasury</h3>
-            <p class="amount">4.1552020 USDC</p>
-            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/1900b4ebbb2c39c3ddb8523ad55760823d2f90fe2a376a20d85eecc2c7fbc5ae" aria-label="Remainder transaction on stellar.expert">1900b4eb…c7fbc5ae</a>
+            <p class="amount">0.2983918 USDC</p>
+            <a class="hash" href="https://stellar.expert/explorer/testnet/tx/956a9a9bb1e2c1f6981d1487f35f55cfbdc21286ca530283c017637be88f3c3e" aria-label="Remainder transaction on stellar.expert">956a9a9b…e88f3c3e</a>
           </li>
           <li>
-            <h3>Gaian sandbox order, completed</h3>
-            <p class="amount">2,450,000 VND</p>
-            <span class="hash">b0ba08d6-1c79-489c-a837-c911b329aac6</span>
+            <h3>Gaian sandbox order for INV-2026-0438, completed</h3>
+            <p class="amount">380,000 VND</p>
+            <span class="hash">73fd8ebe-a811-42cc-8df6-39602d099ccf</span>
           </li>
         </ol>
       </div>
@@ -164,9 +164,9 @@
         <figure class="capture passport-visual">
           <div data-slot="passport" data-kind="product" data-alt="The payment passport of the recorded testnet run">
             <picture>
-              <source media="(max-width: 40rem)" srcset="images/screens/passport-phone.png" width="780" height="2567">
-              <img src="images/screens/passport.png" width="1536" height="1783" loading="lazy"
-                   alt="The payment passport: 2,450,000 VND for 95.8447980 USDC, payee verification Match, the approval made in Fystack, the two Stellar transactions with the memo and the Gaian order, the exchange rate and the invoice QR hash.">
+              <source media="(max-width: 40rem)" srcset="images/screens/passport-phone.png" width="780" height="3400">
+              <img src="images/screens/passport.png" width="1536" height="1920" loading="lazy"
+                   alt="The payment passport of INV-2026-0438: 380,000 VND for 14.9195893 USDC, payee verification New payee, approvals by Bob and Alice in Countersign and the Fystack withdrawal approval, the Stellar transactions with the memo, the Gaian order, the Gaian and effective rates and the invoice QR hash.">
             </picture>
           </div>
         </figure>
