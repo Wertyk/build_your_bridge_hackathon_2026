@@ -178,6 +178,59 @@ describe('Payout timeline at /app/payouts/:id', () => {
     expect(await screen.findByRole('link', { name: 'Open payment passport' })).toBeVisible()
   })
 
+  it.each([
+    {
+      label: 'provider retry',
+      history: recorded.slice(0, 2),
+      message: 'Provider connection interrupted. Retrying the payout.',
+      stageLabel: 'Payout vault funded',
+    },
+    {
+      label: 'quote expiry',
+      history: recorded.slice(0, 3),
+      message: 'Quote expired. Requesting a new price.',
+      stageLabel: 'Gaian quote',
+    },
+  ])('shows the $label notice until the next quote on an open stream', async ({ history, message, stageLabel }) => {
+    const notice: PayoutEvent = { ...recorded[1], at: '2026-12-10T18:34:01Z', message }
+    const quote: PayoutEvent = { ...recorded[2], at: '2026-12-10T18:34:10Z' }
+    let send!: (event: PayoutEvent) => void
+    renderPayout({
+      ...fixturesApi,
+      async getMeta() { return { ...await fixturesApi.getMeta(), mode: 'live' } },
+      async getPayout(id) {
+        return { ...await fixturesApi.getPayout(id), state: 'vault_funded', outcome: null, paidAt: null }
+      },
+      subscribePayout(_id, onEvent) {
+        send = onEvent
+        for (const event of history) onEvent(event)
+        return () => {}
+      },
+    })
+
+    await act(async () => send(notice))
+
+    const stage = screen.getByRole('heading', { name: stageLabel }).closest('li')!
+    const noticeText = within(stage).getByText(message)
+    expect(noticeText).toBeVisible()
+    const noticeRow = noticeText.closest('p')!
+    expect(noticeRow.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(noticeRow.querySelector('time')).toHaveAttribute('datetime', notice.at)
+    expect(noticeRow.querySelector('time')).toHaveTextContent('18:34:01 UTC')
+    // The notice repeats the vault_funded step; the stage keeps the time it was funded.
+    const funded = screen.getByRole('heading', { name: 'Payout vault funded' }).closest('li')!
+    expect(within(funded).getAllByText(/UTC/)[0]).toHaveAttribute('datetime', recorded[1].at)
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+
+    await act(async () => send(quote))
+
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    const quoteStage = screen.getByRole('heading', { name: 'Gaian quote' }).closest('li')!
+    expect(quoteStage).toHaveAttribute('aria-current', 'step')
+    expect(within(quoteStage).getByText('Done')).toBeVisible()
+    expect(quoteStage.querySelector('time')).toHaveAttribute('datetime', quote.at)
+  })
+
   it('keeps events through a subscription retry, deduplicates replay and unsubscribes', async () => {
     const unsubscribe = vi.fn()
     let firstEvent!: (event: PayoutEvent) => void
