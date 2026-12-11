@@ -1,10 +1,11 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { EyeOff, ShieldX } from 'lucide-react'
+import { Copy, EyeOff, ShieldX } from 'lucide-react'
 
 import { Details } from '@/components/ui/details'
 import { OutcomeBadge } from '@/components/outcome-badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { outcomeMeta } from '@/lib/outcomes'
 import type { AccountView, VerdictView } from '../model'
 import { DuplicateWarning } from './DuplicateWarning'
 
@@ -65,16 +66,20 @@ function BlockedField({ verdict }: { verdict: VerdictView }) {
   )
 }
 
-function approvalsText(count: number): string {
-  return count === 1 ? 'Needs 1 approval' : `Needs ${count} approvals`
-}
-
 function PassableHeader({ verdict }: { verdict: VerdictView }) {
   return (
     <div className="space-y-2 border-b px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <OutcomeBadge outcome={verdict.outcome} />
-        <span className="text-xs text-muted-foreground">{approvalsText(verdict.requiredApprovals)}</span>
+        <span className="text-xs text-muted-foreground">{verdict.lifecycle.verdictCaption}</span>
+        {verdict.lifecycle.record && (
+          <>
+            <span aria-hidden className="text-xs text-muted-foreground">·</span>
+            <a className="inline-flex min-h-11 items-center text-xs text-info underline underline-offset-4 md:min-h-0" href={verdict.lifecycle.record.href}>
+              {verdict.lifecycle.record.label}
+            </a>
+          </>
+        )}
       </div>
       <h2 className="text-lg leading-snug font-semibold tracking-[-0.01em]" style={display}>
         {verdict.sentence}
@@ -83,19 +88,26 @@ function PassableHeader({ verdict }: { verdict: VerdictView }) {
   )
 }
 
-function Fact({ term, children }: { term: string; children: ReactNode }) {
+function Fact({ term, children, danger }: { term: string; children: ReactNode; danger?: boolean }) {
   return (
     <div className="contents">
-      <dt className="text-muted-foreground">{term}</dt>
-      <dd className="text-right">{children}</dd>
+      <dt className={danger ? 'font-medium text-danger' : 'text-muted-foreground'}>{term}</dt>
+      <dd className={`text-right ${danger ? 'text-danger' : ''}`}>{children}</dd>
     </div>
   )
 }
 
-export function VerdictPanel({ verdict, sandbox = false }: { verdict: VerdictView; sandbox?: boolean }) {
-  const tone = verdict.blocked ? 'var(--danger)' : 'var(--warning)'
+export function VerdictPanel({ verdict, sandbox = false, showIdentity = true, onCopyEvidence, copyMessage }: {
+  verdict: VerdictView; sandbox?: boolean; showIdentity?: boolean; onCopyEvidence?: () => void; copyMessage?: string
+}) {
+  const tone = outcomeMeta[verdict.outcome].tone
   return (
     <section aria-label={`Verification of ${verdict.accessibleName}`} className="bg-background">
+      {showIdentity && (
+        <p className="border-b px-4 py-2 text-sm text-muted-foreground">
+          <span className={verdict.hasInvoiceNumber ? 'font-mono text-xs' : undefined}>{verdict.invoiceNumber}</span> · {verdict.supplier}
+        </p>
+      )}
       {verdict.blocked ? <BlockedField verdict={verdict} /> : <PassableHeader verdict={verdict} />}
 
       <div className="space-y-6 px-4 pt-4 pb-5">
@@ -115,14 +127,17 @@ export function VerdictPanel({ verdict, sandbox = false }: { verdict: VerdictVie
           </div>
         </div>
 
-        {verdict.bankNameSupplier && (
-          <p className="text-sm">This name belongs to {verdict.bankNameSupplier}, another supplier in your registry. The account in this QR is not on file for them.</p>
+        {(verdict.bankNameFact || verdict.blockedGuidance) && (
+          <div className="space-y-2 text-sm">
+            {verdict.bankNameFact && <p>{verdict.bankNameFact}</p>}
+            {verdict.blockedGuidance && <p className="font-medium">{verdict.blockedGuidance}</p>}
+          </div>
         )}
-        {verdict.blockedGuidance && <p className="text-sm font-medium">{verdict.blockedGuidance}</p>}
 
         <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 border-t pt-4 text-xs">
-          <Fact term="Account in this QR">
+          <Fact term="Account in this QR" danger={verdict.accountNotOnFile}>
             <Account account={verdict.qrAccount} />
+            {verdict.accountNotOnFile && <span className="ml-2 font-medium">not on file</span>}
           </Fact>
           {verdict.registeredAccounts.length > 0 ? (
             <Fact term="On file for this supplier">
@@ -133,11 +148,14 @@ export function VerdictPanel({ verdict, sandbox = false }: { verdict: VerdictVie
               </span>
             </Fact>
           ) : null}
-          <Fact term="Amount">{verdict.amount}</Fact>
-          <Fact term="Invoice">
-            <span style={code}>{verdict.invoiceNumber}</span>
-          </Fact>
+          <Fact term="Amount (VND)">{verdict.amount}</Fact>
         </dl>
+        {verdict.blocked && onCopyEvidence && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" className="border-input" onClick={onCopyEvidence}><Copy aria-hidden />Copy evidence</Button>
+            {copyMessage && <p role="status" className="text-xs text-muted-foreground">{copyMessage}</p>}
+          </div>
+        )}
 
         {verdict.injectedText.length > 0 ? (
           <div className="-mx-4 space-y-3 bg-muted px-4 py-4">
@@ -163,8 +181,10 @@ export function VerdictPanel({ verdict, sandbox = false }: { verdict: VerdictVie
 
         <div className="space-y-1">
           <p className="text-xs text-muted-foreground">Name from the bank via Gaian{sandbox && ' (sandbox)'}</p>
-          {sandbox && <p className="text-xs text-muted-foreground">Sandbox: Gaian returns the same holder name for every account.</p>}
-          <Details><p className="text-xs text-muted-foreground">Gaian returns the holder name from its <code>parseQr</code> endpoint.</p></Details>
+          <Details className="text-xs text-muted-foreground">
+            <p>Gaian returns the holder name from its <code>parseQr</code> endpoint.</p>
+            {sandbox && <p className="mt-1">Sandbox: Gaian returns one fixed holder name. The comparison and the blocking rule are the production ones.</p>}
+          </Details>
         </div>
       </div>
     </section>

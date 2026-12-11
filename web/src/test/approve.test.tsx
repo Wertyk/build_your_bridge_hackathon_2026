@@ -67,17 +67,20 @@ describe('Batch approval at /app/', () => {
     const user = userEvent.setup()
     renderInbox({ ...liveApi, createBatch })
 
-    const checkbox = await matchCheckbox()
+    await user.click(await screen.findByRole('button', { name: 'Blocked 1' }))
     const blockedRow = screen.getByRole('row', { name: /Details changed/ })
     const blocked = within(blockedRow).getByRole('checkbox')
-    expect(openButton()).toBeDisabled()
     expect(blocked).toBeDisabled()
     await user.click(blocked)
+    await user.click(screen.getByRole('button', { name: 'To review 2' }))
     expect(openButton()).toBeDisabled()
 
+    const checkbox = await matchCheckbox()
+    const newPayee = screen.getByRole('button', { name: 'Review invoice INV-2026-0418' })
+    await user.click(newPayee)
     await user.click(checkbox)
     expect(checkbox).toBeChecked()
-    expect(within(blockedRow).getByRole('button')).toHaveAttribute('aria-current', 'true')
+    expect(newPayee).toHaveAttribute('aria-current', 'true')
     await user.click(openButton())
 
     const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
@@ -116,7 +119,7 @@ describe('Batch approval at /app/', () => {
     act(() => vi.advanceTimersByTime(30_000))
     expect(dialog.getByText(/Quote expired.*fresh quote is taken after the vault is funded/)).toBeInTheDocument()
     expect(dialog.queryByRole('alert')).toBeNull()
-    expect(dialog.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    expect(dialog.getByRole('button', { name: /^Approve as .* · up to / })).toBeEnabled()
   })
 
   it('requires reapproval if a refreshed quote exceeds the exact USDC ceiling', async () => {
@@ -127,12 +130,12 @@ describe('Batch approval at /app/', () => {
     })
     const dialog = await openBatch({ ...liveApi, approveBatch })
 
-    await userEvent.click(await dialog.findByRole('button', { name: 'Approve' }))
+    await userEvent.click(await dialog.findByRole('button', { name: /^Approve as .* · up to / }))
     expect(await dialog.findByRole('alert')).toHaveTextContent(
       'The quote is above the approved ceiling. The batch goes back for approval.',
     )
     expect(dialog.getAllByText('100.00 USDC')).toHaveLength(2)
-    expect(dialog.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: /^Approve as .* · up to / })).toBeDisabled()
     expect(approveBatch).toHaveBeenCalledOnce()
   })
 
@@ -146,7 +149,7 @@ describe('Batch approval at /app/', () => {
     const dialog = await openBatch({ ...liveApi, createBatch, approveBatch })
 
     expect(await dialog.findByRole('alert')).toHaveTextContent('goes back for approval')
-    const approve = dialog.getByRole('button', { name: 'Approve' })
+    const approve = dialog.getByRole('button', { name: /^Approve as .* · up to / })
     expect(approve).toBeDisabled()
     fireEvent.click(approve)
     expect(approveBatch).not.toHaveBeenCalled()
@@ -161,7 +164,7 @@ describe('Batch approval at /app/', () => {
     )
     const dialog = await openBatch({ ...liveApi, approveBatch })
 
-    const approve = await dialog.findByRole('button', { name: 'Approve' })
+    const approve = await dialog.findByRole('button', { name: /^Approve as .* · up to / })
     act(() => {
       approve.click()
       approve.click()
@@ -174,7 +177,7 @@ describe('Batch approval at /app/', () => {
     expect(dialog.getByText('1 of 1')).toBeInTheDocument()
     expect(dialog.getByText('Treasurer')).toBeInTheDocument()
     expect(dialog.getByText(/Dec 2026.*UTC/)).toHaveAttribute('datetime', at)
-    expect(dialog.getByText('Batch approved')).toHaveAttribute('role', 'status')
+    expect(dialog.getByText(/You approved at .* Batch approved/)).toHaveAttribute('role', 'status')
   })
 
   it('shows a friendly approval error and lets the user retry the same batch', async () => {
@@ -188,7 +191,7 @@ describe('Batch approval at /app/', () => {
       })
     const dialog = await openBatch({ ...liveApi, approveBatch })
     const user = userEvent.setup()
-    await user.click(await dialog.findByRole('button', { name: 'Approve' }))
+    await user.click(await dialog.findByRole('button', { name: /^Approve as .* · up to / }))
 
     expect(await dialog.findByRole('alert')).toHaveTextContent('We could not record your approval.')
     expect(dialog.queryByText('raw response body')).toBeNull()
@@ -221,9 +224,11 @@ describe('Batch approval at /app/', () => {
       expect(await dialog.findByText('0 of 2')).toBeInTheDocument()
       expect(dialog.getByText('INV-2026-0412')).toBeInTheDocument()
       expect(dialog.getByText('INV-2026-0418')).toBeInTheDocument()
-      await user.click(dialog.getByRole('button', { name: 'Approve' }))
+      await user.click(dialog.getByRole('button', { name: /^Approve as .* · up to / }))
       expect(await dialog.findByText('1 of 2')).toBeInTheDocument()
-      expect(dialog.getByText(/Waiting for another approver/)).toHaveAttribute('role', 'status')
+      expect(dialog.getByText(/You approved at .* The next approval must come from another operator/)).toHaveAttribute('role', 'status')
+      expect(dialog.getByText(/The ceiling holds/)).toBeVisible()
+      expect(dialog.queryByRole('progressbar')).not.toBeInTheDocument()
       expect(approveBatch).toHaveBeenCalledOnce()
     },
   )
@@ -247,7 +252,7 @@ describe('Batch approval at /app/', () => {
   it('labels replay and hides operator and monetary controls even with a stored token', async () => {
     renderInbox(fixturesApi)
     expect(await screen.findByText(/read-only\. Live payouts need an operator/)).toBeVisible()
-    expect(await matchCheckbox()).toBeDisabled()
+    expect(await screen.findByRole('checkbox', { name: 'Include INV-2026-0418 in batch' })).toBeDisabled()
     for (const name of ['Approve batch', 'Operator sign-in', 'Upload invoice', 'Start payout']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }

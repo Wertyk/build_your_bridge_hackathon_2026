@@ -384,6 +384,24 @@ def test_operator_identity_uses_bearer_auth_outside_the_write_limit(scenario):
     asyncio.run(workflow())
 
 
+def test_suppliers_exposes_only_sorted_registry_names(scenario):
+    settings, _ = scenario
+    registry = json.loads(settings.registry_path.read_text())
+    registry["suppliers"].append(
+        {"name": "Acme", "accounts": [{"bank_bin": "970436", "account_number": "00000002"}]}
+    )
+    settings.registry_path.write_text(json.dumps(registry))
+
+    async def workflow():
+        app = create_app(settings)
+        async with app.router.lifespan_context(app), _client(app) as client:
+            response = await client.get("/api/suppliers")
+            assert response.status_code == 200
+            assert response.json() == [{"name": "Acme"}, {"name": "Registered Supply"}]
+
+    asyncio.run(workflow())
+
+
 def test_list_batches_is_public_and_empty_in_live_mode(scenario):
     settings, _ = scenario
 
@@ -605,7 +623,17 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
             assert row["invoice_number"] == invoice["invoiceNumber"]
             assert row["supplier"] == invoice["supplierName"]
             assert row["paid_at"] == paid_at
-            for field in ("memo", "treasuryToVaultUrl", "vaultToGaianUrl"):
+            assert evidence["remainderUsdc"] == "0.0246914"
+            assert evidence["remainderTx"] == "remainder-hash"
+            assert evidence["remainderUrl"].endswith("/testnet/tx/remainder-hash")
+            for field in (
+                "memo",
+                "treasuryToVaultUrl",
+                "vaultToGaianUrl",
+                "remainderUsdc",
+                "remainderTx",
+                "remainderUrl",
+            ):
                 assert row[field] == evidence[field]
 
         restarted = create_app(settings)
@@ -631,7 +659,7 @@ def test_demo_http_workflow_with_replay_and_passport(scenario, caplog, monkeypat
 
 
 def test_blocked_duplicate_and_multi_invoice_batches(scenario):
-    settings, _ = scenario
+    settings, gateway = scenario
 
     async def workflow():
         app = create_app(settings)
@@ -668,7 +696,23 @@ def test_blocked_duplicate_and_multi_invoice_batches(scenario):
             saved = (await client.get(f"/api/batches/{batch_id}")).json()
             assert {item["approver"] for item in saved["approvals"]} == {"Alice", "Bob"}
             assert saved["status"] == "approved"
-            assert (await _request_payout(client, batch_id)).status_code == 200
+            normal_quote = gateway.quote
+            gateway.quote = lambda *args: replace(
+                normal_quote(*args), usdc_amount=Decimal("1.3100001")
+            )
+            started = await _request_payout(client, batch_id)
+            assert started.status_code == 200
+            assert (
+                _events(await client.get(f"/api/payouts/{started.json()['id']}/events"))[-1]["step"]
+                == "needs_reapproval"
+            )
+            held = (await client.get(f"/api/batches/{batch_id}")).json()
+            assert held["status"] == "needs_decision"
+            invoices = {row["id"]: row for row in (await client.get("/api/invoices")).json()}
+            assert invoices[original["id"]]["status"] == "needs_decision"
+            assert invoices[original["id"]]["payoutId"] == held["rows"][0]["payoutId"]
+            assert invoices[other["id"]]["status"] == "paying"
+            assert invoices[other["id"]]["payoutId"] == held["rows"][1]["payoutId"]
 
     asyncio.run(workflow())
 
@@ -1153,7 +1197,12 @@ def test_operator_resolves_price_increase(scenario, decision, limit, monkeypatch
                     "holderName": None,
                 },
             }
-            assert (await client.get(f"/api/invoices/{invoice['id']}")).json()["status"] == "paying"
+            held_invoice = (await client.get(f"/api/invoices/{invoice['id']}")).json()
+            assert (held_invoice["status"], held_invoice["payoutId"]) == (
+                "needs_decision",
+                payout_id,
+            )
+            assert (await client.get("/api/invoices")).json() == [held_invoice]
 
             if decision == "cancel":
                 gateway.quote.side_effect = normal_quote

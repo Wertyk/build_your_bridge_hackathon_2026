@@ -10,6 +10,10 @@ export function batchUrl(id: string) {
   return `/app/batches#batch-${encodeURIComponent(id)}`
 }
 
+export function payoutUrl(id: string) {
+  return `/app/payouts/${encodeURIComponent(id)}`
+}
+
 export function passportUrl(id: string) {
   return `/app/passports/${encodeURIComponent(id)}`
 }

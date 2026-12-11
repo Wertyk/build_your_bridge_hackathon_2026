@@ -31,6 +31,9 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   const inbox = renderAt('/app/', api)
   expect(await screen.findByText(replayNotice)).toBeVisible()
   expect(screen.getByText('Live payouts need an operator.', { exact: false })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#main-content')
+  expect(screen.getByRole('link', { name: '2. Blocked invoice' })).toHaveAttribute('href', '/app/invoices/details_changed')
+  await userEvent.click(await screen.findByRole('button', { name: 'Blocked 1' }))
   expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Approve batch' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Operator sign-in' })).not.toBeInTheDocument()
@@ -41,12 +44,13 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   const table = within(await screen.findByRole('table', { name: 'Batches' }))
   expect(table.getByText('INV-2026-0412')).toBeVisible()
   expect(table.getByText('Tran Minh Quang')).toBeVisible()
-  expect(table.getByText('Paid').querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
-  expect(table.getByText('1 of 1')).toBeVisible()
+  expect(table.getAllByText('Paid')[0].querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  expect(table.getByText(recordedPassport.approvals[0].approver)).toBeVisible()
+  expect(table.getByText('18:31 UTC')).toBeVisible()
   expect(table.getByText('100.00 USDC')).toBeVisible()
   expect(table.getByText('95.84 USDC')).toBeVisible()
-  expect(table.getByRole('link', { name: 'Payout timeline' })).toHaveAttribute('href', timelinePath)
-  expect(table.getByRole('link', { name: 'Passport' })).toHaveAttribute('href', passportPath)
+  expect(table.getByRole('link', { name: 'Open payout for INV-2026-0412' })).toHaveAttribute('href', timelinePath)
+  expect(table.getByRole('link', { name: 'Open passport for INV-2026-0412' })).toHaveAttribute('href', passportPath)
   await userEvent.click(table.getByRole('button', { name: 'Review approvals' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Recorded batch approval' }))
   expect(dialog.getByText(recordedPassport.approvals[0].approver)).toBeVisible()
@@ -59,18 +63,19 @@ it('lets a judge review the five recorded steps without sending a monetary reque
   batches.unmount()
 
   const timeline = renderAt(timelinePath, api)
-  expect(await screen.findByText('Recorded payout · read-only')).toBeVisible()
+  expect(await screen.findByRole('note', { name: 'Replay mode' })).toBeVisible()
   expect(await screen.findByText("2,450,000 VND reached Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
-  expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang · 2,450,000 VND · 95.84 USDC')).toBeVisible()
+  expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang · 2,450,000 VND · paid 95.84 USDC · ceiling 100.00 USDC')).toBeVisible()
   expect(document.title).toBe('Payout · INV-2026-0412 · Countersign')
   expect(screen.getByRole('link', { name: 'Open payment passport' })).toHaveAttribute('href', passportPath)
   timeline.unmount()
 
   renderAt(passportPath, api)
-  expect(await screen.findByRole('heading', { name: 'INV-2026-0412 · Tran Minh Quang', level: 1 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Payment passport', level: 1 })).toBeVisible()
+  expect(await screen.findByText('INV-2026-0412 · Tran Minh Quang')).toBeVisible()
   expect(screen.getByText("2,450,000 VND reached Tran Minh Quang's account at 10 Dec 2026, 18:32 UTC.")).toBeVisible()
   expect(document.title).toBe('Payment passport · INV-2026-0412 · Countersign')
-  expect(await screen.findByText('No Reflector price for VND')).toBeVisible()
+  expect(await screen.findByText('No independent oracle rate for VND. Reflector covers PHP, BRL, ARS, PEN, COP.')).toBeVisible()
   expect(createBatch).not.toHaveBeenCalled()
   expect(approveBatch).not.toHaveBeenCalled()
   expect(startPayout).not.toHaveBeenCalled()
@@ -84,11 +89,12 @@ it('uses meta to omit both replay labels in live mode with the same recorded eve
   expect(await screen.findByRole('link', { name: 'Open payment passport' })).toBeVisible()
   expect(getMeta).toHaveBeenCalledOnce()
   expect(screen.queryByText(replayNotice)).not.toBeInTheDocument()
-  expect(screen.queryByText('Recorded payout · read-only')).not.toBeInTheDocument()
+  expect(screen.queryByText(/Replaying recorded run/)).not.toBeInTheDocument()
+  expect(screen.getByText('Live · sandbox providers')).toBeVisible()
 })
 
 it.each([
-  ['with the paid amount from the index', fixturesApi.listPassports, '95.84 USDC'],
+  ['with the paid amount from the index', fixturesApi.listPassports, 'paid 95.84 USDC · ceiling 100.00 USDC'],
   ['with a labeled ceiling when the index has no matching record', async () => [], 'ceiling 100.00 USDC'],
 ] as const)('shows a completed payout subtitle %s', async (_title, listPassports, amount) => {
   const getPassport = vi.fn(fixturesApi.getPassport)
@@ -110,7 +116,7 @@ it('keeps approval disabled when meta fails and lets the visitor retry', async (
   renderAt('/app/', { ...fixturesApi, getMeta, createBatch })
   expect(await screen.findByText('Could not verify the app mode.')).toBeVisible()
   const approve = screen.getByRole('button', { name: 'Approve batch' })
-  await userEvent.click(await screen.findByRole('checkbox', { name: 'Include INV-2026-0412 in batch' }))
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Include INV-2026-0418 in batch' }))
   expect(approve).toBeDisabled()
   expect(createBatch).not.toHaveBeenCalled()
   await userEvent.click(screen.getByRole('button', { name: 'Retry app mode' }))
@@ -153,10 +159,10 @@ it('shows approval sources in chronological order across time zones', async () =
   const heading = await screen.findByRole('heading', { name: 'Approvals' })
   const approvals = within(heading.parentElement!).getAllByRole('listitem')
   expect(approvals[0]).toHaveTextContent('First signer')
-  expect(approvals[0]).toHaveTextContent('Batch · ceiling 95.84 USDC')
+  expect(approvals[0]).toHaveTextContent('Batch · Approved ceiling 95.85 USDC')
   expect(approvals[1]).toHaveTextContent('Second signer')
   expect(approvals[1]).toHaveTextContent('Fystack withdrawal')
-  expect(approvals[2]).toHaveTextContent('New price · ceiling 1.34 USDC')
+  expect(approvals[2]).toHaveTextContent('Re-approved · Approved ceiling 1.34 USDC')
 })
 
 it('opens a direct passport, copies its reference, offers a fixture CSV and invokes print', async () => {
@@ -169,20 +175,25 @@ it('opens a direct passport, copies its reference, offers a fixture CSV and invo
   for (const value of [
     'Paid', '95.84 USDC', recordedPassport.vop.invoiceName, recordedPassport.vop.bankName,
     'Match', recordedPassport.approvals[0].approver, recordedPassport.memo, recordedPassport.orderId,
-    'No Reflector price for VND', '25,804.9999 VND per USDC', recordedPassport.statusSources.stellar,
-    recordedPassport.statusSources.gaian, 'Invoice QR hash', recordedPassport.payoutId, recordedPassport.referenceLine,
+    'No independent oracle rate for VND. Reflector covers PHP, BRL, ARS, PEN, COP.', '25,804.9999 VND per USDC', recordedPassport.statusSources.stellar,
+    recordedPassport.statusSources.gaian, 'Invoice QR hash and payout ID', '4.1552020 USDC', 'Returned to treasury',
   ]) expect(screen.getAllByText(value)[0]).toBeVisible()
   expect(screen.getByText('10 Dec 2026, 18:31 UTC')).toHaveAttribute('datetime', recordedPassport.approvals[0].at)
 
   for (const [hash, url] of [
     [recordedPassport.treasuryToVaultTx, recordedPassport.treasuryToVaultUrl],
     [recordedPassport.vaultToGaianTx, recordedPassport.vaultToGaianUrl],
+    [recordedPassport.remainderTx, recordedPassport.remainderUrl],
   ]) {
     const tx = screen.getByRole('link', { name: hash })
     expect(tx).toHaveAttribute('href', url)
     expect(tx).toHaveAttribute('target', '_blank')
     expect(tx).not.toHaveTextContent(hash)
   }
+  expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', { name: 'Passports' })).toHaveAttribute('href', '/app/passports')
+  expect(screen.queryByText('Payout ID')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Copy identifier' }))
+  expect(copy).toHaveBeenCalledWith(recordedPassport.payoutId)
   const csv = screen.getByRole('link', { name: 'Download CSV' })
   expect(csv).toHaveAttribute('download', `passport-${recordedPassport.payoutId}.csv`)
   expect(csv.getAttribute('href')).toBe(fixturesApi.passportCsvUrl(recordedPassport.payoutId))

@@ -2,11 +2,11 @@ import { CircleAlert, Inbox } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 
-export function InboxEmpty() {
+export function InboxEmpty({ message = 'No invoices to review.' }: { message?: string }) {
   return (
     <p role="status" className="flex items-center gap-2 border-y px-3 py-4 text-sm text-muted-foreground">
       <Inbox className="size-4 shrink-0" aria-hidden />
-      No invoices to review.
+      {message}
     </p>
   )
 }

@@ -278,6 +278,7 @@ def test_all_api_fixtures_are_current(tmp_path):
     assert result.returncode == 0, result.stderr
     names = {
         "invoices.json",
+        "suppliers.json",
         "batch.json",
         "batches.json",
         "batch-awaiting-approval.json",

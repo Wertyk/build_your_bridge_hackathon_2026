@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAppMode } from '@/features/demo/hooks/useAppMode'
+import type { Invoice } from '@/data/types'
 import { useApi } from '@/data/useApi'
 import { toVerdictView, type VerdictView } from '../model'
 
@@ -11,19 +12,22 @@ export type VerdictState =
 const LOADING: VerdictState = { status: 'loading' }
 
 /** Read one invoice through the data port and turn it into what the verdict panel draws. */
-export function useInvoiceVerdict(invoiceId: string, fileName?: string): VerdictState & { retry: () => void; sandbox: boolean } {
+export function useInvoiceVerdict(invoiceId: string, fileName?: string, currentStatus?: Invoice['status']) {
   const api = useApi()
   const mode = useAppMode()
   const sandbox = mode.status === 'ready' && (mode.meta.mode === 'replay' || mode.meta.network === 'testnet')
   const [attempt, setAttempt] = useState(0)
-  const request = `${invoiceId}#${attempt}`
+  const [copy, setCopy] = useState<{ evidence: string; message: string }>()
+  const request = `${invoiceId}#${attempt}#${currentStatus ?? ''}`
   const [result, setResult] = useState<{ request: string; state: VerdictState } | null>(null)
 
   useEffect(() => {
     let current = true
     api.getInvoice(invoiceId).then(
-      (invoice) => {
-        if (current) setResult({ request, state: { status: 'ready', verdict: toVerdictView(invoice, fileName) } })
+      async (invoice) => {
+        const passports = invoice.status === 'paid' ? await api.listPassports().catch(() => []) : []
+        const paidAt = passports.find(({ payoutId }) => payoutId === invoice.payoutId)?.paidAt
+        if (current) setResult({ request, state: { status: 'ready', verdict: toVerdictView(invoice, fileName, paidAt) } })
       },
       () => {
         if (current) {
@@ -42,5 +46,18 @@ export function useInvoiceVerdict(invoiceId: string, fileName?: string): Verdict
   const retry = useCallback(() => setAttempt((value) => value + 1), [])
   // A result from an earlier request (another invoice, or before a retry) reads as loading.
   const state = result?.request === request ? result.state : LOADING
-  return { ...state, retry, sandbox }
+  const evidence = state.status === 'ready' ? state.verdict.evidence : null
+  return {
+    ...state, retry, sandbox,
+    copyMessage: copy?.evidence === evidence ? copy.message : undefined,
+    async copyEvidence() {
+      if (!evidence) return
+      try {
+        await navigator.clipboard.writeText(evidence)
+        setCopy({ evidence, message: 'Evidence copied.' })
+      } catch {
+        setCopy({ evidence, message: 'Could not copy the evidence. Try again.' })
+      }
+    },
+  }
 }

@@ -1,4 +1,4 @@
-import type { ApiMeta, Batch, Invoice, InvoiceUpload, OperatorIdentity, Passport, PassportSummary, PayoutDecision, PayoutEvent, PayoutStarted, PayoutSummary } from './types'
+import type { ApiMeta, Batch, Invoice, InvoiceUpload, OperatorIdentity, Passport, PassportSummary, PayoutDecision, PayoutEvent, PayoutStarted, PayoutSummary, SupplierName } from './types'
 
 export class ApiResponseError extends Error {
   readonly status: number
@@ -21,6 +21,7 @@ export interface CountersignApi {
   hasOperatorToken(): boolean
   getOperator(token?: string): Promise<OperatorIdentity>
   getMeta(): Promise<ApiMeta>
+  listSuppliers(): Promise<SupplierName[]>
   listInvoices(): Promise<Invoice[]>
   getInvoice(id: string): Promise<Invoice>
   uploadInvoice(upload: InvoiceUpload): Promise<Invoice>

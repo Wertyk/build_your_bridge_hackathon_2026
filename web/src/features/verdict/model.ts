@@ -1,6 +1,8 @@
 import type { DiffSegment, DuplicateWarning, InjectedText, Invoice, VopOutcome } from '@/data/types'
-import { invoiceIdentity } from '@/lib/invoice'
+import { invoiceIdentity, invoiceLifecycle } from '@/lib/invoice'
 import { formatMoney } from '@/lib/money'
+import { outcomeMeta } from '@/lib/outcomes'
+import { formatUtcDateTime } from '@/lib/time'
 
 export interface AccountView {
   bankBin: string
@@ -11,11 +13,15 @@ export interface VerdictView {
   invoiceId: string
   invoiceNumber: string
   accessibleName: string
-  bankNameSupplier: string | null
+  supplier: string
+  hasInvoiceNumber: boolean
+  bankNameFact: string | null
+  lifecycle: ReturnType<typeof invoiceLifecycle>
+  evidence: string
+  accountNotOnFile: boolean
   blockedGuidance: string | null
   outcome: VopOutcome
   blocked: boolean
-  requiredApprovals: number
   /** One plain sentence: what the bank said, or why the payment cannot go. */
   sentence: string
   invoiceName: string
@@ -33,26 +39,46 @@ export interface VerdictView {
 /** DESIGN.md: character-level marks only when names are close (similarity ≥ 80). */
 export const CLOSE_SIMILARITY = 80
 
-function joined(segments: DiffSegment[]): string {
-  return segments.map((segment) => segment.text).join('')
+const graphemes = new Intl.Segmenter()
+const plain = (text: string): DiffSegment[] => text ? [{ kind: 'equal', text }] : []
+
+function comparisonLetters(text: string) {
+  return text.replace(/[Đđ]/g, 'D').normalize('NFKD').toUpperCase().replace(/[^\p{L}\p{N}]/gu, '')
 }
 
-/**
- * Close names keep the engine's character diff (over the normalized names it compared); unrelated names are shown as
- * written on the invoice and as returned by the bank, marked whole, so a fraud never reads like a typo.
- */
+/** Project the engine's diff back onto the printed name, retaining accents, case and punctuation. */
+function markPrintedName(original: string, diff: DiffSegment[]): DiffSegment[] {
+  const compared = diff.map(({ text }) => comparisonLetters(text)).join('')
+  if (!compared) return plain(original)
+
+  const letters = Array.from(graphemes.segment(original)).flatMap(({ index, segment }) =>
+    Array.from({ length: comparisonLetters(segment).length }, () => ({ from: index, to: index + segment.length })),
+  )
+  let position = comparisonLetters(original).indexOf(compared)
+  if (position === -1) return plain(original)
+
+  const marks: DiffSegment[] = []
+  let previous = 0
+  for (const { kind, text } of diff) {
+    const start = letters[position]?.from
+    position += comparisonLetters(text).length
+    const end = letters[position - 1]?.to
+    if (kind === 'equal' || start === undefined || end === undefined || end <= start || start < previous) continue
+    marks.push(...plain(original.slice(previous, start)), { kind, text: original.slice(start, end) })
+    previous = end
+  }
+  return [...marks, ...plain(original.slice(previous))]
+}
+
+/** DESIGN.md: character-level marks only when names are close (similarity ≥ 80). */
 export function markNames(invoice: Invoice): { invoice: DiffSegment[]; bank: DiffSegment[] } {
   const { nameDiff, similarity, bankName, invoiceName } = invoice.vop
-  const identical = [...nameDiff.invoice, ...nameDiff.bank].every((segment) => segment.kind === 'equal')
-  if (identical) {
-    // Nothing to mark: show the names as written on the invoice and as returned by the bank.
-    const plain = (text: string): DiffSegment[] => (text ? [{ kind: 'equal', text }] : [])
-    return { invoice: plain(invoiceName), bank: plain(bankName ?? '') }
+  const identical = [...nameDiff.invoice, ...nameDiff.bank].every(({ kind }) => kind === 'equal')
+  if (identical) return { invoice: plain(invoiceName), bank: plain(bankName ?? '') }
+  if (similarity !== null && similarity >= CLOSE_SIMILARITY) {
+    return { invoice: markPrintedName(invoiceName, nameDiff.invoice), bank: markPrintedName(bankName ?? '', nameDiff.bank) }
   }
-  if (similarity !== null && similarity >= CLOSE_SIMILARITY && joined(nameDiff.invoice)) {
-    return { invoice: nameDiff.invoice, bank: nameDiff.bank }
-  }
-  const whole = (text: string): DiffSegment[] => (text ? [{ kind: 'replace', text }] : [])
+  const whole = (text: string): DiffSegment[] => text ? [{ kind: 'replace', text }] : []
   return { invoice: whole(invoiceName), bank: whole(bankName ?? '') }
 }
 
@@ -73,19 +99,37 @@ function sentenceFor(invoice: Invoice): string {
   }
 }
 
-export function toVerdictView(invoice: Invoice, fileName?: string): VerdictView {
+export function toVerdictView(invoice: Invoice, fileName?: string, paidAt?: string | null): VerdictView {
   const marks = markNames(invoice)
   const vop = invoice.vop
+  const identity = invoiceIdentity(invoice.invoiceNumber, invoice.supplierName, invoice.id, fileName)
+  const accountText = ({ bankBin, account }: AccountView) => `${bankBin} ${account}`
+  const bankSupplier = vop.bankNameSupplier
+  const bankNameFact = bankSupplier && vop.blocked
+    ? `The bank names ${bankSupplier}, a supplier already in your registry, but this account is not on file for them. Countersign will not pay this QR.`
+    : bankSupplier && vop.outcome === 'NEW_PAYEE'
+      ? `The bank names ${bankSupplier}, already in your registry under different accounts. Two approvers must confirm this is a new account for them.`
+      : null
   return {
     invoiceId: invoice.id,
-    ...invoiceIdentity(invoice.invoiceNumber, invoice.supplierName, invoice.id, fileName),
-    bankNameSupplier: vop.bankNameSupplier,
+    ...identity,
+    bankNameFact,
+    lifecycle: invoiceLifecycle(invoice, paidAt),
+    accountNotOnFile: vop.outcome === 'DETAILS_CHANGED',
+    evidence: [
+      `Invoice: ${identity.invoiceNumber}`,
+      `Supplier: ${identity.supplier}`,
+      `Account in this QR: ${accountText(invoice.qr)}`,
+      `At the bank: ${vop.bankName ?? 'No name returned'}`,
+      `On file for this supplier: ${vop.registeredAccounts.map(accountText).join(', ') || 'None'}`,
+      `Outcome: Blocked (${outcomeMeta[vop.outcome].label})`,
+      `Received: ${formatUtcDateTime(invoice.receivedAt)}`,
+    ].join(' · '),
     blockedGuidance: vop.blocked
-      ? `Call ${invoice.supplierName.trim() || 'the supplier'} on the number you have on file. Countersign will not pay this QR.`
+      ? `Contact ${invoice.supplierName.trim() || 'the supplier'} through a channel you already trust. Countersign will not pay this QR.`
       : null,
     outcome: vop.outcome,
     blocked: vop.blocked,
-    requiredApprovals: vop.requiredApprovals,
     sentence: sentenceFor(invoice),
     invoiceName: vop.invoiceName,
     bankName: vop.bankName,

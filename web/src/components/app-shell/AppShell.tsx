@@ -24,6 +24,9 @@ const navigation: { id: Section; label: string; Icon: LucideIcon; href: string }
 export function AppShell({ children, current }: { children: ReactNode; current?: Section }) {
   return (
     <div className="flex min-h-svh flex-col lg:flex-row print:block print:min-h-0">
+      <a href="#main-content" className="sr-only z-50 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:rounded-md focus:border focus:bg-background focus:px-3 focus:py-2 print:hidden">
+        Skip to content
+      </a>
       <Sidebar className="shrink-0 bg-shell text-shell-foreground max-lg:grid max-lg:w-full max-lg:grid-cols-[1fr_auto] max-lg:items-center lg:sticky lg:top-0 lg:h-svh print:hidden">
         <SidebarHeader className="p-4 lg:px-6 lg:pt-6">
           <span className="font-heading text-lg leading-tight font-bold tracking-[-0.02em]">Countersign</span>
@@ -52,7 +55,7 @@ export function AppShell({ children, current }: { children: ReactNode; current?:
           Stellar testnet · sandbox
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-w-0 print:block">
+      <SidebarInset id="main-content" tabIndex={-1} className="min-w-0 print:block">
         <AppModeNotice />
         {children}
       </SidebarInset>

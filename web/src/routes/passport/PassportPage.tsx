@@ -19,7 +19,7 @@ export function PassportPage({ payoutId }: { payoutId: string }) {
     <AppShell current="passports">
       <article className="w-full max-w-3xl px-4 pt-6 pb-8 md:px-6 md:pt-8 print:max-w-none print:p-0">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2 print:hidden">
-          <PayoutBreadcrumb invoice={view?.invoiceNumber} />
+          <PayoutBreadcrumb page="passport" invoice={view?.invoiceNumber} />
           <OperatorControls />
         </div>
         <PassportHeading view={view} />
@@ -45,7 +45,7 @@ export function PassportPage({ payoutId }: { payoutId: string }) {
           </Alert>
         )}
         {passport.status === 'ready' && (
-          <PaymentPassport view={passport.view} copyMessage={passport.copyMessage} onCopy={passport.copyReference} onPrint={passport.print} />
+          <PaymentPassport view={passport.view} copyMessage={passport.copyMessage} onCopy={passport.copyReference} onCopyIdentifier={passport.copyIdentifier} onPrint={passport.print} />
         )}
       </article>
     </AppShell>

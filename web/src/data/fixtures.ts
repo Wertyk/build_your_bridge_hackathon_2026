@@ -14,6 +14,9 @@ export const fixturesApi: CountersignApi = {
   async getMeta() {
     return fixtureData.meta
   },
+  async listSuppliers() {
+    return [...fixtureData.suppliers]
+  },
   async listInvoices() {
     return [...fixtureData.invoices]
   },

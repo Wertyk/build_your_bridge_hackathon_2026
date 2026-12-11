@@ -25,6 +25,7 @@ from countersign.application.ports import (
     InvoiceRepository,
     PayoutConflict,
     PayoutRepository,
+    SupplierRegistry,
 )
 from countersign.application.read_payouts import ReadPayouts
 from countersign.application.reapprove_payout import ReapprovePayout
@@ -158,6 +159,7 @@ class ApiServices:
     start_payout: StartPayout
     build_passport: BuildPaymentPassport
     read_payouts: ReadPayouts
+    supplier_registry: SupplierRegistry | None = None
     ingest_invoice: IngestInvoice | None = None
     create_batch: CreateBatch | None = None
     schedule_payout: Callable[[str], None] | None = None
@@ -184,6 +186,14 @@ Operator = Annotated[str, Depends(require_operator)]
 @router.get("/meta", response_model=dto.ApiMeta)
 def get_meta(request: Request) -> dto.ApiMeta:
     return request.app.state.api_meta
+
+
+@router.get("/suppliers", response_model=list[dto.SupplierName], responses=_UNAVAILABLE)
+def list_suppliers(services: Services) -> list[dto.SupplierName]:
+    """List only display names from the supplier registry."""
+    if services.supplier_registry is None:
+        raise HTTPException(503, "Supplier registry is unavailable")
+    return mapping.map_supplier_names(services.supplier_registry.list_suppliers())
 
 
 def _invoice_dto(
@@ -620,7 +630,7 @@ def _read_passport(id: str, services: ApiServices) -> dto.Passport:
         gaian_source=services.gaian_source,
         gaian_rate=services.gaian_rates.get(payout.id),
     )
-    return mapping.map_payment_passport(passport)
+    return mapping.map_payment_passport(passport, context.returned_remainder)
 
 
 _PASSPORT_NOT_FOUND = {

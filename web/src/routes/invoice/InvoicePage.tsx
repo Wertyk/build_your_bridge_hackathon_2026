@@ -25,7 +25,7 @@ export function InvoicePage({ invoiceId }: { invoiceId: string }) {
         <div className="max-w-[30rem] overflow-hidden rounded-md border bg-background wrap-anywhere">
           {state.status === 'loading' && <VerdictPanelSkeleton />}
           {state.status === 'error' && <VerdictError message={state.message} onRetry={state.retry} />}
-          {state.status === 'ready' && <VerdictPanel verdict={state.verdict} sandbox={state.sandbox} />}
+          {state.status === 'ready' && <VerdictPanel verdict={state.verdict} sandbox={state.sandbox} showIdentity={false} onCopyEvidence={state.copyEvidence} copyMessage={state.copyMessage} />}
         </div>
       </div>
     </AppShell>

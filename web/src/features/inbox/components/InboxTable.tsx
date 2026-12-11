@@ -1,18 +1,19 @@
-import { CircleCheck, CircleDot, CircleX, Clock, Layers, ShieldX } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleDot, CircleX, Clock, Layers, ShieldX } from 'lucide-react'
 
 import { OutcomeBadge } from '@/components/outcome-badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { BatchApproval } from '@/features/approve/components/BatchApproval'
-import type { InboxRow, useInboxBatch } from '../hooks/useInbox'
+import type { InboxRow, useInbox, useInboxBatch } from '../hooks/useInbox'
 
 const tableLayout = 'max-md:block md:table-fixed md:[&_td]:py-0'
-const rowLayout = 'max-md:grid max-md:grid-cols-[1.25rem_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-1.5 max-md:px-3 max-md:py-3 md:h-10'
+const rowLayout = 'max-md:grid max-md:grid-cols-[2rem_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-1.5 max-md:px-3 max-md:py-3 md:h-10'
 const cellLayout = 'max-md:p-0'
 const selectionCell = 'max-md:row-span-3 max-md:self-center max-md:p-0'
 const lifecycleIcons = {
-  open: Clock, in_batch: Layers, paying: CircleDot, paid: CircleCheck,
+  open: Clock, in_batch: Layers, paying: CircleDot, paid: CircleCheck, needs_decision: CircleAlert,
   blocked: ShieldX, cancelled: CircleX, failed: CircleX,
 }
 const numberCell = 'max-md:col-span-2 max-md:p-0'
@@ -26,7 +27,7 @@ function InvoiceColumns() {
         </TableHead>
         <TableHead scope="col" role="columnheader" className="w-[7.25rem] text-xs text-muted-foreground">Invoice</TableHead>
         <TableHead scope="col" role="columnheader" className="text-xs text-muted-foreground">Supplier</TableHead>
-        <TableHead scope="col" role="columnheader" className="w-[8.5rem] text-right text-xs text-muted-foreground">Amount</TableHead>
+        <TableHead scope="col" role="columnheader" className="w-[8.5rem] text-right text-xs text-muted-foreground">Amount (VND)</TableHead>
         <TableHead scope="col" role="columnheader" className="w-[8.5rem] text-xs text-muted-foreground">Check</TableHead>
         <TableHead scope="col" role="columnheader" className="w-[8.25rem] text-xs text-muted-foreground">Approvals</TableHead>
       </TableRow>
@@ -36,8 +37,26 @@ function InvoiceColumns() {
 
 type InboxTableProps = {
   rows: InboxRow[]
-  selectedId: string
+  selectedId?: string
   onSelect: (id: string, reveal: boolean) => void
+}
+
+export function InboxFilters({ inbox }: { inbox: Extract<ReturnType<typeof useInbox>, { status: 'ready' }> }) {
+  return (
+    <ToggleGroup
+      aria-label="Invoice status"
+      value={[inbox.filter]}
+      onValueChange={inbox.selectFilter}
+      spacing={0}
+      className="mb-4 grid w-full grid-cols-2 gap-0 rounded-md border bg-muted sm:flex sm:w-fit"
+    >
+      {inbox.filters.map(({ id, label, count }) => (
+        <ToggleGroupItem key={id} value={id} className="min-h-11 gap-1.5 rounded-none px-3 text-xs data-pressed:bg-background data-pressed:font-semibold md:min-h-8">
+          {label} <span className="tabular-nums text-muted-foreground">{count}</span>
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
 }
 
 export function InboxTable({ batch, ...props }: InboxTableProps & { batch: ReturnType<typeof useInboxBatch> }) {
@@ -81,7 +100,7 @@ function InvoiceTable({
                 key={row.id}
                 role="row"
                 onClick={() => onSelect(row.id, true)}
-                className={`${rowLayout} cursor-pointer ${included ? 'data-[state=selected]:bg-accent data-[state=selected]:hover:bg-accent' : selected ? 'bg-muted hover:bg-muted' : ''}`}
+                className={`${rowLayout} relative cursor-pointer ${included ? 'data-[state=selected]:bg-accent data-[state=selected]:hover:bg-accent' : selected ? 'bg-muted hover:bg-muted' : ''}`}
                 data-state={included ? 'selected' : undefined}
               >
                 <TableCell role="cell" className={selectionCell} onClick={(event) => event.stopPropagation()}>
@@ -94,7 +113,7 @@ function InvoiceTable({
                     disabled={Boolean(reason) || row.blocked}
                     checked={included}
                     onCheckedChange={(checked) => onInclude(row.id, checked)}
-                    className="rounded-md bg-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 data-checked:border-foreground data-checked:bg-foreground data-checked:text-background"
+                    className="z-10 rounded-md bg-background max-md:after:-inset-3.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 data-checked:border-foreground data-checked:bg-foreground data-checked:text-background"
                   />
                 </TableCell>
                 <TableCell role="cell" className={numberCell}>
@@ -104,7 +123,7 @@ function InvoiceTable({
                     aria-controls="invoice-verdict"
                     aria-label={`Review invoice ${row.accessibleName}`}
                     title={row.invoiceNumber}
-                    className="block max-w-full cursor-pointer whitespace-normal rounded-sm text-left font-mono text-xs max-md:text-muted-foreground"
+                    className={`block min-h-11 max-w-full cursor-pointer rounded-sm text-left text-xs whitespace-normal after:absolute after:inset-0 md:min-h-8 ${row.hasInvoiceNumber ? 'font-mono' : 'text-muted-foreground'}`}
                   >
                     {row.invoiceNumber}
                   </button>
@@ -122,12 +141,12 @@ function InvoiceTable({
                   <OutcomeBadge outcome={row.outcome} />
                 </TableCell>
                 <TableCell role="cell" className="text-xs whitespace-normal text-muted-foreground max-md:p-0 max-md:text-right">
-                  <span className="inline-flex max-w-full items-center gap-1">
+                  <span className={`inline-flex max-w-full items-center gap-1 ${row.status === 'needs_decision' ? 'font-medium text-warning' : ''}`}>
                     <Icon aria-hidden className="size-3.5 shrink-0" />
                     {row.paidAt ? <time dateTime={row.paidAt.at} title={row.paidAt.label}>{row.lifecycle}</time> : row.lifecycle}
                   </span>
                   {row.record && (
-                    <a href={row.record.href} onClick={(event) => event.stopPropagation()} className="block text-info underline underline-offset-2">{row.record.label}</a>
+                    <a href={row.record.href} onClick={(event) => event.stopPropagation()} className="relative z-10 flex min-h-11 items-center text-info underline underline-offset-2 max-md:justify-end md:min-h-0">{row.record.label}</a>
                   )}
                 </TableCell>
               </TableRow>

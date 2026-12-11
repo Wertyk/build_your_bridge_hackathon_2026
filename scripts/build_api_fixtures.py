@@ -14,6 +14,7 @@ from countersign.adapters.http.dto import (
     Invoice,
     Passport,
     PayoutEvent,
+    SupplierName,
 )
 from countersign.adapters.http.mapping import (
     map_batch_row,
@@ -23,6 +24,7 @@ from countersign.adapters.http.mapping import (
     map_payout_event,
     map_payout_summary,
     map_quote,
+    map_supplier_names,
 )
 from countersign.adapters.registry.json_registry import JsonSupplierRegistry
 from countersign.adapters.replay.fx import ReplayFxOracle, recorded_fx_results
@@ -109,7 +111,7 @@ def build_payout_fixtures(
         gaian_source="Gaian sandbox order status",
         gaian_rate=evidence.gaian_rate,
     )
-    passport_dto = map_payment_passport(passport)
+    passport_dto = map_payment_passport(passport, context.returned_remainder)
     batch = Batch(
         id=batch_record.id,
         invoice_ids=[invoice.id],
@@ -160,6 +162,13 @@ def main() -> None:
     )
     batch_json = batch.model_dump(mode="json", by_alias=True)
     _write_json(args.output_dir / "invoices.json", invoice_json)
+    registry = JsonSupplierRegistry(PROJECT / "demo/registry.json")
+    _write_json(
+        args.output_dir / "suppliers.json",
+        TypeAdapter(list[SupplierName]).dump_python(
+            map_supplier_names(registry.list_suppliers()), mode="json", by_alias=True
+        ),
+    )
     _write_json(args.output_dir / "batch.json", batch_json)
     _write_json(args.output_dir / "batches.json", [batch_json])
     _write_json(

@@ -38,6 +38,9 @@ export const httpApi: CountersignApi = {
   getMeta() {
     return requestJson('/api/meta')
   },
+  listSuppliers() {
+    return requestJson('/api/suppliers')
+  },
   listInvoices() {
     return requestJson('/api/invoices')
   },

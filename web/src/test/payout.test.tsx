@@ -44,14 +44,14 @@ describe('Payout timeline at /app/payouts/:id', () => {
     renderPayout()
 
     expect(screen.getByRole('heading', { name: 'Payout timeline', level: 1 })).toBeVisible()
-    expect(await screen.findByText('Recorded payout · read-only')).toBeVisible()
+    expect(await screen.findByRole('note', { name: 'Replay mode' })).toBeVisible()
     const stages = stageRows()
     expect(stages.map((stage) => within(stage).getByRole('heading').textContent)).toEqual([
       'Treasury withdrawal requested (Fystack)',
       'Payout vault funded',
       'Gaian quote',
       'Gaian order created',
-      'XDR checked',
+      'Transaction checked before signing',
       'Signed by the vault',
       'Sent to Stellar',
       'Confirmed on Stellar',
@@ -76,19 +76,22 @@ describe('Payout timeline at /app/payouts/:id', () => {
     const stages = stageRows()
     for (const [index, { txHash, orderId }] of recorded.entries()) {
       const stage = within(stages[index])
-      if (txHash) {
+      if (txHash && [1, 7, 10].includes(index)) {
         const tx = stage.getByRole('link', { name: txHash })
         expect(tx).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/tx/${txHash}`)
         expect(tx).toHaveAttribute('target', '_blank')
         expect(tx).toHaveAttribute('rel', 'noopener noreferrer')
         expect(tx).not.toHaveTextContent(txHash)
       }
+      if (index === 8 || index === 9) expect(stage.getByText('Same transaction')).toBeVisible()
       if (index === 3 && orderId) expect(stage.getByText(orderId)).toBeVisible()
     }
 
     const xdr = within(stages[4])
     const checks = recorded[4].xdrChecks!
     expect(screen.getAllByText(recorded[3].orderId!)).toHaveLength(1)
+    expect(screen.getAllByRole('link', { name: recorded[7].txHash! })).toHaveLength(1)
+    expect(within(screen.getByRole('list', { name: 'Payout stages' })).getAllByText('Done')).toHaveLength(11)
     const checklist = xdr.getByText('10 of 10 checks passed').closest('details')!
     expect(checklist.open).toBe(false)
     fireEvent.click(checklist.querySelector('summary')!)
@@ -273,6 +276,7 @@ describe('Payout timeline at /app/payouts/:id', () => {
   it('offers no reconnect once a live stream has ended', async () => {
     renderPayout({
       ...fixturesApi,
+      getMeta: async () => ({ ...await fixturesApi.getMeta(), mode: 'live' }),
       subscribePayout(_id, onEvent, handlers) {
         onEvent(recorded[3])
         handlers?.onEnd?.()

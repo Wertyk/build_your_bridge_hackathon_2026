@@ -1,9 +1,13 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { ApiResponseError } from '@/data/api'
 import type { Invoice } from '@/data/types'
 import { useApi } from '@/data/useApi'
 import { useOperator } from '@/features/operator/hooks/useOperator'
+
+export type SupplierOption = { name: string; isNew: boolean }
+const newSupplier = { name: 'New supplier…', isNew: true } satisfies SupplierOption
+const supplierLabel = (option: SupplierOption) => option.name
 
 const emptyDraft = { file: null as File | null, supplierName: '', invoiceNumber: '' }
 
@@ -13,6 +17,38 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice, fileName: string
   const fileInput = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(emptyDraft)
+  const [supplier, setSupplier] = useState<SupplierOption | null>(null)
+  const [supplierQuery, setSupplierQuery] = useState('')
+  const [supplierAttempt, setSupplierAttempt] = useState(0)
+  const [registry, setRegistry] = useState<{
+    api: typeof api; attempt: number; options: SupplierOption[] | null
+  }>()
+  const supplierOptions = registry?.api === api && registry.attempt === supplierAttempt ? registry.options : undefined
+  const filterSuppliers = (option: SupplierOption, query: string) =>
+    option.isNew || option.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())
+
+  useEffect(() => {
+    if (!open || supplierOptions !== undefined) return
+    let active = true
+    api.listSuppliers().then(
+      (names) => {
+        if (active) setRegistry({ api, attempt: supplierAttempt, options: [
+          ...names.map(({ name }) => ({ name, isNew: false })), newSupplier,
+        ] })
+      },
+      () => {
+        if (active) setRegistry({ api, attempt: supplierAttempt, options: null })
+      },
+    )
+    return () => { active = false }
+  }, [api, open, supplierAttempt, supplierOptions])
+
+  function chooseSupplier(option: SupplierOption | null) {
+    setSupplier(option)
+    setSupplierQuery(option?.name ?? '')
+    setDraft((current) => ({ ...current, supplierName: option && !option.isNew ? option.name : '' }))
+  }
+
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [uploaded, setUploaded] = useState(false)
@@ -23,6 +59,8 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice, fileName: string
     if (!next) {
       setError(null)
       setDraft(emptyDraft)
+      setSupplier(null)
+      setSupplierQuery('')
     }
     setOpen(next)
   }
@@ -54,6 +92,8 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice, fileName: string
         onUploaded(invoice, file.name)
         setOpen(false)
         setDraft(emptyDraft)
+        setSupplier(null)
+        setSupplierQuery('')
         setUploaded(true)
       } catch (error) {
         if (error instanceof ApiResponseError && error.status === 401) throw error
@@ -75,9 +115,17 @@ export function useUploadInvoice(onUploaded: (invoice: Invoice, fileName: string
     error,
     uploaded,
     draft,
+    supplier,
+    supplierOptions,
+    supplierLabel,
+    supplierQuery,
+    filterSuppliers,
+    chooseSupplier,
+    setSupplierQuery,
+    retrySuppliers: () => setSupplierAttempt((value) => value + 1),
     fileInput,
     chooseFile: () => fileInput.current?.click(),
-    canSubmit: Boolean(draft.file && draft.supplierName.trim() && !pending),
+    canSubmit: Boolean(draft.file && supplier && draft.supplierName.trim() && !pending),
     fileSummary: draft.file && `${draft.file.name} · ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(draft.file.size / 1024)} KB`,
     setFile: (file: File | null) => setDraft((current) => ({ ...current, file })),
     setSupplierName: (supplierName: string) => setDraft((current) => ({ ...current, supplierName })),

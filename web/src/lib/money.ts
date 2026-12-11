@@ -39,11 +39,18 @@ export function usdcUnits(amount: string): bigint {
   return BigInt(whole + fraction.padEnd(USDC_DECIMALS, '0'))
 }
 
-/** Show a non-negative API ceiling rounded to the nearest cent, preserving exact comparisons elsewhere. */
+/** Show a non-negative API ceiling rounded up to the next cent when needed, preserving exact comparisons elsewhere. */
 export function formatUsdcCeiling(amount: string) {
   const unitsPerCent = 10n ** BigInt(USDC_DECIMALS - 2)
-  const cents = (usdcUnits(amount) + unitsPerCent / 2n) / unitsPerCent
+  const cents = (usdcUnits(amount) + unitsPerCent - 1n) / unitsPerCent
   return formatMoney(`${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`, 'USDC')
+}
+
+/** Sum API money strings in their shared seven-decimal wire precision. */
+export function sumMoney(amounts: readonly string[]): string {
+  const scale = 10n ** BigInt(USDC_DECIMALS)
+  const total = amounts.reduce((sum, amount) => sum + usdcUnits(amount), 0n)
+  return `${total / scale}.${String(total % scale).padStart(USDC_DECIMALS, '0')}`
 }
 
 export function formatUsdcDifference(quote: string, ceiling: string) {
@@ -56,6 +63,6 @@ export function formatUsdcDifference(quote: string, ceiling: string) {
   const amount = sign + formatMoney(`${whole}.${fraction}`, 'USDC')
   if (cap === 0n) return amount
   const percent = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    .format(Number(absolute * 10_000n / cap) / 100)
+    .format(Number((absolute * 10_000n + cap / 2n) / cap) / 100)
   return `${amount} (${sign}${percent}%)`
 }

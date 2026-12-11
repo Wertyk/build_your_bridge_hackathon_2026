@@ -98,7 +98,7 @@ it('collapses a named re-approval to a checked substep without duplicating fundi
   })
   expect(timeline.stages.filter(({ id }) => id === 'vault_funded')).toHaveLength(1)
   expect(timeline.stages.filter(({ id }) => id === 'quoted')).toMatchObject([
-    { state: 'reached', requotes: [{ label: 'Re-quoted · approved by Alice, Bob' }] },
+    { state: 'done', requotes: [{ label: 'Re-quoted · approved by Alice, Bob' }] },
   ])
 })
 
@@ -120,7 +120,7 @@ it.each([
   renderHold({ mode, signedIn, reapprovePayout })
   expect(await screen.findByText(explanation)).toBeVisible()
   expect(screen.getByText(hold.message!)).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Approve up to 1,259.26 USDC' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Cancel and return funds' })).toBeDisabled()
   expect(reapprovePayout).not.toHaveBeenCalled()
 })
@@ -140,29 +140,29 @@ it.each([
       return () => {}
     })
   }
-  const approve = await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' })
+  const approve = await screen.findByRole('button', { name: 'Approve up to 1,259.26 USDC' })
   await screen.findByText('Signed in as Alice')
   await user.click(approve)
   if (state === 'vault_funded') {
-    expect(await screen.findByText(/Re-quoted · New price approved by 2 operators/)).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Approve 1,234.56 USDC' })).not.toBeInTheDocument()
+    expect(await screen.findByText(/Re-quoted · New quote approved by 2 operators/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Approve up to 1,259.26 USDC' })).not.toBeInTheDocument()
     expect(await screen.findByText('Approved. The payout continues with a new quote.')).toBeVisible()
   }
   if (state === 'needs_reapproval') {
     expect(await screen.findByText('You approved at 18:32 UTC. The next approval must come from another operator.')).toHaveAttribute('role', 'status')
     expect(screen.queryByText('One approval recorded. Waiting for another operator.')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve up to 1,259.26 USDC' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Switch operator' })).toHaveClass('bg-primary')
     await user.click(screen.getByRole('button', { name: 'Switch operator' }))
-    const signIn = within(await screen.findByRole('dialog', { name: 'Operator sign-in' }))
+    const signIn = within(await screen.findByRole('dialog', { name: /^(Operator sign-in|Switch from .*)$/ }))
     await user.type(signIn.getByLabelText('Operator token'), 'second-test-operator')
-    await user.click(signIn.getByRole('button', { name: 'Sign in' }))
+    await user.click(signIn.getByRole('button', { name: 'Switch operator' }))
     expect(await screen.findByText('Bob is signing now')).toHaveAttribute('role', 'status')
     expect(setOperatorToken).toHaveBeenCalledExactlyOnceWith('second-test-operator')
     expect(screen.getByText('Bob is signing now')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Approve up to 1,259.26 USDC' })).toBeEnabled()
   }
-  if (state === 'vault_funded') expect(screen.getByText('1,234.56 USDC')).toBeVisible()
+  if (state === 'vault_funded') expect(screen.getByText('1,234.57 USDC')).toBeVisible()
   expect(reapprovePayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId)
   expect(subscribe).toHaveBeenCalledTimes(2)
   expect(getPayout.mock.calls.length).toBeGreaterThan(1)
@@ -181,14 +181,14 @@ it('keeps the approved ceiling and accepts a decision when the new quote is imme
   })
 
   await screen.findByText('Signed in as Alice')
-  const approve = await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' })
+  const approve = await screen.findByRole('button', { name: 'Approve up to 1,259.26 USDC' })
   act(() => {
     approve.click()
     approve.click()
   })
   expect(reapprovePayout).toHaveBeenCalledOnce()
   expect(await screen.findByText('Approved. The payout continues with a new quote.')).toBeVisible()
-  expect(await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' })).toBeEnabled()
+  expect(await screen.findByRole('button', { name: 'Approve up to 1,259.26 USDC' })).toBeEnabled()
 })
 
 it('requires confirmation, ignores repeated actions while pending and shows the returned funds from SSE', async () => {
@@ -217,7 +217,7 @@ it('requires confirmation, ignores repeated actions while pending and shows the 
   await user.dblClick(confirmation.getByRole('button', { name: 'Cancel payout' }))
   expect(cancelPayout).toHaveBeenCalledExactlyOnceWith(hold.payoutId)
   expect(screen.getByRole('button', { name: 'Cancelling payout…' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Approve 1,234.56 USDC' }))
+  await user.click(screen.getByRole('button', { name: 'Approve up to 1,259.26 USDC' }))
   expect(reapprovePayout).not.toHaveBeenCalled()
   await act(async () => resolve(response('cancelled')))
   expect(await screen.findByText('Cancellation recorded.')).toBeVisible()
@@ -233,8 +233,8 @@ it('opens operator sign-in on a 401 and allows the action to retry after sign-in
     .mockResolvedValueOnce(response('needs_reapproval'))
   renderHold({ reapprovePayout, setOperatorToken: vi.fn() })
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' }))
-  const signIn = within(await screen.findByRole('dialog', { name: 'Operator sign-in' }))
+  await user.click(await screen.findByRole('button', { name: 'Approve up to 1,259.26 USDC' }))
+  const signIn = within(await screen.findByRole('dialog', { name: /^(Operator sign-in|Switch from .*)$/ }))
   expect(signIn.getByRole('alert')).toHaveTextContent('That token was not accepted.')
   await user.type(signIn.getByLabelText('Operator token'), 'replacement-test-operator')
   await user.click(signIn.getByRole('button', { name: 'Sign in' }))
@@ -250,7 +250,7 @@ it.each([
   const { subscribe } = renderHold({
     reapprovePayout: vi.fn().mockRejectedValue(new ApiResponseError(status, 'Payout not found')),
   })
-  await userEvent.click(await screen.findByRole('button', { name: 'Approve 1,234.56 USDC' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve up to 1,259.26 USDC' }))
   expect(await screen.findByText(message)).toHaveAttribute('role', 'alert')
   expect(subscribe).toHaveBeenCalledTimes(subscriptions)
 })
@@ -265,15 +265,15 @@ it.each([
   render(
     <ApiContext.Provider value={{
       ...fixturesApi,
-      listBatches: async () => [{ ...batch, status, payoutId: hold.payoutId }],
+      listBatches: async () => [{ ...batch, status, payoutId: hold.payoutId, rows: [{ ...batch.rows[0], payoutId: hold.payoutId, state: status, outcome: status }] }],
       subscribePayout,
     }}>
       <App />
     </ApiContext.Provider>,
   )
   const table = within(await screen.findByRole('table', { name: 'Batches' }))
-  expect((await table.findByText(label)).querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
-  expect(table.getByRole('link', { name: 'Payout timeline' })).toHaveAttribute('href', '/app/payouts/payout')
+  expect(table.getAllByText(label)[0].querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  expect(table.getByRole('link', { name: /Open payout for/ })).toHaveAttribute('href', '/app/payouts/payout')
   expect(table.queryByRole('link', { name: 'Passport' })).not.toBeInTheDocument()
   expect(subscribePayout).not.toHaveBeenCalled()
 })

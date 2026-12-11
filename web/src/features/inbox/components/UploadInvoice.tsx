@@ -1,5 +1,8 @@
 import { CircleAlert, CircleCheck, Clock, Upload } from 'lucide-react'
 
+import {
+  Combobox, ComboboxContent, ComboboxInput, ComboboxItem, ComboboxList,
+} from '@/components/ui/combobox'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -55,21 +58,50 @@ export function UploadInvoice({ upload }: { upload: ReturnType<typeof useUploadI
                 {upload.fileSummary && <p className="truncate text-xs text-muted-foreground" title={upload.fileSummary}>{upload.fileSummary}</p>}
               </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="invoice-supplier" className="text-xs">
-                Supplier name as printed on the invoice
-              </Label>
-              <Input
-                id="invoice-supplier"
-                required
-                aria-describedby="invoice-supplier-help"
-                value={upload.draft.supplierName}
-                onChange={(event) => upload.setSupplierName(event.currentTarget.value)}
-                disabled={upload.pending}
-                className={field}
-              />
+            <div className="space-y-1">
+              <Label htmlFor="invoice-supplier" className="text-xs">Supplier on this invoice</Label>
+              <Combobox
+                items={upload.supplierOptions ?? []}
+                itemToStringLabel={upload.supplierLabel}
+                itemToStringValue={upload.supplierLabel}
+                filter={upload.filterSuppliers}
+                value={upload.supplier}
+                inputValue={upload.supplierQuery}
+                onValueChange={upload.chooseSupplier}
+                onInputValueChange={upload.setSupplierQuery}
+                disabled={upload.pending || !upload.supplierOptions}
+              >
+                <ComboboxInput id="invoice-supplier" aria-required="true" aria-describedby="supplier-help" className="w-full rounded-md" placeholder="Choose a supplier" />
+                <ComboboxContent className="rounded-md">
+                  <ComboboxList>
+                    {(option) => <ComboboxItem key={option.isNew ? 'new' : `supplier:${option.name}`} value={option}>{option.name}</ComboboxItem>}
+                  </ComboboxList>
+                </ComboboxContent>
+              </Combobox>
+              <p id="supplier-help" className="text-xs text-muted-foreground">Compared with the name the bank returns</p>
+              {upload.supplierOptions === undefined && <p role="status" className="text-xs text-muted-foreground">Loading suppliers…</p>}
+              {upload.supplierOptions === null && (
+                <p role="alert" className="text-xs text-danger">
+                  Could not load the supplier registry.{' '}
+                  <button type="button" className="text-info underline underline-offset-4" onClick={upload.retrySuppliers}>Try again</button>
+                </p>
+              )}
             </div>
-            <p id="invoice-supplier-help" className="text-xs text-muted-foreground">Compared with the name the bank returns</p>
+            {upload.supplier?.isNew && (
+              <div className="space-y-1">
+                <Label htmlFor="new-supplier-name" className="text-xs">Supplier name as printed on the invoice</Label>
+                <Input
+                  id="new-supplier-name"
+                  required
+                  value={upload.draft.supplierName}
+                  onChange={(event) => upload.setSupplierName(event.currentTarget.value)}
+                  disabled={upload.pending}
+                  aria-describedby="invoice-supplier-help"
+                  className={field}
+                />
+                <p id="invoice-supplier-help" className="text-xs text-muted-foreground">Not in your registry: this invoice will need two approvals.</p>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="invoice-number" className="text-xs">
                 Invoice number <span className="font-normal text-muted-foreground">(optional)</span>

@@ -4,8 +4,9 @@ import type { CountersignApi } from '@/data/api'
 import type { Invoice, PassportSummary } from '@/data/types'
 import { useApi } from '@/data/useApi'
 import { toBatchInvoice, useApproveBatch, type BatchInvoice } from '@/features/approve/hooks/useApproveBatch'
-import { batchUrl, passportUrl } from '@/lib/records'
-import { formatUtcDateTime, formatUtcDayAndMonth } from '@/lib/time'
+import { invoiceLifecycle } from '@/lib/invoice'
+import { batchTotal } from '@/features/approve/batch-rows'
+import { formatUtcDateTime } from '@/lib/time'
 
 export type InboxRow = BatchInvoice & {
   fileName?: string
@@ -15,10 +16,25 @@ export type InboxRow = BatchInvoice & {
   paidAt?: { at: string; label: string }
 }
 
+export const inboxFilters = {
+  review: 'To review', payout: 'In payout', paid: 'Paid', blocked: 'Blocked',
+} as const
+export type InboxFilter = keyof typeof inboxFilters
+const emptyFilter: Record<InboxFilter, string> = {
+  review: 'No invoices to review.', payout: 'No invoices in payout.',
+  paid: 'No paid invoices.', blocked: 'No blocked invoices.',
+}
+
+function rowFilter(status: Invoice['status']): InboxFilter {
+  if (status === 'open' || status === 'in_batch') return 'review'
+  if (status === 'paid' || status === 'blocked') return status
+  return 'payout'
+}
+
 type InboxResult =
   | { status: 'empty' }
   | { status: 'error' }
-  | { status: 'ready'; rows: InboxRow[]; defaultId: string }
+  | { status: 'ready'; rows: InboxRow[] }
 
 type RequestResult = { api: CountersignApi; inbox: InboxResult }
 
@@ -28,30 +44,18 @@ async function loadInbox(api: CountersignApi): Promise<InboxResult> {
   const byPayout = new Map(passports.map((passport) => [passport.payoutId, passport]))
   if (invoices.length === 0) return { status: 'empty' }
 
-  const firstBlocked = invoices.find((invoice) => invoice.vop.blocked)
-  return { status: 'ready', rows: invoices.map((invoice) => toInboxRow(invoice, byPayout.get(invoice.payoutId ?? ''))), defaultId: firstBlocked?.id ?? invoices[0].id }
+  return { status: 'ready', rows: invoices.map((invoice) => toInboxRow(invoice, byPayout.get(invoice.payoutId ?? ''))) }
 }
 
 function toInboxRow(invoice: Invoice, passport?: PassportSummary, fileName?: string): InboxRow {
-  const { status, vop, payoutId, batchId } = invoice
   const paidAt = passport?.paidAt
-  const lifecycle: Record<InboxRow['status'], string> = {
-    open: `Needs ${vop.requiredApprovals}`,
-    in_batch: 'In batch',
-    paying: 'Paying',
-    paid: paidAt ? `Paid ${formatUtcDayAndMonth(paidAt)}` : 'Paid',
-    blocked: 'Blocked',
-    cancelled: 'Cancelled',
-    failed: 'Failed',
-  }
+  const lifecycle = invoiceLifecycle(invoice, paidAt)
   return {
     ...toBatchInvoice(invoice, fileName),
     fileName,
-    status,
-    lifecycle: lifecycle[status],
-    record: status === 'paid' && payoutId
-      ? { href: passportUrl(payoutId), label: 'Open passport' }
-      : batchId ? { href: batchUrl(batchId), label: 'Open batch' } : undefined,
+    status: invoice.status,
+    lifecycle: lifecycle.caption,
+    record: lifecycle.record,
     paidAt: paidAt ? { at: paidAt, label: formatUtcDateTime(paidAt) } : undefined,
   }
 }
@@ -65,6 +69,11 @@ export function useInbox() {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<RequestResult | null>(null)
   const [invoiceParam, setInvoiceParam] = useState(readInvoiceParam)
+  const [filterOverride, setFilterOverride] = useState<InboxFilter>()
+  function selectFilter(value: readonly string[]) {
+    const filter = value[0]
+    if (filter && Object.hasOwn(inboxFilters, filter)) setFilterOverride(filter as InboxFilter)
+  }
   const [uploadedRows, setUploadedRows] = useState<InboxRow[]>([])
 
   useEffect(() => {
@@ -83,7 +92,10 @@ export function useInbox() {
   }, [api, attempt])
 
   useEffect(() => {
-    const syncSelection = () => setInvoiceParam(readInvoiceParam())
+    const syncSelection = () => {
+      setInvoiceParam(readInvoiceParam())
+      setFilterOverride(undefined)
+    }
     window.addEventListener('popstate', syncSelection)
     return () => window.removeEventListener('popstate', syncSelection)
   }, [])
@@ -104,6 +116,7 @@ export function useInbox() {
   function addInvoice(invoice: Invoice, fileName?: string) {
     const row = toInboxRow(invoice, undefined, fileName)
     setUploadedRows((rows) => [row, ...rows.filter(({ id }) => id !== row.id)])
+    setFilterOverride(rowFilter(invoice.status))
     selectInvoice(invoice.id)
   }
 
@@ -120,8 +133,15 @@ export function useInbox() {
   ]
 
   const requested = rows.find((row) => row.id === invoiceParam)
-  const defaultId = inbox.status === 'ready' ? inbox.defaultId : rows[0].id
-  return { status: 'ready', rows, selectedId: requested?.id ?? defaultId, selectInvoice, addInvoice, retry } as const
+  const filter = filterOverride ?? (requested ? rowFilter(requested.status) : 'review')
+  const groups: Record<InboxFilter, InboxRow[]> = { review: [], payout: [], paid: [], blocked: [] }
+  for (const row of rows) groups[rowFilter(row.status)].push(row)
+  const visibleRows = groups[filter]
+  const selectedId = visibleRows.find((row) => row.id === invoiceParam)?.id ?? visibleRows[0]?.id
+  const filters = (Object.keys(inboxFilters) as InboxFilter[]).map((id) => ({
+    id, label: inboxFilters[id], count: groups[id].length,
+  }))
+  return { status: 'ready', rows: visibleRows, selectedId, filter, filters, emptyMessage: emptyFilter[filter], selectFilter, selectInvoice, addInvoice, retry } as const
 }
 
 export function useInboxBatch(rows: InboxRow[], refresh: () => void) {
@@ -129,10 +149,11 @@ export function useInboxBatch(rows: InboxRow[], refresh: () => void) {
   const eligible = rows.filter((row) => row.status === 'open' && !row.blocked)
   const selectedRows = eligible.filter(({ id }) => checked.has(id))
   const selectedIds = selectedRows.map(({ id }) => id)
+  const approvalsNeeded = Math.max(0, ...selectedRows.map(({ requiredApprovals }) => requiredApprovals))
   const selectionLabel = selectedRows.length === 0 ? 'Select invoices' : [
     `${selectedRows.length} ${selectedRows.length === 1 ? 'invoice' : 'invoices'}`,
-    [...new Set(selectedRows.map(({ currency }) => currency))].join(', '),
-    `needs ${Math.max(...selectedRows.map(({ requiredApprovals }) => requiredApprovals))}`,
+    batchTotal(selectedRows),
+    `${approvalsNeeded} approval${approvalsNeeded === 1 ? '' : 's'} needed`,
   ].join(' · ')
   const approval = useApproveBatch(rows, selectedIds, undefined, refresh)
 

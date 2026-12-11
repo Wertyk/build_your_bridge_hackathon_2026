@@ -6,6 +6,7 @@ from countersign.adapters.http.api_contract import create_contract_app
 CONTRACT_PATH = Path(__file__).resolve().parents[2] / "openapi.json"
 EXPECTED_PATHS = {
     "/api/meta": "get",
+    "/api/suppliers": "get",
     "/api/operator": "get",
     "/api/invoices": "get",
     "/api/invoices/{id}": "get",
@@ -182,3 +183,13 @@ def test_openapi_documents_multipart_upload_and_write_authentication():
         assert operation["responses"]["403"]["content"]["application/json"]["schema"] == {
             "$ref": "#/components/schemas/ErrorResponse"
         }
+
+
+def test_supplier_contract_contains_names_only():
+    spec = create_contract_app().openapi()
+    operation = spec["paths"]["/api/suppliers"]["get"]
+    assert "security" not in operation
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["items"] == {
+        "$ref": "#/components/schemas/SupplierName"
+    }
+    assert set(spec["components"]["schemas"]["SupplierName"]["properties"]) == {"name"}

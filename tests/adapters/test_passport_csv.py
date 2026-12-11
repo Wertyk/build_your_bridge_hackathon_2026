@@ -9,6 +9,7 @@ from pathlib import Path
 from countersign.adapters.http.dto import Passport
 from countersign.adapters.http.mapping import map_payment_passport
 from countersign.adapters.http.passport_csv import export_passports_csv
+from countersign.application.read_payouts import ReturnedRemainder
 from countersign.domain.passport import FxComparison, OracleRate, PassportApproval, PaymentPassport
 from countersign.domain.vop import BankDetails, Supplier, verify_payee
 
@@ -64,6 +65,9 @@ def test_passport_csv_exports_every_wire_field_and_quotes_special_characters():
         "fiatAmount": wire["fiatAmount"],
         "fiatCurrency": wire["fiatCurrency"],
         "usdcAmount": wire["usdcAmount"],
+        "remainderUsdc": wire["remainderUsdc"],
+        "remainderTx": wire["remainderTx"],
+        "remainderUrl": wire["remainderUrl"],
         "fx.source": "none",
         "fx.rate": "",
         "fx.gaianRate": wire["fx"]["gaianRate"],
@@ -121,7 +125,14 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
         memo=expected.memo,
         network_passphrase="Test SDF Network ; September 2015",
     )
-    assert map_payment_passport(passport) == expected
+    assert expected.remainder_usdc is not None and expected.remainder_tx is not None
+    remainder = ReturnedRemainder(Decimal(expected.remainder_usdc), expected.remainder_tx)
+    assert map_payment_passport(passport, remainder) == expected
+    assert map_payment_passport(passport, None).remainder_tx is None
+    assert (
+        map_payment_passport(replace(passport, network_passphrase=None), remainder).remainder_url
+        is None
+    )
 
     at = datetime.fromisoformat("2026-12-10T18:45:00+00:00")
     fx = FxComparison.compare(Decimal("62.8"), OracleRate(Decimal("0.016"), at))
@@ -133,4 +144,5 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
     assert wire.fx.at == at
     (row,) = csv.DictReader(io.StringIO(export_passports_csv([wire]), newline=""))
     assert (row["fx.source"], row["fx.rate"], row["fx.gaianRate"]) == ("reflector", "62.5", "62.8")
+    assert (row["remainderUsdc"], row["remainderTx"], row["remainderUrl"]) == ("", "", "")
     assert (row["fx.spreadBps"], row["fx.at"]) == ("48.0", "2026-12-10T18:45:00Z")

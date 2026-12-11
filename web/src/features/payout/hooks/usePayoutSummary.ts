@@ -8,7 +8,7 @@ import { formatMoney, formatUsdcCeiling } from '@/lib/money'
 import { formatUtcDateTime } from '@/lib/time'
 import { hasCompletedPayout, payoutEventKey } from '../model'
 
-export function usePayoutSummary(payoutId: string, events: readonly PayoutEvent[]) {
+export function usePayoutSummary(payoutId: string, events: readonly PayoutEvent[], live: boolean) {
   const last = events.at(-1)
   const eventKey = last && payoutEventKey(last)
   const api = useApi()
@@ -21,7 +21,7 @@ export function usePayoutSummary(payoutId: string, events: readonly PayoutEvent[
   const latest = result?.api === api && result.payoutId === payoutId ? result : undefined
   const fresh = latest?.eventKey === eventKey && latest?.revision === revision
   const summary = latest?.summary
-  const paid = summary?.outcome === 'completed' || hasCompletedPayout(events)
+  const paid = hasCompletedPayout(events) || (live && (summary?.outcome === 'completed' || summary?.state === 'completed'))
   const paidUsdc = paid && settlement?.api === api && settlement.payoutId === payoutId ? settlement.usdcAmount : undefined
 
   useEffect(() => {
@@ -58,9 +58,10 @@ export function usePayoutSummary(payoutId: string, events: readonly PayoutEvent[
     bankAtApproval: fresh ? latest?.bankAtApproval : null,
     identity,
     fiat: summary && formatMoney(summary.fiatAmount, summary.fiatCurrency),
-    usdc: paidUsdc ? formatMoney(paidUsdc, 'USDC')
-      : summary && `ceiling ${formatUsdcCeiling(summary.approvedCeilingUsdc)}`,
-    paidTime: summary?.paidAt ? formatUtcDateTime(summary.paidAt) : null,
+    paidUsdc: paidUsdc && formatMoney(paidUsdc, 'USDC'),
+    ceiling: summary && formatUsdcCeiling(summary.approvedCeilingUsdc),
+    exactCeiling: summary && formatMoney(summary.approvedCeilingUsdc, 'USDC', { exact: true }),
+    paidTime: paid && summary?.paidAt ? formatUtcDateTime(summary.paidAt) : null,
     refresh: () => setRevision((value) => value + 1),
   }
 }

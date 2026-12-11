@@ -9,7 +9,7 @@ const stageLabels: Record<PayoutState, string> = {
   quoted: 'Gaian quote',
   needs_reapproval: 'Waiting for an operator decision',
   ordered: 'Gaian order created',
-  xdr_verified: 'XDR checked',
+  xdr_verified: 'Transaction checked before signing',
   signed: 'Signed by the vault',
   submitted: 'Sent to Stellar',
   gaian_verified: 'Gaian verified the deposit',
@@ -61,7 +61,7 @@ const gaianStatuses: Record<GaianStatus, Status> = {
   pending: { label: 'Pending', tone: 'warning' },
   awaiting_deposit: { label: 'Awaiting deposit', tone: 'warning' },
   payment_received: { label: 'Payment received', tone: 'info' },
-  verified: { label: 'Deposit verified', tone: 'success' },
+  verified: { label: 'Deposit verified', tone: 'info' },
   queued: { label: 'Queued', tone: 'info' },
   processing: { label: 'Processing', tone: 'info' },
   completed: { label: 'Paid', tone: 'success' },
@@ -75,11 +75,12 @@ export type SettlementStatuses = { stellar: Status; gaian: Status }
 export type TimelineStage = {
   id: string
   label: string
-  state: 'pending' | 'reached' | 'confirmed' | 'success' | 'failed' | 'warning'
+  state: 'pending' | 'unreported' | 'done' | 'failed' | 'warning'
   current?: boolean
   pendingText?: string
   at?: string
   time?: string
+  sameTransaction?: boolean
   transaction?: { url: string; hash: string }
   orderId?: string | null
   requotes?: Requote[]
@@ -165,7 +166,7 @@ export function presentTimeline(events: readonly PayoutEvent[], resolvedNames: R
         at: event.at,
         label: known?.length === resolved
           ? `Re-quoted · approved by ${known.join(', ')}`
-          : `Re-quoted · ${event.message}`,
+          : `Re-quoted · New quote approved by ${resolved} ${resolved === 1 ? 'operator' : 'operators'}`,
       })
       holdKey = undefined
       currentStage = 'quoted'
@@ -191,7 +192,12 @@ export function presentTimeline(events: readonly PayoutEvent[], resolvedNames: R
   const hasPassport = hasCompletedPayout(events)
   const wasCancelled = terminal?.step === 'cancelled'
   const stopped = Boolean(terminal || last?.step === 'needs_reapproval' || last?.step === 'remainder_returned')
-  const stages = plannedStages.map<TimelineStage>((id) => {
+  const stageIndex = Math.max(
+    hasPassport ? plannedStages.indexOf('completed') : last && last.step !== 'approved' ? plannedStages.indexOf(currentStage) : -1,
+    ...Array.from(reached.keys(), (key) => plannedStages.findIndex((stage) => stage === key)),
+  )
+  const paymentHash = reached.get('stellar_confirmed')?.txHash
+  const stages = plannedStages.map<TimelineStage>((id, index) => {
     const event = reached.get(id)
     const current = Boolean(last && id === currentStage)
     const label = id === 'stellar_confirmed' ? 'Confirmed on Stellar'
@@ -199,15 +205,17 @@ export function presentTimeline(events: readonly PayoutEvent[], resolvedNames: R
       : stageLabels[id]
     const problem = id === terminalStage && terminal
     const state = problem ? 'failed' : id === 'quoted' && holdKey ? 'warning'
-      : event || (id === 'quoted' && requotes.length > 0) ? id === 'completed' || id === 'remainder_returned' ? 'success'
-        : id === 'stellar_confirmed' ? 'confirmed' : 'reached'
-      : 'pending'
+      : event || (id === 'quoted' && requotes.length > 0) || (id === 'completed' && hasPassport) ? 'done'
+      : index < stageIndex ? 'unreported' : 'pending'
     const at = event?.at
     const hash = event?.txHash
+    const showHash = id === 'stellar_confirmed' || index < plannedStages.indexOf('signed') || id === 'remainder_returned'
+    const sameTransaction = Boolean(hash && hash === paymentHash && index > plannedStages.indexOf('stellar_confirmed'))
     return {
       id, label, state, current, at, time: at && formatUtcDateTime(at, true),
       pendingText: state === 'pending' ? terminal ? 'No event recorded' : 'Awaiting update' : undefined,
-      transaction: hash ? { hash, url: stellarTransactionUrl(hash, network) } : undefined,
+      sameTransaction,
+      transaction: hash && showHash && !sameTransaction ? { hash, url: stellarTransactionUrl(hash, network) } : undefined,
       orderId: id === 'ordered' ? orderId : null,
       terminal: problem ? { label: stageLabels[problem.step], at: problem.at, message: problem.message } : undefined,
       requotes: id === 'quoted' ? requotes : undefined,
@@ -218,7 +226,7 @@ export function presentTimeline(events: readonly PayoutEvent[], resolvedNames: R
   })
 
   return {
-    stages, hasPassport, stopped, outcome: wasCancelled ? cancelled : undefined,
+    stages, hasPassport, stopped, stageNumber: stageIndex + 1, stageCount: plannedStages.length, outcome: wasCancelled ? cancelled : undefined,
     statuses: {
       stellar: stellarStatuses[last?.stellarStatus ?? 'none'],
       gaian: gaianStatuses[last?.gaianStatus ?? 'none'],

@@ -5,6 +5,7 @@ import type { components } from './schema'
 type Schemas = components['schemas']
 
 export type ApiMeta = Schemas['ApiMeta']
+export type SupplierName = Schemas['SupplierName']
 export type Invoice = Schemas['Invoice']
 export type DuplicateWarning = Schemas['DuplicateWarning']
 export type InvoiceUpload = { file: File; supplierName?: string; invoiceNumber?: string }

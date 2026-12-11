@@ -1,15 +1,16 @@
 import type { Approval } from '@/data/types'
-import { formatMoney, formatUsdcCeiling } from '@/lib/money'
+import { formatUsdcCeiling } from '@/lib/money'
 import { formatUtcTime } from '@/lib/time'
+
+export const secondApprovalQuote = 'The ceiling holds; a fresh quote is taken when the second approver signs.'
 
 export const ceilingHelp = 'The ceiling is the maximum USDC this approval allows.'
 
 export function approvalLabel({ kind, ceilingUsdc }: Approval) {
   if (kind === 'custody') return 'Fystack withdrawal'
-  const label = kind === 'reapproval' ? 'New price' : 'Batch'
+  const label = kind === 'reapproval' ? 'Re-approved' : 'Batch'
   if (!ceilingUsdc) return label
-  const ceiling = kind === 'reapproval' ? formatUsdcCeiling(ceilingUsdc) : formatMoney(ceilingUsdc, 'USDC')
-  return `${label} · ceiling ${ceiling}`
+  return `${label} · Approved ceiling ${formatUsdcCeiling(ceilingUsdc)}`
 }
 
 export function alreadyApproved(at: string) {

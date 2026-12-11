@@ -38,7 +38,7 @@ export function usePayoutDecision(
   const view = decisionView(events, mode.status === 'ready' ? mode.meta.mode : undefined, operator.signedIn)
   const holdKey = view.visible ? view.holdKey : null
   const review = view.visible ? details.summary?.decision : null
-  const countdown = useQuoteCountdown(operator.live ? review?.quoteExpiresAt : undefined)
+  const countdown = useQuoteCountdown(operator.live && !review?.approvals.length ? review?.quoteExpiresAt : undefined)
   const [stored, setSubmission] = useState<Submission>()
   const [resolvedNames, setResolvedNames] = useState<Record<string, string[]>>({})
   const [confirmationKey, setConfirmationKey] = useState<string | null>(null)
@@ -120,6 +120,8 @@ export function usePayoutDecision(
       fiat: details.fiat,
       ceiling: formatUsdcCeiling(review.ceilingUsdc),
       ceilingAfterApproval: formatUsdcCeiling(review.ceilingAfterApprovalUsdc),
+      exactCeiling: formatMoney(review.ceilingUsdc, 'USDC', { exact: true }),
+      exactNextCeiling: formatMoney(review.ceilingAfterApprovalUsdc, 'USDC', { exact: true }),
       difference: formatUsdcDifference(review.quoteUsdc, review.ceilingUsdc),
       holderName: review.holderName,
       bankAtApproval: details.bankAtApproval,
@@ -129,7 +131,9 @@ export function usePayoutDecision(
     summaryFailed: view.visible && (details.summary === null || (details.summary && !review)),
     retrySummary: details.refresh,
     countdown,
-    showCountdown: operator.live,
+    showCountdown: operator.live && !review?.approvals.length,
+    waitingForSecondApproval: Boolean(review?.approvals.length && review.approvals.length < review.requiredApprovals),
+    switchOperator: ownVote && operator.live ? operator.openSignIn : null,
     feedback: submission?.status === 'error' ? submission : completed?.message ? completed : undefined,
     ceiling: completed?.ceiling ? {
       label: completed.holdKey === holdKey ? 'Current USDC ceiling' : 'Last reported USDC ceiling',

@@ -28,6 +28,12 @@ class ReapprovalReview:
 
 
 @dataclass(frozen=True)
+class ReturnedRemainder:
+    usdc: Decimal
+    tx_hash: str
+
+
+@dataclass(frozen=True)
 class PayoutContext:
     payout: Payout
     batch: Batch
@@ -52,6 +58,13 @@ class PayoutContext:
             ),
             holder_name=quote.recipient_name if payout.bank_holder_changed(quote) else None,
         )
+
+    @property
+    def returned_remainder(self) -> ReturnedRemainder | None:
+        payout = self.payout
+        if payout.state == PayoutState.REMAINDER_RETURNED and payout.remainder is not None:
+            return ReturnedRemainder(payout.remainder_due(), payout.remainder.tx_hash)
+        return None
 
     @property
     def batch_approvals(self) -> tuple[tuple[str, datetime], ...]:

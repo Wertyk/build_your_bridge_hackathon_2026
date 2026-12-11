@@ -73,6 +73,7 @@ export function usePayoutTimeline(payoutId: string) {
     events,
     recordedSigners: recordedRequoteSigners(events, passportApprovals),
     recorded,
+    live: mode.status === 'ready' && mode.meta.mode === 'live',
     network: mode.status === 'ready' ? mode.meta.network : undefined,
     connection,
     canReconnect: connection === 'error' || connection === 'retrying',

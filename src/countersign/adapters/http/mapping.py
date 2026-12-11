@@ -3,8 +3,9 @@
 from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
+from urllib.parse import quote, urljoin
 
-from countersign.application.read_payouts import PayoutContext
+from countersign.application.read_payouts import PayoutContext, ReturnedRemainder
 from countersign.domain import payout, xdr_guard
 from countersign.domain import vop as domain_vop
 from countersign.domain.passport import PassportApproval, PaymentPassport
@@ -22,6 +23,11 @@ def _map_qr_details(details: domain_vop.BankDetails) -> dto.QrDetails:
         bank_bin=details.bank_bin,
         account=f"•••• {account[-4:]}" if len(account) > 4 else "••••",
     )
+
+
+def map_supplier_names(suppliers: Sequence[domain_vop.Supplier]) -> list[dto.SupplierName]:
+    names = {supplier.name for supplier in suppliers}
+    return [dto.SupplierName(name=name) for name in sorted(names, key=lambda n: (n.casefold(), n))]
 
 
 def map_vop(result: domain_vop.VopResult) -> dto.VopResult:
@@ -55,6 +61,8 @@ def _invoice_status(
     if transfer is None:
         return dto.InvoiceStatus.IN_BATCH if batch_id else dto.InvoiceStatus.OPEN
     match transfer.outcome or transfer.state:
+        case payout.PayoutState.NEEDS_REAPPROVAL:
+            return dto.InvoiceStatus.NEEDS_DECISION
         case payout.PayoutState.COMPLETED:
             return dto.InvoiceStatus.PAID
         case payout.PayoutState.CANCELLED:
@@ -252,6 +260,7 @@ def map_passport(
     memo: str | None = None,
     treasury_to_vault_url: str | None = None,
     vault_to_gaian_url: str | None = None,
+    remainder: ReturnedRemainder | None = None,
 ) -> dto.Passport:
     """Assemble a wire passport from its recorded fields."""
     return dto.Passport(
@@ -279,6 +288,13 @@ def map_passport(
         fiat_amount=_money(fiat_amount),
         fiat_currency=fiat_currency,
         usdc_amount=_money(usdc_amount),
+        remainder_usdc=_money(remainder.usdc) if remainder is not None else None,
+        remainder_tx=remainder.tx_hash if remainder is not None else None,
+        remainder_url=(
+            urljoin(vault_to_gaian_url, quote(remainder.tx_hash, safe=""))
+            if vault_to_gaian_url and remainder is not None
+            else None
+        ),
         fx=fx,
         status_sources=dto.StatusSources(stellar=stellar_source, gaian=gaian_source),
         reference_line=reference_line,
@@ -288,7 +304,9 @@ def map_passport(
     )
 
 
-def map_payment_passport(passport: PaymentPassport) -> dto.Passport:
+def map_payment_passport(
+    passport: PaymentPassport, remainder: ReturnedRemainder | None = None
+) -> dto.Passport:
     fx = passport.fx
     reference = [f"invoice {passport.invoice_number}", f"supplier {passport.supplier_name}"]
     if passport.paid_at is not None:
@@ -330,4 +348,5 @@ def map_payment_passport(passport: PaymentPassport) -> dto.Passport:
         memo=passport.memo,
         treasury_to_vault_url=passport.treasury_to_vault_url,
         vault_to_gaian_url=passport.vault_to_gaian_url,
+        remainder=remainder,
     )

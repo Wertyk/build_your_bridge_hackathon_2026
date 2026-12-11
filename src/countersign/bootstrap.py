@@ -497,6 +497,9 @@ def _build_replay_services(
         start_payout=StartPayout(batches, invoices, payouts),
         build_passport=BuildPaymentPassport(ReplayFxOracle(recording.reflector)),
         read_payouts=ReadPayouts(invoices, batches, payouts, recorded_payout_ids),
+        supplier_registry=JsonSupplierRegistry(
+            Path(__file__).resolve().parents[2] / "demo/registry.json"
+        ),
         invoice_annotations={
             demo.invoice.id: [InjectedText.model_validate(row) for row in demo.injected_text]
             for demo in recording.invoices
@@ -549,12 +552,19 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
                     settings.reflector_rpc_url, _REFLECTOR_FX_CONTRACT, reflector_client
                 )
             )
+            try:
+                registry = JsonSupplierRegistry(settings.registry_path)
+            except ValueError:
+                if offramp is not None:
+                    raise
+                registry = None
+
             ingest = None
-            if offramp is not None:
+            if offramp is not None and registry is not None:
                 ingest = IngestInvoice(
                     PdfImageQrDecoder(),
                     build_invoice_field_extractor(settings),
-                    VerifyPayee(offramp, JsonSupplierRegistry(settings.registry_path)),
+                    VerifyPayee(offramp, registry),
                 )
             create_batch = None
             if offramp is not None and settings.gaian_user_id and settings.vault_public:
@@ -574,6 +584,7 @@ def build_app(settings: Settings | None = None, *, web_dist: Path | None = None)
                 ),
                 build_passport=BuildPaymentPassport(fx),
                 read_payouts=ReadPayouts(invoices, batches, payouts),
+                supplier_registry=registry,
                 ingest_invoice=ingest,
                 create_batch=create_batch,
                 schedule_payout=poller.schedule if poller else None,

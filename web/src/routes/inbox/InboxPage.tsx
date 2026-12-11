@@ -1,6 +1,6 @@
 import { AppShell } from '@/components/app-shell/AppShell'
 import { InboxEmpty, InboxError } from '@/features/inbox/components/InboxStatus'
-import { InboxTable, InboxTableSkeleton } from '@/features/inbox/components/InboxTable'
+import { InboxFilters, InboxTable, InboxTableSkeleton } from '@/features/inbox/components/InboxTable'
 import { UploadInvoice } from '@/features/inbox/components/UploadInvoice'
 import { useInbox, useInboxBatch } from '@/features/inbox/hooks/useInbox'
 import { useUploadInvoice } from '@/features/inbox/hooks/useUploadInvoice'
@@ -30,11 +30,13 @@ export function InboxPage() {
         {inbox.status === 'loading' && <InboxTableSkeleton />}
         {inbox.status === 'empty' && <InboxEmpty />}
         {inbox.status === 'error' && <InboxError onRetry={inbox.retry} />}
-        {inbox.status === 'ready' && (
+        {inbox.status === 'ready' && <InboxFilters inbox={inbox} />}
+        {inbox.status === 'ready' && !inbox.selectedId && <InboxEmpty message={inbox.emptyMessage} />}
+        {inbox.status === 'ready' && inbox.selectedId && (
           <div className="grid items-start gap-6 min-[1350px]:grid-cols-[minmax(0,1fr)_clamp(23rem,30vw,30rem)]">
             <InboxTable rows={inbox.rows} selectedId={inbox.selectedId} onSelect={inbox.selectInvoice} batch={batch} />
             <div id="invoice-verdict" className="min-w-0 border-t wrap-anywhere min-[1350px]:border-t-0 min-[1350px]:border-l">
-              <InvoiceVerdict invoiceId={inbox.selectedId} fileName={selected?.fileName} />
+              <InvoiceVerdict invoiceId={inbox.selectedId} fileName={selected?.fileName} currentStatus={selected?.status} />
             </div>
           </div>
         )}

@@ -55,6 +55,9 @@
     "spreadBps": null,
     "at": null
   },
+  "remainderUsdc": "4.1552020",
+  "remainderTx": "1900b4ebbb2c39c3ddb8523ad55760823d2f90fe2a376a20d85eecc2c7fbc5ae",
+  "remainderUrl": "https://stellar.expert/explorer/testnet/tx/1900b4ebbb2c39c3ddb8523ad55760823d2f90fe2a376a20d85eecc2c7fbc5ae",
   "statusSources": {
     "stellar": "Horizon testnet",
     "gaian": "Gaian sandbox order status"

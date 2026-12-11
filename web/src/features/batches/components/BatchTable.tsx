@@ -1,6 +1,9 @@
-import { ArrowRight, CircleAlert, CircleCheck, CircleDot, CircleX, Clock, type LucideIcon } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleDot, CircleX, Clock, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { Details } from '@/components/ui/details'
+import { OutcomeBadge } from '@/components/outcome-badge'
+import { BatchRowRecords } from '@/features/approve/components/BatchRowRecords'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
@@ -18,7 +21,6 @@ const statuses: Record<BatchRow['batch']['status'], { label: string; Icon: Lucid
 }
 
 const column = 'text-xs text-muted-foreground'
-const link = 'inline-flex min-h-8 items-center gap-1.5 rounded-sm text-sm font-medium text-info underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
 
 export function BatchTable({ rows, label, renderReview }: {
   rows: BatchRow[]
@@ -27,52 +29,64 @@ export function BatchTable({ rows, label, renderReview }: {
 }) {
   return (
     <div className="border-y [&>[data-slot=table-container]]:overflow-visible">
-      <Table role="table" aria-label={label} className="max-md:block md:table-fixed">
-        <TableHeader role="rowgroup" className="bg-muted max-md:sr-only">
+      <Table role="table" aria-label={label} className="max-xl:block xl:table-fixed">
+        <TableHeader role="rowgroup" className="bg-muted max-xl:sr-only">
           <TableRow role="row" className="hover:bg-muted">
             <TableHead role="columnheader" scope="col" className={column}>Invoices</TableHead>
             <TableHead role="columnheader" scope="col" className={`${column} w-36`}>Status</TableHead>
-            <TableHead role="columnheader" scope="col" className={`${column} w-20 text-right`}>Approvals</TableHead>
-            <TableHead role="columnheader" scope="col" className={`${column} w-28 text-right`}>USDC ceiling</TableHead>
-            <TableHead role="columnheader" scope="col" className={`${column} w-28 text-right`}>USDC quote</TableHead>
-            <TableHead role="columnheader" scope="col" className={`${column} w-40`}>Records</TableHead>
+            <TableHead role="columnheader" scope="col" className={`${column} w-40`}>Approvals</TableHead>
+            <TableHead role="columnheader" scope="col" className={`${column} w-32 text-right`}>Approved ceiling</TableHead>
+            <TableHead role="columnheader" scope="col" className={`${column} w-32 text-right`}>USDC</TableHead>
+            <TableHead role="columnheader" scope="col" className={`${column} w-40`}>Actions</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody role="rowgroup" className="max-md:block">
+        <TableBody role="rowgroup" className="max-xl:block">
           {rows.map((row) => {
             const { label: status, Icon, tone } = statuses[row.batch.status]
             return (
-              <TableRow key={row.batch.id} id={`batch-${row.batch.id}`} role="row" className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(min-content,auto)] max-md:items-start max-md:gap-x-2 max-md:gap-y-3 max-md:px-2 max-md:py-3 md:h-10">
-                <TableCell role="cell" className="max-md:col-span-2 max-md:p-0">
+              <TableRow key={row.batch.id} id={`batch-${row.batch.id}`} role="row" className="max-xl:grid max-xl:grid-cols-2 max-xl:items-start max-xl:gap-x-2 max-xl:gap-y-3 max-xl:px-2 max-xl:py-3 xl:h-10 xl:[&>td]:align-top">
+                <TableCell role="cell" className="max-xl:col-span-2 max-xl:p-0">
+                  {row.fiat && <p className="mb-1 font-semibold tabular-nums">{row.fiat}</p>}
                   <ul className="space-y-1">
-                    {row.invoices.map(({ id, invoiceNumber, supplier }) => (
-                      <li key={id}>
-                        <span className="block truncate font-mono text-xs text-muted-foreground" title={invoiceNumber}>{invoiceNumber}</span>
-                        {supplier && <span className="block truncate font-medium" title={supplier}>{supplier}</span>}
+                    {row.invoices.map(({ id, invoice, record }) => (
+                      <li key={id} className="flex flex-wrap items-baseline gap-x-2 gap-y-1 whitespace-normal">
+                        <span className={`text-xs wrap-anywhere text-muted-foreground ${invoice?.hasInvoiceNumber ? 'font-mono' : ''}`}>{invoice?.invoiceNumber ?? id}</span>
+                        {invoice && <span className="font-medium wrap-anywhere">{invoice.supplier}</span>}
+                        {record && <div className="basis-full"><BatchRowRecords record={record} invoice={invoice?.accessibleName ?? id} /></div>}
+                        {!record && invoice && <OutcomeBadge outcome={invoice.outcome} />}
                       </li>
                     ))}
                   </ul>
                 </TableCell>
-                <TableCell role="cell" className="max-md:justify-self-end max-md:p-0">
+                <TableCell role="cell" className="max-xl:col-span-2 max-xl:p-0">
                   <Badge variant="outline" className={`h-6 overflow-visible rounded-md ${tone}`}><Icon aria-hidden />{status}</Badge>
                 </TableCell>
-                <TableCell role="cell" className="font-medium tabular-nums max-md:p-0 md:text-right">
-                  <span className="block text-xs font-normal text-muted-foreground md:hidden">Approvals</span>
-                  {row.approvals}
+                <TableCell role="cell" className="align-top whitespace-normal max-xl:p-0">
+                  <span className="block text-xs text-muted-foreground xl:hidden">Approvals</span>
+                  {row.approvals.length ? (
+                    <ul className="space-y-1">
+                      {row.approvals.map(({ approver, at, time, reapproved }, index) => (
+                        <li key={`${approver}:${at}:${index}`} className="wrap-anywhere">
+                          <span className="font-medium">{approver}</span>
+                          <time dateTime={at} className="block text-xs text-muted-foreground tabular-nums">{time}{reapproved && ' · re-approved'}</time>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <span className="text-xs text-muted-foreground">No approvals yet</span>}
                 </TableCell>
-                <TableCell role="cell" className="font-medium whitespace-normal tabular-nums wrap-anywhere max-md:p-0 md:text-right">
-                  <span className="block text-xs font-normal text-muted-foreground md:hidden">USDC ceiling</span>
+                <TableCell role="cell" className="font-medium whitespace-normal tabular-nums wrap-anywhere max-xl:p-0 xl:text-right">
+                  <span className="block text-xs font-normal text-muted-foreground xl:hidden">Approved ceiling</span>
                   {row.ceiling}
+                  {row.reapproved && <span className="block text-xs text-muted-foreground">re-approved</span>}
+                  <Details className="mt-1 xl:[&>summary]:ml-auto"><p className="text-xs text-muted-foreground">{row.exactCeiling}</p></Details>
                 </TableCell>
-                <TableCell role="cell" className="text-right font-medium whitespace-normal tabular-nums wrap-anywhere max-md:p-0">
-                  <span className="block text-xs font-normal text-muted-foreground md:hidden">USDC quote</span>
-                  {row.quote ?? '—'}
+                <TableCell role="cell" className="font-medium whitespace-normal tabular-nums wrap-anywhere max-xl:p-0 xl:text-right">
+                  <span className="block text-xs font-normal text-muted-foreground">{row.paid ? 'Paid' : 'Indicative quote'}</span>
+                  {row.paid ?? row.quote ?? '—'}
                 </TableCell>
-                <TableCell role="cell" className="max-md:col-span-3 max-md:p-0">
-                  <div className="flex flex-wrap items-center gap-x-3 md:flex-col md:items-start">
+                <TableCell role="cell" className="max-xl:col-span-2 max-xl:p-0">
+                  <div className="flex flex-wrap items-center gap-x-3 xl:flex-col xl:items-start">
                     {renderReview?.(row)}
-                    {row.timelineUrl && <a className={link} href={row.timelineUrl}>Payout timeline<ArrowRight aria-hidden className="size-3" /></a>}
-                    {row.passportUrl && <a className={link} href={row.passportUrl}>Passport<ArrowRight aria-hidden className="size-3" /></a>}
                   </div>
                 </TableCell>
               </TableRow>

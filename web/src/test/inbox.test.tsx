@@ -24,24 +24,25 @@ beforeEach(() => {
 })
 
 describe('useInbox', () => {
-  it('loads all three recorded invoices and selects the first blocked invoice', async () => {
+  it('counts all recorded invoices and defaults to the first reviewable invoice', async () => {
     const { result } = renderHook(useInbox, { wrapper: withApi(fixturesApi) })
 
     expect(result.current.status).toBe('loading')
     await waitFor(() => {
-      expect(result.current).toMatchObject({ status: 'ready', selectedId: 'details_changed' })
+      expect(result.current).toMatchObject({ status: 'ready', selectedId: 'new_payee', filter: 'review' })
     })
     if (result.current.status !== 'ready') throw new Error('Inbox did not load')
-    expect(result.current.rows.map((row) => row.id)).toEqual(['match', 'new_payee', 'details_changed'])
+    expect(result.current.rows.map((row) => row.id)).toEqual(['new_payee'])
+    expect(result.current.filters.map(({ count }) => count)).toEqual([1, 0, 1, 1])
   })
 
-  it('falls back to the first invoice when the URL is unknown and no invoice is blocked', async () => {
+  it('falls back to the first reviewable invoice when the URL is unknown', async () => {
     window.history.replaceState(null, '', '/app/?invoice=unknown')
     const listInvoices = async () => (await fixturesApi.listInvoices()).filter((invoice) => !invoice.vop.blocked)
     const { result } = renderHook(useInbox, { wrapper: withApi({ ...fixturesApi, listInvoices }) })
 
     await waitFor(() => {
-      expect(result.current).toMatchObject({ status: 'ready', selectedId: 'match' })
+      expect(result.current).toMatchObject({ status: 'ready', selectedId: 'new_payee' })
     })
   })
 
@@ -73,16 +74,18 @@ describe('Inbox at /app/', () => {
     renderInbox()
 
     expect(screen.getByRole('heading', { name: 'Inbox' })).toBeInTheDocument()
-    const table = await screen.findByRole('table', { name: 'Invoices' })
-    const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(3)
+    const table = within(await screen.findByRole('table', { name: 'Invoices' }))
+    const filters = within(await screen.findByRole('group', { name: 'Invoice status' }))
+    expect(table.getByRole('columnheader', { name: 'Amount (VND)' })).toBeVisible()
     const expected = [
-      ['Tran Minh Quang', '2,450,000 VND', 'Match', 'Paid 10 Dec'],
-      ['Tran Minh Quang Design Studio', '1,180,000 VND', 'New payee', 'Needs 2'],
-      ['Saigon Precision Parts Co., Ltd', '3,920,000 VND', 'Details changed', 'Blocked'],
+      ['To review 1', 'Tran Minh Quang Design Studio', '1,180,000 VND', 'New payee', 'Needs 2 approvals'],
+      ['Paid 1', 'Tran Minh Quang', '2,450,000 VND', 'Match', 'Paid 10 Dec'],
+      ['Blocked 1', 'Saigon Precision Parts Co., Ltd', '3,920,000 VND', 'Details changed', 'Blocked'],
     ]
-    for (const [index, [supplier, amount, outcome, approvals]] of expected.entries()) {
-      const row = within(rows[index])
+    for (const [filter, supplier, amount, outcome, approvals] of expected) {
+      const segment = filters.getByRole('button', { name: filter })
+      if (segment.getAttribute('aria-pressed') !== 'true') await userEvent.click(segment)
+      const row = within(table.getAllByRole('row')[1])
       expect(row.getByTitle(supplier)).toHaveTextContent(supplier)
       expect(row.getByRole('cell', { name: amount })).toHaveClass('tabular-nums')
       expect(row.getByText(outcome).querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
@@ -101,6 +104,7 @@ describe('Inbox at /app/', () => {
     const user = userEvent.setup()
     renderInbox()
 
+    await user.click(await screen.findByRole('button', { name: 'Paid 1' }))
     const match = await screen.findByRole('row', { name: /INV-2026-0412/ })
     await user.click(within(match).getByTitle('Tran Minh Quang'))
     expect(window.location.search).toBe('?mode=demo&invoice=match')
@@ -108,12 +112,13 @@ describe('Inbox at /app/', () => {
     expect(await screen.findByText('The bank confirms this account belongs to TRAN MINH QUANG.')).toBeInTheDocument()
     expect(within(match).getByRole('button')).toHaveAttribute('aria-current', 'true')
 
+    await user.click(screen.getByRole('button', { name: 'To review 1' }))
     const newPayee = screen.getByRole('button', { name: /INV-2026-0418/ })
     newPayee.focus()
     await user.keyboard('{Enter}')
     expect(window.location.search).toBe('?mode=demo&invoice=new_payee')
     expect(newPayee).toHaveAttribute('aria-current', 'true')
-    expect(await screen.findByText('Needs 2 approvals')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Verification of INV-2026-0418' })).toHaveTextContent('Needs 2 approvals')
   })
 
   it('shows loading skeletons while waiting for the list', () => {

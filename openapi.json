@@ -571,6 +571,7 @@
           "open",
           "in_batch",
           "paying",
+          "needs_decision",
           "paid",
           "blocked",
           "cancelled",
@@ -683,6 +684,40 @@
             "title": "Referenceline",
             "type": "string"
           },
+          "remainderTx": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaindertx"
+          },
+          "remainderUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remainderurl"
+          },
+          "remainderUsdc": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remainderusdc"
+          },
           "statusSources": {
             "$ref": "#/components/schemas/StatusSources"
           },
@@ -744,6 +779,9 @@
           "fiatCurrency",
           "usdcAmount",
           "fx",
+          "remainderUsdc",
+          "remainderTx",
+          "remainderUrl",
           "statusSources",
           "referenceLine"
         ],
@@ -1191,6 +1229,20 @@
         ],
         "title": "StellarStatus",
         "type": "string"
+      },
+      "SupplierName": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SupplierName",
+        "type": "object"
       },
       "ValidationError": {
         "properties": {
@@ -2619,6 +2671,39 @@
           }
         ],
         "summary": "Reapprove Payout"
+      }
+    },
+    "/api/suppliers": {
+      "get": {
+        "description": "List only display names from the supplier registry.",
+        "operationId": "list_suppliers_api_suppliers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SupplierName"
+                  },
+                  "title": "Response List Suppliers Api Suppliers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider settings are missing."
+          }
+        },
+        "summary": "List Suppliers"
       }
     }
   }

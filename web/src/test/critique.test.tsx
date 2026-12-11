@@ -17,15 +17,23 @@ function open(path: string, api: CountersignApi = fixturesApi) {
 
 it('shows lifecycle, a neutral viewed row and a disabled replay checkbox with its reason', async () => {
   open('/app/')
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Paid 1' }))
+  expect((await screen.findAllByText('Paid 10 Dec'))[0]).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: /Include INV-2026-0412/ })).toHaveAttribute('title', 'Read-only replay')
+  await user.click(screen.getByRole('button', { name: 'Blocked 1' }))
   const reviewed = await screen.findByRole('button', { name: 'Review invoice INV-2026-0421' })
   expect(reviewed).toHaveAttribute('aria-current', 'true')
   expect(reviewed.closest('tr')).toHaveClass('bg-muted')
-  expect(screen.getByText('Paid 10 Dec')).toBeVisible()
-  expect(screen.getByRole('checkbox', { name: /Include INV-2026-0412/ })).toHaveAttribute('title', 'Read-only replay')
-  expect(await screen.findByText(/This name belongs to Tran Minh Quang, another supplier/)).toBeVisible()
-  expect(screen.getByText('Sandbox: Gaian returns the same holder name for every account.')).toBeVisible()
+  expect(await screen.findByText(/The bank names Tran Minh Quang, a supplier already in your registry/)).toBeVisible()
+  const sandbox = screen.getByText(/Gaian returns one fixed holder name/)
+  expect(sandbox.closest('details')).not.toHaveAttribute('open')
+  expect(screen.getByText('Name from the bank via Gaian (sandbox)')).toBeVisible()
   const demo = within(await screen.findByRole('navigation', { name: 'Recorded demo' }))
-  expect(demo.getAllByRole('link').map((link) => link.textContent)).toEqual(['Inbox', 'Blocked invoice', 'Batch', 'Payout', 'Passport'])
+  expect(demo.getAllByRole('link').map((link) => link.textContent?.trim().replace(/\s+/g, ' '))).toEqual([
+    '1. Inbox', '2. Blocked invoice', '3. Batch', '4. Payout', '5. Passport', 'Next',
+  ])
+  expect(demo.getByRole('link', { name: '1. Inbox' })).toHaveAttribute('aria-current', 'step')
   expect(screen.getByText(/Quorum, the quote countdown and re-pricing/)).toBeVisible()
 })
 
@@ -91,12 +99,10 @@ it('presents the loudest payout action in the decision with amounts before any v
   expect(screen.getByText(/Approvals: 1 of 2/)).toBeVisible()
   expect(screen.getByText('INV-2026-0418 · Tran Minh Quang Design Studio · 1,180,000 VND · ceiling 100.00 USDC')).toBeVisible()
   expect(screen.getByText('Ceiling after approval 107.10 USDC')).toHaveTextContent('Ceiling after approval 107.10 USDC (quote + 2% margin)')
-  expect(screen.getByText('New price · 105.00 USDC · ceiling 107.10 USDC')).toBeVisible()
-  const timer = screen.getByRole('progressbar', { name: 'Quote time remaining' })
-  expect(timer.getAttribute('aria-valuetext')).toMatch(/^1:[0-5]\d remaining$/)
-  expect(timer).toHaveAccessibleDescription(timer.getAttribute('aria-valuetext')!)
-  expect(within(screen.getByRole('list', { name: 'Votes on the new price' })).getAllByRole('listitem')[0]).toHaveTextContent('Alice 07:19 UTC')
-  expect(screen.getByRole('button', { name: 'Approve 105.00 USDC' })).toBeDisabled()
+  expect(screen.getByText('New quote · 105.00 USDC · Approved ceiling 107.10 USDC')).toBeVisible()
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Votes on the new quote' })).getAllByRole('listitem')[0]).toHaveTextContent('Alice 07:19 UTC')
+  expect(screen.getByRole('button', { name: 'Approve up to 107.10 USDC' })).toBeDisabled()
   expect(reapprovePayout).not.toHaveBeenCalled()
 })
 
@@ -117,7 +123,7 @@ it.each(['in_batch', 'paid'] as const)('maps a stale-selection 409 to the curren
   await user.click(checkbox)
   expect(viewed).toHaveAttribute('data-state', 'selected')
   expect(viewed).toHaveClass('data-[state=selected]:bg-accent')
-  expect(screen.getByText('1 invoice · VND · needs 2')).toBeVisible()
+  expect(screen.getByText('1 invoice · 1,180,000 VND · 2 approvals needed')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Approve batch' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
   expect(await dialog.findByRole('alert')).toHaveTextContent(`INV-2026-0418 is already ${status === 'paid' ? 'paid' : 'in a batch'}.`)
@@ -129,15 +135,21 @@ it.each(['in_batch', 'paid'] as const)('maps a stale-selection 409 to the curren
 it('uses lifecycle status and a reason for all disabled checkboxes in live mode', async () => {
   const base = await fixturesApi.getInvoice('new_payee')
   const variants = [
-    ['open', 'Needs 2'], ['in_batch', 'In batch'], ['paying', 'Paying'],
-    ['paid', 'Paid'], ['blocked', 'Blocked'], ['cancelled', 'Cancelled'], ['failed', 'Failed'],
+    ['open', 'Needs 2 approvals', 'To review 2'], ['in_batch', 'In batch', 'To review 2'],
+    ['paying', 'In payout', 'In payout 4'], ['needs_decision', 'Needs a decision', 'In payout 4'],
+    ['paid', 'Paid', 'Paid 1'], ['blocked', 'Blocked', 'Blocked 1'],
+    ['cancelled', 'Cancelled', 'In payout 4'], ['failed', 'Failed', 'In payout 4'],
   ] as const
   open('/app/', {
     ...fixturesApi, getMeta: liveMeta,
     listInvoices: async () => variants.map(([status]) => ({ ...base, id: status, status, invoiceNumber: `INV-${status}` })),
   })
   const table = within(await screen.findByRole('table', { name: 'Invoices' }))
-  for (const [status, caption] of variants) {
+  const filters = await screen.findByRole('group', { name: 'Invoice status' })
+  const user = userEvent.setup()
+  for (const [status, caption, filter] of variants) {
+    const segment = within(filters).getByRole('button', { name: filter })
+    if (segment.getAttribute('aria-pressed') !== 'true') await user.click(segment)
     const checkbox = table.getByRole('checkbox', { name: `Include INV-${status} in batch` })
     expect(within(checkbox.closest('tr')!).getByText(caption).querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
     if (status === 'open') expect(checkbox).toBeEnabled()
@@ -162,11 +174,13 @@ it('keeps the filename as the accessible name when the uploaded invoice has no p
   const dialog = within(await screen.findByRole('dialog', { name: 'Upload invoice' }))
   const file = new File(['mock document'], 'scanned.pdf', { type: 'application/pdf' })
   await user.upload(dialog.getByLabelText('Invoice file'), file)
+  await user.click(await dialog.findByRole('combobox', { name: 'Supplier on this invoice' }))
+  await user.click(await screen.findByRole('option', { name: 'New supplier…' }))
   await user.type(dialog.getByLabelText('Supplier name as printed on the invoice'), 'Supplier')
   await user.click(dialog.getByRole('button', { name: 'Upload invoice' }))
   expect(await screen.findByRole('button', { name: 'Review invoice scanned.pdf' })).toHaveTextContent('No invoice number')
   expect(await screen.findByRole('region', { name: 'Verification of scanned.pdf' })).toBeVisible()
-  expect(screen.getByText('No supplier name given')).toBeVisible()
+  expect(screen.getAllByText('No supplier name given')[0]).toBeVisible()
   expect(screen.getByText('No name on the invoice')).toBeVisible()
 })
 

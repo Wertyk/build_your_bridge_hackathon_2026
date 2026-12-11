@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import type { CountersignApi } from '@/data/api'
 import { useApi } from '@/data/useApi'
@@ -6,8 +6,22 @@ import { batchUrl, passportUrl } from '@/lib/records'
 
 export type DemoLink = { label: string; href: string }
 
+function subscribeLocation(onChange: () => void) {
+  window.addEventListener('popstate', onChange)
+  window.addEventListener('hashchange', onChange)
+  return () => {
+    window.removeEventListener('popstate', onChange)
+    window.removeEventListener('hashchange', onChange)
+  }
+}
+
+function readPath() {
+  return window.location.pathname.replace(/\/+$/, '')
+}
+
 export function useReplayPath(replay: boolean) {
   const api = useApi()
+  const path = useSyncExternalStore(subscribeLocation, readPath)
   const [result, setResult] = useState<{ api: CountersignApi; links: DemoLink[] }>()
 
   useEffect(() => {
@@ -30,5 +44,7 @@ export function useReplayPath(replay: boolean) {
     return () => { active = false }
   }, [api, replay])
 
-  return result?.api === api ? result.links : []
+  const links = result?.api === api ? result.links : []
+  const current = links.findIndex(({ href }) => href.split('#')[0].replace(/\/+$/, '') === path)
+  return { links, current, next: current !== -1 ? links[current + 1] : undefined }
 }

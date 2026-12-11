@@ -9,14 +9,16 @@ import { alreadyApproved, approvalLabel } from '@/lib/approvals'
 import { invoiceIdentity } from '@/lib/invoice'
 import { outcomeMeta } from '@/lib/outcomes'
 import { batchUrl, passportUrl } from '@/lib/records'
-import { formatMoney, usdcUnits } from '@/lib/money'
+import { formatMoney, formatUsdcCeiling, usdcUnits } from '@/lib/money'
 import { formatUtcDateTime, formatUtcTime } from '@/lib/time'
+import { batchRowRecord } from '../batch-rows'
 import { useQuoteCountdown } from './useQuoteCountdown'
 import { useStartPayout } from './useStartPayout'
 
 export type BatchInvoice = {
   id: string
   invoiceNumber: string
+  hasInvoiceNumber: boolean
   accessibleName: string
   supplier: string
   currency: string
@@ -25,6 +27,7 @@ export type BatchInvoice = {
   requiredApprovals: number
   reviewReason: string
   amount: string
+  rawAmount: string
   blocked: boolean
   duplicateWarning?: DuplicateWarning | null
 }
@@ -45,8 +48,9 @@ export function toBatchInvoice(invoice: Invoice, fileName?: string): BatchInvoic
     outcome: vop.outcome,
     bankName: vop.bankName,
     requiredApprovals: vop.requiredApprovals,
-    reviewReason: vop.blocked ? 'Blocked' : `Needs ${vop.requiredApprovals}: ${outcomeMeta[vop.outcome].label.toLowerCase()}`,
+    reviewReason: vop.blocked ? 'Blocked' : `${vop.requiredApprovals} approval${vop.requiredApprovals === 1 ? '' : 's'}: ${outcomeMeta[vop.outcome].label.toLowerCase()}`,
     amount: formatMoney(invoice.amount, invoice.currency),
+    rawAmount: invoice.amount,
     blocked: invoice.vop.blocked,
     duplicateWarning: invoice.duplicateWarning,
   }
@@ -58,7 +62,7 @@ function aboveApprovedCeiling(batch: Batch | undefined) {
 
 export function canStartBatchPayout(batch: Batch) {
   return batch.status === 'approved' && batch.approvals.length >= batch.requiredApprovals
-    && batch.invoiceIds.length === 1 && !aboveApprovedCeiling(batch)
+    && !aboveApprovedCeiling(batch)
 }
 
 export function useApproveBatch(
@@ -82,9 +86,10 @@ export function useApproveBatch(
   const [existingInvoices, setExistingInvoices] = useState<BatchInvoice[]>([])
   const requestInFlight = useRef(false)
   const batchChanged = useRef(false)
-  const { step, batch } = state
+  const { step } = state
+  const batch = state.batch && existingBatch?.rows.some(({ payoutId }) => payoutId) ? existingBatch : state.batch
 
-  const countdown = useQuoteCountdown(recordedReview ? undefined : batch?.quote?.expiresAt)
+  const countdown = useQuoteCountdown(!recordedReview && !batch?.approvals.length ? batch?.quote?.expiresAt : undefined)
   const [recordedQuote, setRecordedQuote] = useState<{ payoutId: string; at: string }>()
   const recordedPayoutId = recordedReview && batch?.status === 'paid' ? batch.payoutId : null
   useEffect(() => {
@@ -96,13 +101,18 @@ export function useApproveBatch(
     })
   }, [api, recordedPayoutId])
   const canOpen = recordedReview || (live && Boolean(existingBatch || selectedIds.length))
-  const available = existingBatch && live ? existingInvoices : rows
+  const available = existingBatch && live && existingInvoices.length ? existingInvoices : rows
   const invoices = batch?.invoiceIds.flatMap((id) => available.find((row) => row.id === id) ?? []) ?? []
   const invoiceDataMissing = batch !== undefined && invoices.length !== batch.invoiceIds.length
   const hasBlockedInvoices = invoices.some(({ blocked }) => blocked)
   const aboveCeiling = aboveApprovedCeiling(batch)
   const awaitingApproval = batch?.status === 'awaiting_approval' && batch.approvals.length < batch.requiredApprovals
   const ownApproval = operator.name && batch?.approvals.find(({ approver, source }) => approver === operator.name && source === 'countersign')
+  const lastApproval = batch?.approvals.at(-1)
+  const voteStatus = ownApproval ? awaitingApproval ? alreadyApproved(ownApproval.at) : `You approved at ${formatUtcTime(ownApproval.at)}. Batch approved.`
+    : awaitingApproval && lastApproval && operator.name && batch.approvals.length === batch.requiredApprovals - 1
+      ? `${lastApproval.approver} approved at ${formatUtcTime(lastApproval.at)}. Your approval completes the batch`
+      : null
   const canApprove = (step === 'review' || step === 'approve-error' || step === 'signed')
     && awaitingApproval
     && !ownApproval
@@ -112,7 +122,7 @@ export function useApproveBatch(
     && !aboveCeiling
     && live
   const payoutBatch = live && batch && canStartBatchPayout(batch) && !hasBlockedInvoices && !invoiceDataMissing ? batch : null
-  const payout = useStartPayout(payoutBatch?.id)
+  const payout = useStartPayout(payoutBatch?.id, Boolean(payoutBatch && payoutBatch.invoiceIds.length > 1), onBatchChanged)
   const pending = step === 'creating' || step === 'approving' || payout.pending
 
   async function prepare() {
@@ -228,11 +238,14 @@ export function useApproveBatch(
     payout: payoutBatch ? payout : null,
     switchOperator: live && awaitingApproval && ownApproval ? operator.openSignIn : null,
     switchNotice: operator.switchNotice,
-    approvedByYou: awaitingApproval && ownApproval ? alreadyApproved(ownApproval.at) : null,
+    voteStatus: live ? voteStatus : null,
+    approveLabel: operator.name && batch ? `Approve as ${operator.name} · up to ${formatUsdcCeiling(batch.ceilingUsdc)}` : 'Approve batch',
     conflictLinks: step === 'conflict' ? state.links : [],
     quoteUsedAt: recordedPayoutId && recordedQuote?.payoutId === recordedPayoutId ? formatUtcTime(recordedQuote.at) : null,
     review: batch && {
-      invoices,
+      invoices: invoices.map((invoice) => ({
+        ...invoice, record: batchRowRecord(batch.rows.find(({ invoiceId }) => invoiceId === invoice.id)),
+      })),
       invoiceDataMissing,
       hasBlockedInvoices,
       quorum: `${batch.approvals.length} of ${batch.requiredApprovals}`,
@@ -242,10 +255,11 @@ export function useApproveBatch(
         label: formatUtcDateTime(approval.at),
         kind: approvalLabel(approval),
       })),
-      ceiling: formatMoney(batch.ceilingUsdc, 'USDC'),
+      ceiling: formatUsdcCeiling(batch.ceilingUsdc),
+      exactCeiling: formatMoney(batch.ceilingUsdc, 'USDC', { exact: true }),
       aboveCeiling,
       awaitingApproval,
-      multiInvoice: live && batch.status === 'approved' && batch.invoiceIds.length > 1,
+      awaitingSecondApproval: Boolean(awaitingApproval && batch.approvals.length),
       quote: batch.quote && {
         usdc: formatMoney(batch.quote.usdcAmount, 'USDC'),
         fiat: formatMoney(batch.quote.fiatAmount, batch.quote.fiatCurrency),

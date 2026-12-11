@@ -13,6 +13,12 @@ function presentPassport(passport: Passport, csvUrl?: string) {
   return {
     payoutId: passport.payoutId,
     ...invoiceIdentity(passport.invoiceNumber, passport.supplierName, passport.payoutId),
+    sharedId: passport.payoutId === passport.invoiceHash,
+    remainder: passport.remainderUsdc && {
+      amount: formatMoney(passport.remainderUsdc, 'USDC', { exact: true }),
+      hash: passport.remainderTx,
+      url: passport.remainderUrl,
+    },
     paidTime: passport.paidAt && formatUtcDateTime(passport.paidAt),
     invoiceHash: passport.invoiceHash,
     fiat: formatMoney(passport.fiatAmount, fiatCurrency),
@@ -26,7 +32,11 @@ function presentPassport(passport: Passport, csvUrl?: string) {
     memo: passport.memo,
     orderId: passport.orderId,
     fx: {
-      absence: fx.source === 'none' ? `No Reflector price for ${fiatCurrency}` : null,
+      absence: fx.source === 'none'
+        ? fiatCurrency === 'VND'
+          ? 'No independent oracle rate for VND. Reflector covers PHP, BRL, ARS, PEN, COP.'
+          : `Reflector rate unavailable for ${fiatCurrency}.`
+        : null,
       reflector: fx.rate === null ? null : formatRate(fx.rate, fiatCurrency),
       gaian: fx.gaianRate === null ? null : formatRate(fx.gaianRate, fiatCurrency),
       spread: fx.spreadBps === null ? null : `${fx.spreadBps} bps`,
@@ -34,6 +44,7 @@ function presentPassport(passport: Passport, csvUrl?: string) {
       observed: fx.at && formatUtcDateTime(fx.at),
     },
     statusSources: passport.statusSources,
+    referenceParts: passport.referenceLine.split(' · '),
     referenceLine: passport.referenceLine,
     details: JSON.stringify(passport, null, 2),
     csv: csvUrl && { url: csvUrl, filename: `passport-${passport.payoutId}.csv` },
@@ -48,7 +59,7 @@ export function usePassport(payoutId: string) {
   const api = useApi()
   const [attempt, setAttempt] = useState(0)
   const [request, setRequest] = useState<{ api: CountersignApi; payoutId: string; attempt: number; result: PassportResult }>()
-  const [copy, setCopy] = useState<{ reference: string; message: string }>()
+  const [copy, setCopy] = useState<{ payoutId: string; message: string }>()
 
   useEffect(() => {
     let active = true
@@ -69,18 +80,20 @@ export function usePassport(payoutId: string) {
   if (result.status === 'error') return { status: 'error', retry: () => setAttempt((previous) => previous + 1) } as const
   if (result.status !== 'ready') return result
 
-  const reference = result.view.referenceLine
+  async function copyText(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopy({ payoutId, message: `${label} copied.` })
+    } catch {
+      setCopy({ payoutId, message: `Could not copy the ${label.toLowerCase()}. You can select and copy it manually.` })
+    }
+  }
+
   return {
     ...result,
-    copyMessage: copy?.reference === reference ? copy.message : undefined,
-    async copyReference() {
-      try {
-        await navigator.clipboard.writeText(reference)
-        setCopy({ reference, message: 'Reference copied.' })
-      } catch {
-        setCopy({ reference, message: 'Could not copy the reference. You can select and copy it manually.' })
-      }
-    },
+    copyMessage: copy?.payoutId === payoutId ? copy.message : undefined,
+    copyReference: () => copyText(result.view.referenceLine, 'Reference'),
+    copyIdentifier: () => copyText(result.view.payoutId, 'Identifier'),
     print: () => window.print(),
   }
 }

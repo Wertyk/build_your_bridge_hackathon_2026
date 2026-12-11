@@ -94,10 +94,15 @@ class InvoiceStatus(StrEnum):
     OPEN = "open"
     IN_BATCH = "in_batch"
     PAYING = "paying"
+    NEEDS_DECISION = "needs_decision"
     PAID = "paid"
     BLOCKED = "blocked"
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+class SupplierName(WireModel):
+    name: str
 
 
 class Invoice(WireModel):
@@ -277,6 +282,9 @@ class Passport(WireModel):
     fiat_currency: str
     usdc_amount: Money
     fx: Fx
+    remainder_usdc: Money | None = None
+    remainder_tx: str | None = None
+    remainder_url: str | None = None
     status_sources: StatusSources
     reference_line: str
     memo: str | None = Field(default=None, exclude_if=lambda value: value is None)

@@ -1,5 +1,5 @@
 import { Copy, Download, Printer, UserRound } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 
 import { OutcomeBadge } from '@/components/outcome-badge'
 import { PaidConfirmation } from '@/components/paid-confirmation'
@@ -15,10 +15,10 @@ const code = 'font-mono text-xs wrap-anywhere'
 const outlineButton = 'rounded-md border-input focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
 
 export function PassportHeading({ view }: { view?: PassportView }) {
-  const title = view ? `${view.invoiceNumber} · ${view.supplier}` : 'Payment passport'
   return (
     <header className="mb-3">
-      <h1 className="text-2xl leading-[1.15] font-bold tracking-[-0.02em] wrap-anywhere [font-stretch:var(--headline-stretch)]">{title}</h1>
+      <h1 className="text-2xl leading-[1.15] font-bold tracking-[-0.02em] wrap-anywhere [font-stretch:var(--headline-stretch)]">Payment passport</h1>
+      {view && <p className="mt-2 text-sm text-muted-foreground">{view.invoiceNumber} · {view.supplier}</p>}
     </header>
   )
 }
@@ -32,10 +32,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
+export function PaymentPassport({ view, copyMessage, onCopy, onCopyIdentifier, onPrint }: {
   view: PassportView
   copyMessage?: string
   onCopy: () => void
+  onCopyIdentifier: () => void
   onPrint: () => void
 }) {
   return (
@@ -85,6 +86,12 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
         <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-2 print:grid-cols-2">
           <Field label="Treasury → vault"><TransactionLink {...view.treasuryToVault} /></Field>
           <Field label="Vault → Gaian"><TransactionLink {...view.vaultToGaian} /></Field>
+          {view.remainder && (
+            <Field label="Returned to treasury">
+              <span className="tabular-nums">{view.remainder.amount}</span>
+              {view.remainder.hash && <> · <TransactionLink hash={view.remainder.hash} url={view.remainder.url} /></>}
+            </Field>
+          )}
           <Field label="Memo"><code className={code}>{view.memo ?? '—'}</code></Field>
           <Field label="Gaian order ID"><code className={code}>{view.orderId}</code></Field>
         </dl>
@@ -119,8 +126,21 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
 
       <Separator />
       <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-2 print:grid-cols-2">
-        <Field label="Invoice QR hash"><TransactionLink hash={view.invoiceHash} /></Field>
-        <Field label="Payout ID"><code className={code}>{view.payoutId}</code></Field>
+        {view.sharedId ? (
+          <Field label="Invoice QR hash and payout ID">
+            <div className="flex flex-wrap items-center gap-x-2">
+              <TransactionLink hash={view.invoiceHash} />
+              <Button type="button" variant="ghost" className="print:hidden" onClick={onCopyIdentifier}>
+                <Copy aria-hidden />Copy identifier
+              </Button>
+            </div>
+          </Field>
+        ) : (
+          <>
+            <Field label="Invoice QR hash"><TransactionLink hash={view.invoiceHash} /></Field>
+            <Field label="Payout ID"><code className={code}>{view.payoutId}</code></Field>
+          </>
+        )}
       </dl>
       <Details className="text-xs text-muted-foreground print:hidden">
         <pre className="mt-2 overflow-auto rounded-md border bg-muted p-3 font-mono">{view.details}</pre>
@@ -133,9 +153,16 @@ export function PaymentPassport({ view, copyMessage, onCopy, onPrint }: {
             <Copy aria-hidden />Copy reference
           </Button>
         </div>
-        <p className={`${code} max-w-[72ch]`}><code>{view.referenceLine}</code></p>
-        {copyMessage && <p role="status" className="mt-2 text-xs text-muted-foreground print:hidden">{copyMessage}</p>}
+        <p className="overflow-x-auto font-mono text-xs leading-relaxed">
+          <code>{view.referenceParts.map((part, index) => (
+            <Fragment key={index}>
+              <span className="whitespace-nowrap">{part}{index < view.referenceParts.length - 1 && ' · '}</span>
+              {index < view.referenceParts.length - 1 && <wbr />}
+            </Fragment>
+          ))}</code>
+        </p>
       </section>
+      {copyMessage && <p role="status" className="text-xs text-muted-foreground print:hidden">{copyMessage}</p>}
       <div className="flex flex-wrap gap-2 print:hidden">
         {view.csv && (
           <a href={view.csv.url} download={view.csv.filename} className={buttonVariants({ className: 'rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2' })}>

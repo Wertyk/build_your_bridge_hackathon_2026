@@ -66,16 +66,19 @@ function BatchesView({ refresh }: { refresh: () => void }) {
             label={title}
             rows={batches.rows}
             renderReview={canReview ? ({ batch, approvalInvoices }) => {
-              if (!replay && canStartBatchPayout(batch)) return <BatchPayoutAction batchId={batch.id} />
-              if (replay || batch.status === 'awaiting_approval' || batch.status === 'approved') {
-                return <ExistingBatchApproval
-                  batch={batch}
-                  invoices={approvalInvoices}
-                  onBatchChanged={refresh}
-                  initiallyOpen={replay && batchUrl(batch.id) === window.location.pathname + window.location.hash}
-                />
-              }
-              return null
+              return (
+                <div className="flex flex-wrap items-start gap-2 xl:flex-col">
+                  <ExistingBatchApproval
+                    batch={batch}
+                    invoices={approvalInvoices}
+                    onBatchChanged={refresh}
+                    initiallyOpen={replay && batchUrl(batch.id) === window.location.pathname + window.location.hash}
+                  />
+                  {!replay && canStartBatchPayout(batch) && (
+                    <BatchPayoutAction batchId={batch.id} multiple={batch.invoiceIds.length > 1} refresh={refresh} />
+                  )}
+                </div>
+              )
             } : undefined}
           />
         )}

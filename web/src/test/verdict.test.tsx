@@ -43,7 +43,10 @@ describe('verdict model on recorded invoices', () => {
   })
 
   it('keeps the character diff for close names', () => {
-    const marks = markNames(recorded('new_payee'))
+    const invoice = recorded('new_payee')
+    const marks = markNames(invoice)
+    expect(marks.invoice.map(({ text }) => text).join('')).toBe(invoice.vop.invoiceName)
+    expect(marks.bank.map(({ text }) => text).join('')).toBe(invoice.vop.bankName)
     expect(marks.invoice.some((segment) => segment.kind === 'equal')).toBe(true)
   })
 

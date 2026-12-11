@@ -1,14 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 
 import { ApiResponseError } from '@/data/api'
-import { subscribeOperatorToken } from '@/data/operator'
+import { getOperatorToken, subscribeOperatorToken } from '@/data/operator'
 import { useApi } from '@/data/useApi'
 import { useAppMode } from '@/features/demo/hooks/useAppMode'
 
 type Action = (operatorName: string) => Promise<void>
 type SignInRequest = { retry?: Action; rejected?: boolean; upload?: boolean }
 
-const rejectedToken = 'That token was not accepted.'
+const rejectedToken = 'That token was not accepted. Check it with your Countersign operator; tokens are case-sensitive.'
 const uploadRejectedToken = `${rejectedToken} Your upload will continue after sign-in.`
 
 export const OperatorContext = createContext<ReturnType<typeof useOperatorSession> | null>(null)
@@ -94,6 +94,11 @@ export function useOperatorSession() {
       setError('Enter your operator token.')
       return
     }
+    const sameOperator = `You are already signed in as ${name}. Use a different operator token to switch.`
+    if (signedIn && token === getOperatorToken()) {
+      setError(sameOperator)
+      return
+    }
     const id = ++requestId.current
     checking.current = true
     setPending(true)
@@ -102,6 +107,12 @@ export function useOperatorSession() {
     try {
       const identity = await api.getOperator(token)
       if (id !== requestId.current) return
+      if (signedIn && identity.name === name) {
+        setError(sameOperator)
+        checking.current = false
+        setPending(false)
+        return
+      }
       api.setOperatorToken(token)
       operatorName = identity.name
       setName(operatorName)

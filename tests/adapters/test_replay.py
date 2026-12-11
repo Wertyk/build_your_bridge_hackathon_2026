@@ -85,6 +85,7 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
             assert operator.json() == {"name": "Judge"}
             for path, fixture in (
                 ("/api/invoices", "invoices.json"),
+                ("/api/suppliers", "suppliers.json"),
                 ("/api/batches", "batches.json"),
                 ("/api/batches/batch-match", "batch.json"),
                 (payout_path, "payout-summary.json"),
