@@ -1,3 +1,4 @@
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -12,8 +13,16 @@ from countersign.application.ports import BatchRepository, EventPublisher, Invoi
 from countersign.application.reapprove_payout import ReapprovePayout
 from countersign.application.start_payout import StartPayout
 from countersign.domain.batch import Batch, BatchConflict, BatchLimitExceeded, InvoiceRecord
-from countersign.domain.payout import GaianStatus, OrderRejected, OrderStatus, PayoutState, Quote
-from countersign.domain.vop import Supplier, verify_payee
+from countersign.domain.payout import (
+    GaianStatus,
+    InvalidTransition,
+    OrderRejected,
+    OrderStatus,
+    PayoutState,
+    Quote,
+    StellarStatus,
+)
+from countersign.domain.vop import Supplier, VopOutcome, verify_payee
 
 
 class BatchGateways(Gateways):
@@ -53,6 +62,7 @@ def batch_run():
         suppliers=(Supplier("Supplier", (RECIPIENT,)),),
         invoice_hash="hash",
     )
+    assert invoice.outcome == VopOutcome.MATCH
     invoice_ids = ("third-invoice", "first-invoice", "second-invoice")
     invoices = Mock(spec=InvoiceRepository)
     invoices.get.side_effect = lambda id: InvoiceRecord(
@@ -122,6 +132,143 @@ def test_failed_row_refunds_before_retry_and_does_not_overtake_a_queued_row(batc
         row.outcome == PayoutState.COMPLETED
         for row in latest_attempts(payouts.list_for_batch(batch.id)).values()
     )
+
+
+def test_changed_holder_in_match_batch_cannot_be_reapproved_or_retried(batch_run):
+    execute, payouts, gateways, batch, first, start = batch_run
+    assert batch.required_approvals == 1
+    gateways.recipient_name = "Different Holder"
+    # A name mismatch takes precedence even when the new price is above the ceiling.
+    gateways.price = D(11)
+    second = execute.run(first.id)
+    blocked = payouts.get(first.id)
+    assert second.position == 2
+    assert blocked.state == PayoutState.REMAINDER_RETURNED
+    assert blocked.outcome == PayoutState.FAILED
+    assert not blocked.can_retry()
+    assert gateways.balance == 0
+    assert not gateways.orders
+    assert gateways.logs.count("prepare_remainder") == 1
+
+    batches = Mock(spec=BatchRepository)
+    batches.get.return_value = batch
+    reapprove = ReapprovePayout(payouts, batches, gateways.clock)
+    with pytest.raises(InvalidTransition, match="expected needs_reapproval before order"):
+        reapprove(blocked.id, "operator", blocked.reapproval_round, blocked.quote.id)
+
+    assert start(batch.id, "initial") == blocked
+    with pytest.raises(BatchConflict) as error:
+        start(batch.id, "retry")
+    assert str(error.value) == (
+        "third-invoice: the bank names a different account holder than at the check. "
+        "Upload the invoice again to check it."
+    )
+    assert payouts.get(blocked.id) == blocked
+    assert len(payouts.list_for_batch(batch.id)) == 3
+
+
+def test_legacy_holder_change_hold_cannot_be_reapproved(batch_run):
+    _, payouts, gateways, batch, first, _ = batch_run
+    quote = replace(batch.quotes[0], recipient_name="Different Holder")
+    held = payouts.save(
+        replace(
+            first,
+            state=PayoutState.NEEDS_REAPPROVAL,
+            quote=quote,
+            reapproval_round=1,
+            reapproved_name=quote.recipient_name,
+        )
+    )
+    batches = Mock(spec=BatchRepository)
+    batches.get.return_value = batch
+    reapprove = ReapprovePayout(payouts, batches, gateways.clock)
+
+    with pytest.raises(InvalidTransition, match="Bank account holder changed since the check"):
+        reapprove(held.id, "operator", held.reapproval_round, quote.id)
+    assert payouts.get(held.id) == held
+
+
+def test_lost_order_refunds_then_releases_the_next_row_and_allows_retry(batch_run):
+    execute, payouts, gateways, batch, first, start = batch_run
+    gateways.timeout = "place_order"
+    gateways.hide_recovered_order = True
+    with pytest.raises(TimeoutError, match="place_order"):
+        execute.run(first.id)
+    pending = payouts.get(first.id)
+    assert pending.order is None
+    assert execute.run(first.id) == pending
+    assert execute.current(batch.id) == pending
+    assert gateways.logs.count("place_order") == 1
+
+    gateways.clock.time = pending.quote.expires_at
+    second = execute.run(first.id)
+    assert second.position == 2
+    failed = payouts.get(first.id)
+    assert failed.state == PayoutState.REMAINDER_RETURNED
+    assert failed.outcome == PayoutState.FAILED
+    assert failed.can_retry()
+    assert gateways.balance == 0
+    assert gateways.logs.count("place_order") == 1
+    assert gateways.logs.count("prepare_remainder") == 1
+
+    retry = start(batch.id, "retry")
+    assert retry.id == "batch-1-2"
+    assert retry.idempotency_key != failed.idempotency_key
+    assert execute.run(retry.id) == second
+    third = execute.run(second.id)
+    assert third.position == 3
+    assert execute.run(third.id) == retry
+    assert execute.run(retry.id) is None
+    assert payouts.get(retry.id).outcome == PayoutState.COMPLETED
+    assert payouts.get(retry.id).order_request_key != failed.order_request_key
+
+
+def test_mixed_batch_retries_only_the_failure_without_a_payment(batch_run):
+    execute, payouts, gateways, batch, first, start = batch_run
+    gateways.payout_status = GaianStatus.FAILED
+    second = execute.run(first.id)
+    blocked = payouts.get(first.id)
+    assert blocked.stellar_status == StellarStatus.CONFIRMED
+    assert blocked.outcome == PayoutState.FAILED
+    assert not blocked.can_retry()
+    assert gateways.logs.count("signed-payment") == 1
+
+    gateways.payout_status = GaianStatus.COMPLETED
+    gateways.reject_position = 2
+    third = execute.run(second.id)
+    assert payouts.get(second.id).can_retry()
+    assert execute.run(third.id) is None
+
+    retry = start(batch.id, "retry")
+    assert retry.id == "batch-2-2"
+    assert start(batch.id, "retry") == retry
+    latest = latest_attempts(payouts.list_for_batch(batch.id))
+    assert latest == {1: blocked, 2: retry, 3: payouts.get(third.id)}
+    assert len(payouts.list_for_batch(batch.id)) == 4
+    assert gateways.logs.count("signed-payment") == 2
+
+    gateways.reject_position = None
+    assert execute.run(retry.id) is None
+    assert payouts.get(retry.id).outcome == PayoutState.COMPLETED
+    assert payouts.get(first.id) == blocked
+    assert [row.id for row in gateways.started] == [first.id, second.id, third.id, retry.id]
+    assert gateways.logs.count("signed-payment") == 3
+
+
+def test_batch_retry_enqueues_every_retryable_row(batch_run):
+    execute, payouts, gateways, batch, first, start = batch_run
+    gateways.guard_ok = False
+    second = execute.run(first.id)
+    third = execute.run(second.id)
+    assert execute.run(third.id) is None
+    previous = payouts.list_for_batch(batch.id)
+    assert all(row.can_retry() for row in previous)
+
+    retry = start(batch.id, "retry")
+    latest = latest_attempts(payouts.list_for_batch(batch.id))
+    assert retry == latest[1]
+    assert [row.id for row in latest.values()] == ["batch-1-2", "batch-2-2", "batch-3-2"]
+    assert payouts.list_for_batch(batch.id) == [*previous, *latest.values()]
 
 
 @pytest.mark.parametrize("balance", [D(0), D("10.2000002")])
