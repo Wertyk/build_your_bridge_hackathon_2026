@@ -184,7 +184,12 @@ def map_passport(
         invoice_hash=invoice_hash,
         vop=map_vop(vop),
         approvals=[
-            dto.Approval(approver=approval.approver, at=approval.at, source=approval.source)
+            dto.Approval(
+                approver=approval.approver,
+                at=approval.at,
+                source=approval.source,
+                kind=approval.kind,
+            )
             for approval in approvals
         ],
         treasury_to_vault_tx=treasury_to_vault_tx,

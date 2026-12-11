@@ -85,7 +85,7 @@ def test_build_payment_passport_uses_both_transactions_and_order_terms(completed
     assert passport.vop is evidence["vop"]
     assert passport.vop.outcome == VopOutcome.MATCH
     assert passport.approvals == tuple(
-        PassportApproval(name, at, "countersign") for name, at in evidence["approvals"]
+        PassportApproval(name, at, "countersign", "batch") for name, at in evidence["approvals"]
     )
     assert passport.treasury_to_vault_tx == TREASURY_TX
     assert passport.vault_to_gaian_tx == GAIAN_TX
@@ -125,6 +125,17 @@ def test_build_payment_passport_keeps_completed_outcome_and_recorded_rate(
     assert passport.fx.oracle_rate is passport.fx.spread_bps is passport.fx.at is None
     assert passport.vault_to_gaian_url == f"https://stellar.expert/explorer/public/tx/{GAIAN_TX}"
     assert fx.calls == [currency]
+
+
+@pytest.mark.parametrize(("fiat", "expected"), [(24689, "1.2344"), (24691, "1.2346")])
+def test_computed_gaian_rate_rounds_midpoints_to_even(completed, evidence, fiat, expected):
+    payout = replace(
+        completed,
+        fiat_amount=Decimal(fiat),
+        order=replace(completed.order, settlement_amount=Decimal(20000)),
+    )
+    passport = BuildPaymentPassport(FixedOracle())(payout, **evidence)
+    assert str(passport.gaian_rate) == str(passport.fx.gaian_rate) == expected
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,8 @@ from decimal import Decimal
 from countersign.domain.payout import Quote, amount, approval_ceiling
 from countersign.domain.vop import VopResult
 
+DEFAULT_MAX_BATCH_USDC = Decimal(250)
+
 
 class BatchNotFound(ValueError):
     """A requested batch or invoice is missing."""
@@ -18,6 +20,15 @@ class BatchConflict(ValueError):
 
 class QuoteMismatch(ValueError):
     """The indicative quote cannot be used to calculate the approval ceiling."""
+
+
+class BatchLimitExceeded(ValueError):
+    """The batch ceiling exceeds the configured USDC limit."""
+
+
+def check_batch_ceiling(ceiling: Decimal, maximum: Decimal) -> None:
+    if ceiling > maximum:
+        raise BatchLimitExceeded(f"The batch ceiling exceeds the limit of {maximum:f} USDC")
 
 
 @dataclass(frozen=True)

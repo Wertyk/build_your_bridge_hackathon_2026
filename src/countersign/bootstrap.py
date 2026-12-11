@@ -21,15 +21,17 @@ from starlette.types import Scope
 from stellar_sdk import Network
 from stellar_sdk.exceptions import SdkError
 
-from countersign.adapters.fystack import FystackClient
+from countersign.adapters.fystack import FystackClient, FystackError
 from countersign.adapters.fystack.gateway import FystackCustodyGateway
-from countersign.adapters.gaian import GaianClient
+from countersign.adapters.gaian import GaianClient, GaianError
 from countersign.adapters.gaian.gateway import GaianOffRampGateway
 from countersign.adapters.http.api_contract import create_contract_app
-from countersign.adapters.http.auth import OperatorTokens
+from countersign.adapters.http.auth import OperatorTokens, WriteRateLimiter
 from countersign.adapters.http.dto import ApiMeta, InjectedText
 from countersign.adapters.http.health import router as health_router
+from countersign.adapters.http.log_redaction import install_log_redaction
 from countersign.adapters.http.routes import ApiServices
+from countersign.adapters.http.sse import current_event
 from countersign.adapters.http.webhooks import WebhookServices
 from countersign.adapters.http.webhooks import router as webhook_router
 from countersign.adapters.llm.factory import build_invoice_field_extractor
@@ -128,6 +130,20 @@ def _require_settings(settings: Settings, *names: str) -> dict[str, str]:
     return configured
 
 
+def _configure_logging(settings: Settings) -> None:
+    secrets = [
+        value.get_secret_value()
+        for value in vars(settings).values()
+        if isinstance(value, SecretStr)
+    ]
+    if settings.operator_tokens is not None:
+        secrets.extend(
+            entry.partition(":")[2].strip()
+            for entry in settings.operator_tokens.get_secret_value().split(",")
+        )
+    install_log_redaction(secrets)
+
+
 def build_cli_services(settings: Settings | None = None) -> CliServices:
     if settings is None:
         try:
@@ -136,6 +152,7 @@ def build_cli_services(settings: Settings | None = None) -> CliServices:
             fields = ", ".join(str(issue["loc"][0]).upper() for issue in error.errors())
             raise CliConfigurationError(f"Invalid CLI settings: {fields}.") from None
 
+    _configure_logging(settings)
     if settings.countersign_mode == "replay":
         raise CliReplayModeError(
             "Replay mode is read-only. Set COUNTERSIGN_MODE=live to verify or pay."
@@ -259,10 +276,18 @@ class PayoutPoller:
     """One coroutine per payout, kept alive across transient provider failures."""
 
     def __init__(
-        self, payouts: PayoutRepository, execute: ExecutePayout, *, interval: float = 3
+        self,
+        payouts: PayoutRepository,
+        execute: ExecutePayout,
+        events: EventPublisher,
+        clock: Clock,
+        *,
+        interval: float = 3,
     ) -> None:
         self._payouts = payouts
         self._execute = ExecuteBatch(payouts, execute)
+        self._events = events
+        self._clock = clock
         self._interval = interval
         self._stopping = asyncio.Event()
         self._tasks: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
@@ -302,6 +327,7 @@ class PayoutPoller:
 
     async def _poll(self, payout_id: str, wake: asyncio.Event) -> None:
         delay = self._interval
+        reported_outage = False
         try:
             while not self._stopping.is_set():
                 wake.clear()
@@ -315,11 +341,28 @@ class PayoutPoller:
                         self.schedule(payout.id)
                         return
                     delay = self._interval
+                    reported_outage = False
                 except VaultBusy:
                     delay = self._interval
                 except Exception as error:  # noqa: BLE001 - supervise unexpected provider failures
                     _LOG.warning("Payout polling failed (%s). Retrying.", type(error).__name__)
                     delay = min(delay * 2, 30 * 60)
+                    if not reported_outage and (
+                        isinstance(error, (httpx.TransportError, ConnectionError, TimeoutError))
+                        or isinstance(error, (GaianError, FystackError))
+                        and error.code in {"TIMEOUT", "TRANSPORT_ERROR"}
+                    ):
+                        payout = await run_in_threadpool(self._payouts.get, payout_id)
+                        if payout is not None and not stops_polling(payout.state):
+                            event = current_event(payout, self._clock.now())
+                            self._events.publish(
+                                payout_id,
+                                replace(
+                                    event,
+                                    failure_reason="Provider connection interrupted. Retrying the payout.",
+                                ),
+                            )
+                            reported_outage = True
 
                 try:
                     await asyncio.wait_for(wake.wait(), timeout=delay)
@@ -386,7 +429,10 @@ def _configure_poller(
         client, wallet_id=config["FYSTACK_WALLET_ID"], vault_address=rail.vault_address
     )
     return PayoutPoller(
-        payouts, ExecutePayout(payouts, custody, offramp, ledger, events, clock, rail)
+        payouts,
+        ExecutePayout(payouts, custody, offramp, ledger, events, clock, rail),
+        events,
+        clock,
     )
 
 
@@ -484,6 +530,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     from countersign.application.reapprove_payout import ReapprovePayout
 
     settings = settings if settings is not None else Settings()
+    _configure_logging(settings)
     recording = None
     if settings.countersign_mode == "replay":
         bundled = Path(__file__).resolve().parents[2] / _REPLAY_RECORDING
@@ -529,7 +576,9 @@ def build_app(settings: Settings | None = None) -> FastAPI:
                 )
             create_batch = None
             if offramp is not None and settings.gaian_user_id and settings.vault_public:
-                create_batch = CreateBatch(invoices, batches, offramp, clock)
+                create_batch = CreateBatch(
+                    invoices, batches, offramp, clock, max_batch_usdc=settings.max_batch_usdc
+                )
 
             app.state.api_services = ApiServices(
                 invoices=invoices,
@@ -538,12 +587,16 @@ def build_app(settings: Settings | None = None) -> FastAPI:
                 events=events,
                 clock=clock,
                 approve_batch=ApproveBatch(batches, clock),
-                start_payout=StartPayout(batches, invoices, payouts),
+                start_payout=StartPayout(
+                    batches, invoices, payouts, max_batch_usdc=settings.max_batch_usdc
+                ),
                 build_passport=BuildPaymentPassport(fx),
                 ingest_invoice=ingest,
                 create_batch=create_batch,
                 schedule_payout=poller.schedule if poller else None,
-                reapprove_payout=ReapprovePayout(payouts, batches, clock),
+                reapprove_payout=ReapprovePayout(
+                    payouts, batches, clock, max_batch_usdc=settings.max_batch_usdc
+                ),
                 cancel_payout=CancelPayout(payouts, clock),
             )
             app.state.webhook_services = None
@@ -584,6 +637,9 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     )
     if recording is None and (tokens := settings.operator_tokens):
         app.state.operator_tokens = OperatorTokens(tokens.get_secret_value())
+    app.state.write_rate_limiter = WriteRateLimiter(
+        settings.write_rate_per_minute, settings.write_rate_per_ip_per_minute
+    )
     app.include_router(health_router)
     app.include_router(webhook_router)
     mount_web_app(app)

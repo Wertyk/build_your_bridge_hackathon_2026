@@ -1,10 +1,13 @@
 """Runtime configuration supplied through the process environment."""
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from countersign.domain.batch import DEFAULT_MAX_BATCH_USDC
 
 
 class Settings(BaseSettings):
@@ -31,4 +34,7 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     operator_token: SecretStr | None = None
     operator_tokens: SecretStr | None = None
+    max_batch_usdc: Decimal = Field(default=DEFAULT_MAX_BATCH_USDC, gt=0, allow_inf_nan=False)
+    write_rate_per_minute: int = Field(default=30, gt=0)
+    write_rate_per_ip_per_minute: int = Field(default=60, gt=0)
     reflector_rpc_url: str = "https://mainnet.sorobanrpc.com"

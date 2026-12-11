@@ -1,8 +1,9 @@
 """Assemble evidence for a completed payout and compare its FX rate."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
-from decimal import Context, Decimal
+from decimal import ROUND_HALF_EVEN, Context, Decimal
 
 from countersign.application.ports import FxOracle
 from countersign.domain.passport import FxComparison, PassportApproval, PaymentPassport
@@ -37,19 +38,28 @@ class BuildPaymentPassport:
             raise ValueError("A payment passport requires a Gaian order")
 
         usdc_amount = payout.order.settlement_amount
-        if gaian_rate is None:
-            gaian_rate = Context(prec=28).divide(payout.fiat_amount, usdc_amount)
+        computed_rate = gaian_rate is None
+        rate_context = Context(prec=40, rounding=ROUND_HALF_EVEN)
+        if computed_rate:
+            gaian_rate = rate_context.divide(payout.fiat_amount, usdc_amount)
+        assert gaian_rate is not None
+        fx = FxComparison.compare(gaian_rate, self._fx.usd_per_unit(payout.fiat_currency))
+        if computed_rate:
+            gaian_rate = rate_context.quantize(gaian_rate, Decimal("0.0001"))
+            fx = replace(fx, gaian_rate=gaian_rate)
         # Replay projects custody approvals onto its batch so the recorded quorum is visible.
         evidence = []
         for approval in approvals:
             if not isinstance(approval, CustodyApproval):
                 name, at = approval
-                evidence.append(PassportApproval(name, at, "countersign"))
+                evidence.append(PassportApproval(name, at, "countersign", "batch"))
         evidence.extend(
-            PassportApproval(vote.operator, vote.at, "countersign") for vote in payout.reapprovals
+            PassportApproval(vote.operator, vote.at, "countersign", "reapproval")
+            for vote in payout.reapprovals
         )
         evidence.extend(
-            PassportApproval(vote.role, vote.at, "fystack") for vote in payout.custody_approvals
+            PassportApproval(vote.role, vote.at, "fystack", "custody")
+            for vote in payout.custody_approvals
         )
         return PaymentPassport(
             payout_id=payout.id,
@@ -63,7 +73,7 @@ class BuildPaymentPassport:
             fiat_currency=payout.fiat_currency,
             usdc_amount=usdc_amount,
             gaian_rate=gaian_rate,
-            fx=FxComparison.compare(gaian_rate, self._fx.usd_per_unit(payout.fiat_currency)),
+            fx=fx,
             stellar_source=stellar_source,
             gaian_source=gaian_source,
             memo=payout.order.memo,

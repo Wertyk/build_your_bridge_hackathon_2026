@@ -9,8 +9,9 @@ from countersign.application.cancel_payout import CancelPayout
 from countersign.application.execute_batch import ExecuteBatch, latest_attempts
 from countersign.application.execute_payout import ExecutePayout
 from countersign.application.ports import BatchRepository, EventPublisher, InvoiceRepository
+from countersign.application.reapprove_payout import ReapprovePayout
 from countersign.application.start_payout import StartPayout
-from countersign.domain.batch import Batch, BatchConflict, InvoiceRecord
+from countersign.domain.batch import Batch, BatchConflict, BatchLimitExceeded, InvoiceRecord
 from countersign.domain.payout import GaianStatus, OrderRejected, OrderStatus, PayoutState, Quote
 from countersign.domain.vop import Supplier, verify_payee
 
@@ -123,7 +124,8 @@ def test_failed_row_refunds_before_retry_and_does_not_overtake_a_queued_row(batc
     )
 
 
-def test_a_row_on_hold_blocks_the_queue_until_cancellation_refunds_the_vault(batch_run):
+@pytest.mark.parametrize("balance", [D(0), D("10.2000002")])
+def test_a_row_on_hold_blocks_the_queue_until_cancellation_refunds_the_vault(batch_run, balance):
     execute, payouts, gateways, batch, first, _ = batch_run
     second = execute.run(first.id)
     gateways.price = D(11)
@@ -137,11 +139,31 @@ def test_a_row_on_hold_blocks_the_queue_until_cancellation_refunds_the_vault(bat
     cancelled = CancelPayout(payouts, gateways.clock)(held.id, "operator")
     assert cancelled.state == PayoutState.CANCELLED
     assert execute.run(third_id) == cancelled
+    gateways.balance = balance
     third = execute.run(cancelled.id)
     assert third.id == third_id
-    assert payouts.get(cancelled.id).outcome == PayoutState.CANCELLED
+    released = payouts.get(cancelled.id)
+    assert released.outcome == PayoutState.CANCELLED
+    assert released.state == PayoutState.REMAINDER_RETURNED
+    assert bool(released.remainder) == bool(balance)
     assert gateways.balance == 0
 
     gateways.price = D(8)
     assert execute.run(third.id) is None
     assert [row.position for row in gateways.started] == [1, 2, 3]
+
+
+def test_row_reapproval_keeps_other_rows_inside_the_batch_ceiling(batch_run):
+    execute, payouts, gateways, batch, first, _ = batch_run
+    gateways.price = D(11)
+    held = execute.run(first.id)
+    assert held.state == PayoutState.NEEDS_REAPPROVAL
+
+    batches = Mock(spec=BatchRepository)
+    batches.get.return_value = batch
+    reapprove = ReapprovePayout(payouts, batches, gateways.clock, max_batch_usdc=D(31))
+    with pytest.raises(BatchLimitExceeded, match="31 USDC"):
+        reapprove(held.id, "operator")
+
+    assert payouts.get(held.id) == held
+    assert len(gateways.started) == 1

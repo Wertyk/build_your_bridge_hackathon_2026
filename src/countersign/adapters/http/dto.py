@@ -103,6 +103,7 @@ class Approval(WireModel):
     approver: str
     at: AwareDatetime
     source: Literal["countersign", "fystack"]
+    kind: Literal["batch", "reapproval", "custody"]
 
 
 class Quote(WireModel):

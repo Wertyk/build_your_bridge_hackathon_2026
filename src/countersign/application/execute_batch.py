@@ -1,12 +1,27 @@
 """Advance the front of a batch's persisted payout queue."""
 
+from decimal import Decimal
+
 from countersign.application.execute_payout import ExecutePayout
 from countersign.application.ports import PayoutRepository
-from countersign.domain.payout import Payout, PayoutState, stops_polling
+from countersign.domain.batch import Batch
+from countersign.domain.payout import Payout, PayoutState, approval_ceiling, stops_polling
 
 
 def latest_attempts(queue: list[Payout]) -> dict[int, Payout]:
     return {payout.position: payout for payout in queue}
+
+
+def batch_attempt_ceiling(batch: Batch, latest: dict[int, Payout]) -> Decimal:
+    return sum(
+        (
+            latest[position].approved_ceiling
+            if position in latest
+            else approval_ceiling(quote.usdc_amount)
+            for position, quote in enumerate(batch.quotes, start=1)
+        ),
+        Decimal(0),
+    )
 
 
 class ExecuteBatch:

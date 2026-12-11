@@ -114,6 +114,7 @@ def test_replay_demo_uses_recorded_payment_and_timing(tmp_path, monkeypatch):
             assert response.status_code == 200
             assert response.headers["X-Countersign-Mode"] == "replay"
             assert response.json() == read(API / "passport.json")
+            assert [approval["kind"] for approval in response.json()["approvals"]] == ["custody"]
             csv = await client.get(f"{passport_path}/csv")
             assert csv.status_code == 200
             assert csv.headers["X-Countersign-Mode"] == "replay"

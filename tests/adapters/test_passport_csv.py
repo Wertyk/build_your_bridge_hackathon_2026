@@ -98,7 +98,8 @@ def test_map_payment_passport_matches_the_existing_wire_contract():
         invoice_hash=expected.invoice_hash,
         vop=vop,
         approvals=tuple(
-            PassportApproval(item.approver, item.at, item.source) for item in expected.approvals
+            PassportApproval(item.approver, item.at, item.source, item.kind)
+            for item in expected.approvals
         ),
         treasury_to_vault_tx=expected.treasury_to_vault_tx,
         vault_to_gaian_tx=expected.vault_to_gaian_tx,
