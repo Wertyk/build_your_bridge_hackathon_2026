@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
+from itertools import zip_longest
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import Mock
@@ -344,7 +345,18 @@ def _events(response):
     assert response.headers["cache-control"] == "no-cache"
     frames = response.text.removesuffix("\n\n").split("\n\n")
     assert frames.pop() == "event: end\ndata: {}"
-    return [json.loads(frame[6:]) for frame in frames if frame.startswith("data: ")]
+    events = [json.loads(frame[6:]) for frame in frames if frame.startswith("data: ")]
+    # The route reads the saved payout before it subscribes. A step whose event is still being
+    # published can arrive twice, as the snapshot and then as the event. Keep the event.
+    return [
+        event
+        for event, following in zip_longest(events, events[1:])
+        if following is None or _checkpoint(event) != _checkpoint(following)
+    ]
+
+
+def _checkpoint(event):
+    return tuple(event[key] for key in ("step", "stellarStatus", "gaianStatus", "message"))
 
 
 @pytest.mark.parametrize(("limit", "status"), [("2.50", 422), ("2.5185186", 201)])
