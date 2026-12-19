@@ -26,7 +26,8 @@ primary_region = 'fra'
   force_https = true
   auto_stop_machines = 'stop'
   auto_start_machines = true
-  min_machines_running = 0
+  # One machine stays warm through the submission and judging (until 30 Dec 2026), so judges skip the cold start.
+  min_machines_running = 1
   processes = ['app']
 
   [[http_service.checks]]

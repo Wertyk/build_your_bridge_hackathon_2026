@@ -4,6 +4,7 @@ Verificación del beneficiario en pagos a proveedores desde USDC a cuentas banca
 
 - [Página de la demo](https://countersign-vop.fly.dev/)
 - [Demo de solo lectura](https://countersign-vop.fly.dev/app/)
+- [Video de la demo, en inglés (2:54)](https://youtu.be/HSEW3YZLIQw)
 - [README en inglés](README.md)
 
 ## El problema
