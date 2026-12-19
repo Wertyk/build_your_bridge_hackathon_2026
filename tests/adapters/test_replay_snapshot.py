@@ -34,6 +34,7 @@ from countersign.adapters.http.routes import READ_ONLY_DETAIL
 from countersign.adapters.replay import journal
 from countersign.adapters.replay.fx import recorded_fx_results
 from countersign.adapters.sqlite.payout_event_store import SqlitePayoutEventStore
+from countersign.domain.payout import PayoutState
 from countersign.entrypoints.app import create_app
 from countersign.entrypoints.settings import Settings
 
@@ -160,10 +161,16 @@ def test_snapshot_replays_the_live_quorum_payouts_and_event_history(
 
             history = {}
             live_reads = {}
+            live_store = SqlitePayoutEventStore(settings.db_path)
             for payout_id in payout_ids:
                 payout_path = f"/api/payouts/{payout_id}"
                 events = await asyncio.wait_for(_get(client, f"{payout_path}/events"), 5)
                 assert _events(events)[-1]["step"] == "remainder_returned"
+                # A live stream may add a snapshot of a step whose event is not published yet.
+                # Once the last event is stored, a new read returns the recorded history alone.
+                while live_store.history(payout_id)[-1].step != PayoutState.REMAINDER_RETURNED:
+                    await asyncio.sleep(0.005)
+                events = await _get(client, f"{payout_path}/events")
                 history[payout_id] = events.content
                 assert (await _get(client, payout_path)).json()["outcome"] == "completed"
                 for path in (
