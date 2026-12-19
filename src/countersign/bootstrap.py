@@ -73,16 +73,24 @@ from countersign.application.ports import (
     FxOracle,
     LedgerGateway,
     OffRampGateway,
+    PaymentIdentityConflict,
     PayoutConflict,
     PayoutRepository,
     VaultBusy,
 )
 from countersign.application.read_payouts import ReadPayouts
-from countersign.application.start_payout import PaymentIdentityConflict, StartPayout
+from countersign.application.start_payout import StartPayout
 from countersign.application.verify_payee import VerifyPayee
 from countersign.domain.batch import Batch
 from countersign.domain.passport import OracleRate
-from countersign.domain.payout import Payout, PayoutRail, WithdrawalRef, stops_polling
+from countersign.domain.payout import (
+    RETRYABLE_OUTCOMES,
+    Payout,
+    PayoutRail,
+    PayoutState,
+    WithdrawalRef,
+    stops_polling,
+)
 from countersign.domain.qr import ParsedQr
 from countersign.domain.vop import VopResult
 from countersign.entrypoints.settings import Settings
@@ -103,6 +111,12 @@ class CliConfigurationError(ValueError):
 
 class CliReplayModeError(CliConfigurationError):
     exit_code = 2
+
+
+class CliRefundPending(RuntimeError):
+    def __init__(self, payout: Payout) -> None:
+        super().__init__(payout.id)
+        self.payout = payout
 
 
 @dataclass(frozen=True)
@@ -182,7 +196,7 @@ def build_cli_services(settings: Settings | None = None) -> CliServices:
         if not settings.db_path.is_file():
             return None
         try:
-            return SQLitePayoutRepository(settings.db_path).find_active_by_qr(qr)
+            return SQLitePayoutRepository(settings.db_path).find_for_cli_by_qr(qr)
         except PayoutMigrationError as error:
             raise CliConfigurationError(str(error)) from None
 
@@ -242,7 +256,7 @@ def _build_stellar_rail(
 
 
 def build_payout_runner(
-    repository: PayoutRepository,
+    repository: SQLitePayoutRepository,
     custody: CustodyGateway,
     offramp: OffRampGateway,
     ledger: LedgerGateway,
@@ -254,21 +268,52 @@ def build_payout_runner(
             saved = repository.get(payout.id)
         else:
             try:
-                saved = repository.save(payout)
+                saved = repository.add_standalone(payout)
             except PaymentIdentityConflict as error:
                 saved = repository.get(error.payout_id)
 
-        if saved is None or (
+        if saved is None:
+            raise PayoutConflict(payout.id)
+        same_terms = (
             saved.fiat_amount,
             saved.fiat_currency,
             saved.approved_ceiling,
             saved.recipient,
-        ) != (payout.fiat_amount, payout.fiat_currency, payout.approved_ceiling, payout.recipient):
+        ) == (payout.fiat_amount, payout.fiat_currency, payout.approved_ceiling, payout.recipient)
+        if (
+            not same_terms
+            and saved.outcome not in RETRYABLE_OUTCOMES
+            and saved.state != PayoutState.NEEDS_REAPPROVAL
+        ):
             raise PayoutConflict(payout.id)
 
-        return ExecutePayout(repository, custody, offramp, ledger, events, clock, rail).run(
-            saved.id
-        )
+        execute = ExecutePayout(repository, custody, offramp, ledger, events, clock, rail)
+        try:
+            current = (
+                execute.run(saved.id) if saved.state != PayoutState.NEEDS_REAPPROVAL else saved
+            )
+            if (
+                current.state == PayoutState.NEEDS_REAPPROVAL
+                and current.active_vault
+                and current.batch_id is None
+            ):
+                if current.rail != rail:
+                    raise ValueError("Payout rail differs from the saved withdrawal configuration")
+                if repository.save_standalone_cancellation(current.cancel("cli", clock.now())):
+                    return execute.run(current.id)
+                # The payout may have been attached to an HTTP batch or cancelled concurrently.
+                current = repository.get(current.id)
+                assert current is not None
+                if current.outcome in RETRYABLE_OUTCOMES:
+                    return execute.run(current.id)
+            if not same_terms and current.outcome not in RETRYABLE_OUTCOMES:
+                raise PayoutConflict(payout.id)
+            return current
+        except Exception:
+            pending = repository.get(saved.id)
+            if pending and pending.active_vault and pending.outcome in RETRYABLE_OUTCOMES:
+                raise CliRefundPending(pending) from None
+            raise
 
     return run_payout
 

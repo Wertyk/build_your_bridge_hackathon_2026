@@ -8,10 +8,16 @@ from contextlib import closing
 from dataclasses import asdict, replace
 from datetime import datetime
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from countersign.application.ports import PaymentIdentityConflict, PayoutConflict, VaultBusy
+from countersign.application.ports import (
+    PaymentIdentityConflict,
+    PayoutConflict,
+    PayoutDuplicate,
+    VaultBusy,
+)
 from countersign.domain.payout import (
     GaianStatus,
     Order,
@@ -25,7 +31,9 @@ from countersign.domain.payout import (
 )
 from countersign.domain.qr import QrError, parse_qr
 from countersign.domain.vop import BankDetails
-from countersign.domain.vop.engine import payment_keys
+from countersign.domain.vop.engine import find_duplicate, payment_keys
+
+from .payment_history import ACTIVE_INTENT, seen_payment_keys, table_exists
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS payouts (
@@ -37,24 +45,16 @@ CREATE TABLE IF NOT EXISTS payouts (
     payment_identity TEXT
 )
 """
-# Keep payment intents reserved unless the failed attempt cannot have paid Gaian.
-_ACTIVE_INTENT = """NOT (
-    COALESCE(json_extract(payload, '$.outcome'), '') IN ('failed', 'expired', 'cancelled')
-    AND (
-        json_extract(payload, '$.payment') IS NULL
-        OR COALESCE(json_extract(payload, '$.stellar_status'), '') IN ('failed', 'expired')
-    )
-)"""
 _IDENTITY_INDEX = f"""
 CREATE UNIQUE INDEX IF NOT EXISTS payouts_reserved_payment_identity ON payouts(payment_identity)
-WHERE {_ACTIVE_INTENT}
+WHERE {ACTIVE_INTENT}
 """
 _INSERT = f"""
 INSERT INTO payouts (id, idempotency_key, active_vault, revision, payload, payment_identity)
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING
 ON CONFLICT(idempotency_key) DO NOTHING
-ON CONFLICT(payment_identity) WHERE {_ACTIVE_INTENT} DO NOTHING
+ON CONFLICT(payment_identity) WHERE {ACTIVE_INTENT} DO NOTHING
 """
 _UPDATE = """
 UPDATE payouts SET active_vault = ?, revision = ?, payload = ?
@@ -78,6 +78,14 @@ SELECT payout_id FROM batch_payout_requests WHERE batch_id = ? AND request_key =
 
 class PayoutMigrationError(RuntimeError):
     """The existing payout records need reconciliation before migration."""
+
+
+def _standalone(conn: sqlite3.Connection) -> str:
+    conditions = ["json_extract(payload, '$.batch_id') IS NULL"]
+    for table in ("batches", "invoices"):
+        if table_exists(conn, table):
+            conditions.append(f"NOT EXISTS (SELECT 1 FROM {table} WHERE {table}.id = payouts.id)")
+    return " AND ".join(conditions)
 
 
 def _payment_identity(qr: str) -> str | None:
@@ -205,12 +213,36 @@ class SQLitePayoutRepository:
             row = self._find_intent(conn, _payment_identity(qr))
         return _decode_snapshot(row[1], row[2]) if row is not None else None
 
+    def find_for_cli_by_qr(self, qr: str) -> Payout | None:
+        with closing(sqlite3.connect(self._path)) as conn:
+            conn.execute("BEGIN")
+            row = self._find_cli_intent(conn, _payment_identity(qr))
+        return _decode_snapshot(row[1], row[2]) if row is not None else None
+
+    @staticmethod
+    def _find_cli_intent(
+        conn: sqlite3.Connection, identity: str | None
+    ) -> tuple[str, str, int] | None:
+        if identity is None:
+            return None
+        # A failed payout can release its payment identity before releasing its vault.
+        unsettled = f"""(active_vault IS NOT NULL AND (
+            json_extract(payload, '$.outcome') IN ('failed', 'expired', 'cancelled')
+            OR (json_extract(payload, '$.state') = 'needs_reapproval' AND {_standalone(conn)})
+        ))"""
+        return conn.execute(
+            f"""SELECT id, payload, revision FROM payouts
+                WHERE payment_identity = ? AND ({unsettled} OR {ACTIVE_INTENT})
+                ORDER BY {unsettled} DESC LIMIT 1""",
+            (identity,),
+        ).fetchone()
+
     @staticmethod
     def _find_intent(conn: sqlite3.Connection, identity: str | None) -> tuple[str, str, int] | None:
         if identity is None:
             return None
         return conn.execute(
-            f"SELECT id, payload, revision FROM payouts WHERE payment_identity = ? AND {_ACTIVE_INTENT}",
+            f"SELECT id, payload, revision FROM payouts WHERE payment_identity = ? AND {ACTIVE_INTENT}",
             (identity,),
         ).fetchone()
 
@@ -294,29 +326,64 @@ class SQLitePayoutRepository:
                 raise PaymentIdentityConflict(existing[0])
         raise PayoutConflict(saved.id)
 
+    def add_standalone(self, payout: Payout) -> Payout:
+        if payout.revision or payout.batch_id is not None:
+            raise ValueError("Expected a new standalone payout")
+        qr = parse_qr(payout.qr)
+        keys = payment_keys(qr)
+        identity = keys.payment_identity if keys is not None else None
+        saved = replace(payout, revision=1)
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if existing := self._find_cli_intent(conn, identity):
+                raise PaymentIdentityConflict(existing[0])
+            duplicate, _ = find_duplicate(
+                invoice_hash=sha256(qr.raw.encode()).hexdigest(),
+                keys=keys,
+                seen_invoices=seen_payment_keys(conn),
+            )
+            if duplicate is not None:
+                raise PayoutDuplicate(duplicate)
+            self._insert(conn, saved, _encode_snapshot(saved), identity)
+        return saved
+
+    def save_standalone_cancellation(self, payout: Payout) -> Payout | None:
+        """Save the cancellation only if the held payout has not changed or joined a batch."""
+        saved = replace(payout, revision=payout.revision + 1)
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not self._update(conn, saved, _payment_identity(saved.qr), standalone=True):
+                return None
+        return saved
+
+    @staticmethod
+    def _update(
+        conn: sqlite3.Connection, saved: Payout, identity: str | None, *, standalone: bool = False
+    ) -> bool:
+        query = f"{_UPDATE} AND {_standalone(conn)}" if standalone else _UPDATE
+        cursor = conn.execute(
+            query,
+            (
+                saved.active_vault,
+                saved.revision,
+                _encode_snapshot(saved),
+                saved.id,
+                saved.idempotency_key,
+                saved.revision - 1,
+                identity,
+            ),
+        )
+        return cursor.rowcount == 1
+
     def save(self, payout: Payout) -> Payout:
         saved = replace(payout, revision=payout.revision + 1)
-        payload = _encode_snapshot(saved)
         identity = _payment_identity(saved.qr)
         try:
             with closing(sqlite3.connect(self._path)) as conn, conn:
                 if payout.revision == 0:
-                    self._insert(conn, saved, payload, identity)
-                else:
-                    cursor = conn.execute(
-                        _UPDATE,
-                        (
-                            saved.active_vault,
-                            saved.revision,
-                            payload,
-                            saved.id,
-                            saved.idempotency_key,
-                            payout.revision,
-                            identity,
-                        ),
-                    )
-                    if cursor.rowcount != 1:
-                        raise PayoutConflict(payout.id)
+                    self._insert(conn, saved, _encode_snapshot(saved), identity)
+                elif not self._update(conn, saved, identity):
+                    raise PayoutConflict(payout.id)
         except sqlite3.IntegrityError as error:
             # The INSERT handles ID/key conflicts explicitly; UPDATE leaves both columns intact.
             if error.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":

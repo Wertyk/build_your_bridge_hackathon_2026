@@ -1,8 +1,16 @@
 from dataclasses import replace
+from hashlib import sha256
 from threading import RLock
 
-from countersign.application.ports import PayoutConflict, VaultBusy
-from countersign.domain.payout import Payout
+from countersign.application.ports import (
+    PaymentIdentityConflict,
+    PayoutConflict,
+    PayoutDuplicate,
+    VaultBusy,
+)
+from countersign.domain.payout import RETRYABLE_OUTCOMES, Payout, StellarStatus
+from countersign.domain.qr import QrError, parse_qr
+from countersign.domain.vop.engine import SeenInvoice, find_duplicate, payment_keys
 
 
 class MemoryPayoutRepository:
@@ -54,6 +62,33 @@ class MemoryPayoutRepository:
                 raise
             self.requests[batch_id, key] = response_id
             return True
+
+    def add_standalone(self, payout):
+        if payout.revision or payout.batch_id is not None:
+            raise ValueError("Expected a new standalone payout")
+        qr = parse_qr(payout.qr)
+        keys = payment_keys(qr)
+        with self.lock:
+            history = []
+            for existing in self.items.values():
+                try:
+                    prior = payment_keys(parse_qr(existing.qr))
+                except QrError:
+                    continue
+                released = existing.outcome in RETRYABLE_OUTCOMES and (
+                    existing.payment is None
+                    or existing.stellar_status in {StellarStatus.FAILED, StellarStatus.EXPIRED}
+                )
+                if keys is not None and keys == prior and (not released or existing.active_vault):
+                    raise PaymentIdentityConflict(existing.id)
+                if not released and existing.batch_id is None:
+                    history.append(SeenInvoice(existing.id, "", prior))
+            duplicate, _ = find_duplicate(
+                invoice_hash=sha256(qr.raw.encode()).hexdigest(), keys=keys, seen_invoices=history
+            )
+            if duplicate is not None:
+                raise PayoutDuplicate(duplicate)
+            return self.save(payout)
 
     def save(self, payout):
         with self.lock:

@@ -19,6 +19,8 @@ from typer.testing import CliRunner
 
 from countersign import bootstrap
 from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
+from countersign.application.cancel_payout import CancelPayout
+from countersign.application.execute_payout import ExecutePayout
 from countersign.bootstrap import CliServices, build_payout_runner
 from countersign.domain.batch import Batch, InvoiceRecord
 from countersign.domain.payout import (
@@ -26,6 +28,7 @@ from countersign.domain.payout import (
     LedgerStatus,
     Order,
     OrderStatus,
+    Payout,
     PayoutRail,
     PayoutState,
     Quote,
@@ -635,6 +638,285 @@ def _assert_payout_warning(invoice, tx_hash):
         "invoiceUrl": None,
         "paymentTxHash": tx_hash,
     }
+
+
+@pytest.mark.parametrize("source", ["http", "cli"])
+@pytest.mark.parametrize("same_identity", [False, True], ids=["changed-purpose", "same-identity"])
+def test_cli_rechecks_duplicates_after_bank_lookup(
+    shared_entrypoints, monkeypatch, source, same_identity
+):
+    client, _, gateway, fystack, repository = shared_entrypoints
+    parse = gateway.parse_qr
+    competing_qr = REENCODED_QR if same_identity else _invoice_qr("Different invoice")
+    competing_payouts = []
+    provider_calls = []
+    withdrawals = []
+
+    def parse_with_competing_write(qr):
+        monkeypatch.setattr(gateway, "parse_qr", parse)
+        if source == "http":
+            assert _upload_qr(client, competing_qr)["vop"]["outcome"] == "MATCH"
+        else:
+            competing = pay(bootstrap.build_cli_services(), competing_qr)
+            assert competing.exit_code == 0, competing.output
+        competing_payouts.extend(repository.list())
+        provider_calls.extend(gateway.calls)
+        withdrawals.extend(fystack.request_keys)
+        return parse(qr)
+
+    monkeypatch.setattr(gateway, "parse_qr", parse_with_competing_write)
+    result = pay(bootstrap.build_cli_services())
+
+    assert "VoP=Match requiredApprovals=1" in result.output
+    assert competing_payouts or source == "http"
+    if same_identity and source == "cli":
+        assert result.exit_code == 0, result.output
+        assert f"resuming payout {competing_payouts[0].id}" in result.output
+    else:
+        assert result.exit_code == 1, result.output
+        expected = (
+            "VoP blocked this payout." if same_identity else "This payout requires 2 approvals."
+        )
+        assert expected in result.output
+    assert repository.list() == competing_payouts
+    assert gateway.calls == provider_calls
+    assert fystack.request_keys == withdrawals
+
+
+class FundedReplay(Replay):
+    def __init__(self):
+        super().__init__()
+        self.quote_amount = Decimal("3.0000001")
+        self.balance = Decimal(0)
+        self.returned_amounts = []
+        self.order_end = None
+        self.refund_check_fails = False
+        self.refund_confirmed = False
+        self.confirm_refund = True
+        self.lookup_count = 0
+
+    def parse_qr(self, qr):
+        self.lookup_count += 1
+        return super().parse_qr(qr)
+
+    def request_withdrawal(self, ceiling, destination, idempotency_key):
+        assert destination == RAIL.vault_address and idempotency_key
+        assert self.balance == 0
+        self.balance = ceiling
+        self.refund_confirmed = False
+        self.calls.append("withdrawal")
+        return WithdrawalRef("withdrawal-from-replay")
+
+    def usdc_balance(self, address):
+        assert address == RAIL.vault_address
+        return self.balance
+
+    def quote(self, *args):
+        return replace(super().quote(*args), usdc_amount=self.quote_amount)
+
+    def place_order(self, *args):
+        order = replace(super().place_order(*args), settlement_amount=self.quote_amount)
+        if self.order_end == PayoutState.FAILED:
+            return replace(order, status=GaianStatus.FAILED)
+        if self.order_end == PayoutState.EXPIRED:
+            return replace(order, expires_at=NOW)
+        return order
+
+    def sign_if_valid(self, encoded_xdr, expected):
+        assert (encoded_xdr, expected.amount) == ("unsigned-xdr", self.quote_amount)
+        self.calls.append("sign")
+        return SignedTransaction("signed-xdr", PAYMENT_HASH, EXPIRY)
+
+    def prepare_remainder(self, amount, address):
+        assert address == RAIL.treasury_address
+        assert amount == self.balance and amount > 0
+        return SignedTransaction("signed-remainder", "remainder-hash", EXPIRY)
+
+    def find_transaction(self, tx_hash, *, expires_at=None):
+        if tx_hash != "remainder-hash":
+            return super().find_transaction(tx_hash, expires_at=expires_at)
+        if self.refund_check_fails:
+            self.refund_check_fails = False
+            raise ConnectionError("Horizon is unavailable")
+        return LedgerStatus.CONFIRMED if self.refund_confirmed else LedgerStatus.NOT_FOUND
+
+    def submit(self, signed_xdr):
+        if signed_xdr != "signed-remainder":
+            self.balance -= self.quote_amount
+            return super().submit(signed_xdr)
+        if self.confirm_refund:
+            self.returned_amounts.append(self.balance)
+            self.balance = Decimal(0)
+            self.refund_confirmed = True
+        return "remainder-hash"
+
+    def publish(self, *_):
+        pass
+
+
+@pytest.fixture
+def funded_cli(configured_environment, monkeypatch):
+    _, db = configured_environment
+    gateway = FundedReplay()
+    monkeypatch.setattr(bootstrap, "GaianClient", lambda *_: nullcontext())
+    monkeypatch.setattr(bootstrap, "FystackClient", lambda *_: nullcontext())
+    monkeypatch.setattr(bootstrap, "GaianOffRampGateway", lambda *_, **__: gateway)
+    monkeypatch.setattr(bootstrap, "_HttpFystackCustodyGateway", lambda *_, **__: gateway)
+    monkeypatch.setattr(bootstrap, "_build_stellar_rail", lambda *_: (RAIL, gateway))
+    monkeypatch.setattr(bootstrap, "_SystemClock", lambda: gateway)
+    return gateway, SQLitePayoutRepository(db)
+
+
+def _hold_for_reapproval(gateway, repository, *, payout_id="old-cli", batch_id=None):
+    approved = Payout(
+        id=payout_id,
+        idempotency_key=f"request-{payout_id}",
+        qr=QR,
+        fiat_amount=Decimal(79000),
+        fiat_currency="VND",
+        approved_ceiling=Decimal("3.0000001"),
+        recipient=BankDetails("970407", "00123456"),
+        verified_name=SUPPLIER,
+        batch_id=batch_id,
+    )
+    repository.save(approved)
+    executor = ExecutePayout(repository, gateway, gateway, gateway, gateway, gateway, RAIL)
+    held = executor.run(approved.id)
+    assert held.state == PayoutState.NEEDS_REAPPROVAL
+    assert gateway.balance == held.approved_ceiling
+    return held, executor
+
+
+@pytest.mark.parametrize(
+    "outcome", [PayoutState.FAILED, PayoutState.EXPIRED, PayoutState.CANCELLED]
+)
+def test_cli_finishes_interrupted_refund_before_starting_a_new_attempt(funded_cli, outcome):
+    gateway, repository = funded_cli
+    gateway.refund_check_fails = True
+    if outcome == PayoutState.CANCELLED:
+        gateway.quote_amount = Decimal(4)
+        held, executor = _hold_for_reapproval(gateway, repository)
+        CancelPayout(repository, gateway)(held.id, "operator", held.reapproval_round, held.quote.id)
+        with pytest.raises(ConnectionError):
+            executor.run(held.id)
+    else:
+        gateway.order_end = outcome
+        interrupted = pay(bootstrap.build_cli_services())
+        assert interrupted.exit_code == 1, interrupted.output
+        assert "return is still pending" in interrupted.output
+    (saved,) = repository.list()
+    assert saved.state == saved.outcome == outcome
+    assert saved.active_vault == RAIL.vault_address
+    assert gateway.balance == saved.approved_ceiling
+    assert saved.remainder is not None
+    previous_lookups = gateway.lookup_count
+
+    gateway.order_end = None
+    gateway.quote_amount = Decimal("3.0000001")
+    closed = pay(bootstrap.build_cli_services(), REENCODED_QR, ceiling="4")
+    assert closed.exit_code == 1, closed.output
+    assert "result step=remainder_returned Stellar=none" in closed.output
+    assert "Run the same command to start a new attempt." in closed.output
+    assert gateway.lookup_count == previous_lookups
+    assert gateway.calls.count("withdrawal") == 1
+    assert "submit" not in gateway.calls
+    (refunded,) = repository.list()
+    assert refunded.id == saved.id and refunded.can_retry() and refunded.active_vault is None
+    assert gateway.balance == 0 and gateway.returned_amounts == [saved.approved_ceiling]
+
+    paid = pay(bootstrap.build_cli_services(), REENCODED_QR, ceiling="4")
+    assert paid.exit_code == 0 and "VoP=Match" in paid.output, paid.output
+    assert gateway.lookup_count == previous_lookups + 1
+    assert gateway.calls.count("withdrawal") == 2
+    assert gateway.calls.count("submit") == 1
+    assert len(repository.list()) == 2
+
+
+@pytest.mark.parametrize("existing_ceiling", [None, "3.0000001", "4"], ids=["fresh", "old", "new"])
+def test_cli_cancels_and_refunds_a_quote_above_the_ceiling(funded_cli, existing_ceiling):
+    gateway, repository = funded_cli
+    gateway.quote_amount = Decimal("3.25")
+    if existing_ceiling is not None:
+        _hold_for_reapproval(gateway, repository)
+
+    result = pay(bootstrap.build_cli_services(), ceiling=existing_ceiling or "3.0000001")
+
+    assert result.exit_code == 1, result.output
+    assert "3.25 USDC" in result.output and "3.0000001 USDC" in result.output
+    assert "No order was created" in result.output
+    assert "returned to the treasury" in result.output
+    assert "higher --ceiling-usdc" in result.output
+    assert "order" not in gateway.calls and "submit" not in gateway.calls
+    (refunded,) = repository.list()
+    assert refunded.state == PayoutState.REMAINDER_RETURNED and refunded.active_vault is None
+    assert refunded.outcome == PayoutState.CANCELLED and refunded.cancellation.operator == "cli"
+    assert refunded.order is None and refunded.order_request_key is None
+    assert gateway.balance == 0 and gateway.returned_amounts == [refunded.approved_ceiling]
+
+    retried = pay(bootstrap.build_cli_services(), ceiling="4")
+    assert retried.exit_code == 0 and "VoP=Match" in retried.output, retried.output
+    assert gateway.calls.count("submit") == 1
+
+
+def test_cli_reports_pending_refund_and_resumes_it(funded_cli):
+    gateway, repository = funded_cli
+    gateway.quote_amount = Decimal(4)
+    gateway.confirm_refund = False
+
+    pending = pay(bootstrap.build_cli_services())
+
+    assert pending.exit_code == 1, pending.output
+    assert "return is still pending" in pending.output
+    (saved,) = repository.list()
+    assert saved.state == PayoutState.CANCELLED and saved.active_vault == RAIL.vault_address
+    assert gateway.balance == saved.approved_ceiling
+    assert "order" not in gateway.calls
+
+    gateway.confirm_refund = True
+    refunded = pay(bootstrap.build_cli_services(), ceiling="4")
+    assert refunded.exit_code == 1 and "returned to the treasury" in refunded.output
+    assert gateway.balance == 0
+    assert repository.get(saved.id).active_vault is None
+    assert gateway.calls.count("withdrawal") == 1
+
+
+@pytest.mark.parametrize("owner", ["explicit-batch", "legacy-batch", "invoice"])
+def test_cli_leaves_linked_payouts_waiting_for_reapproval(
+    funded_cli, configured_environment, owner
+):
+    gateway, repository = funded_cli
+    _, db = configured_environment
+    gateway.quote_amount = Decimal(4)
+    explicit_batch = "batch" if owner == "explicit-batch" else None
+    held, _ = _hold_for_reapproval(
+        gateway, repository, payout_id="demo-batch", batch_id=explicit_batch
+    )
+    invoices = bootstrap.SQLiteInvoiceRepository(db)
+    batches = bootstrap.SQLiteBatchRepository(db)
+    if owner == "legacy-batch":
+        assert batches.add(Batch(held.id, ("invoice",), 1, (held.quote,), Decimal(4)))
+    elif owner == "invoice":
+        parsed, vop = bootstrap.build_cli_services().verify_payee(QR, SUPPLIER)
+        assert invoices.add(
+            InvoiceRecord(
+                held.id,
+                sha256(QR.encode()).hexdigest(),
+                "INV",
+                SUPPLIER,
+                QR,
+                parsed.amount,
+                parsed.currency_alpha,
+                NOW,
+                vop,
+            )
+        )
+
+    result = pay(bootstrap.build_cli_services())
+
+    assert result.exit_code == 1 and "step=needs_reapproval" in result.output, result.output
+    assert repository.list() == [held]
+    assert gateway.balance == held.approved_ceiling
+    assert not gateway.returned_amounts and "order" not in gateway.calls
 
 
 @pytest.mark.parametrize("retry_via", ["cli", "http"])

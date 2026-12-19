@@ -1,5 +1,6 @@
 """Verification and payout commands for a configured Countersign runtime."""
 
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Annotated
@@ -7,9 +8,21 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import typer
 
-from countersign.application.ports import PayoutConflict, VaultBusy
-from countersign.bootstrap import CliConfigurationError, CliServices, build_cli_services
-from countersign.domain.payout import GaianStatus, Payout, PayoutEvent, PayoutState, StellarStatus
+from countersign.application.ports import PayoutConflict, PayoutDuplicate, VaultBusy
+from countersign.bootstrap import (
+    CliConfigurationError,
+    CliRefundPending,
+    CliServices,
+    build_cli_services,
+)
+from countersign.domain.payout import (
+    RETRYABLE_OUTCOMES,
+    GaianStatus,
+    Payout,
+    PayoutEvent,
+    PayoutState,
+    StellarStatus,
+)
 from countersign.domain.payout import amount as normalize_amount
 from countersign.domain.qr import ParsedQr
 from countersign.domain.vop import VopOutcome, VopResult
@@ -27,7 +40,6 @@ _PLAN = (
     PayoutState.GAIAN_VERIFIED,
     PayoutState.REMAINDER_RETURNED,
 )
-_UNSUCCESSFUL = {PayoutState.NEEDS_REAPPROVAL, PayoutState.FAILED, PayoutState.EXPIRED}
 _EVENT_HASH_NAMES = {
     PayoutState.VAULT_FUNDED: "fundingTxHash",
     PayoutState.REMAINDER_RETURNED: "remainderTxHash",
@@ -99,6 +111,37 @@ def _print_result(payout: Payout) -> None:
     )
     fields.extend(f"{name}={value}" for name, value in references if value is not None)
     typer.echo(" ".join(fields))
+
+
+def _report_refund(payout: Payout, *, resumed: bool) -> None:
+    quote = payout.quote
+    over_ceiling = (
+        quote is not None
+        and quote.usdc_amount > payout.approved_ceiling
+        and payout.cancellation is not None
+        and payout.cancellation.operator == "cli"
+    )
+    if quote is not None and over_ceiling:
+        typer.echo(
+            f"The quote was {quote.usdc_amount.normalize():f} USDC, above the "
+            f"{payout.approved_ceiling.normalize():f} USDC ceiling. No order was created."
+        )
+    if payout.active_vault:
+        typer.echo("The vault return is still pending. Reuse the same QR to finish it.", err=True)
+    elif over_ceiling:
+        typer.echo(
+            "The earlier attempt is closed. The USDC was returned to the treasury. "
+            "Run again with a higher --ceiling-usdc."
+        )
+    elif resumed and payout.refunded_failure:
+        if payout.can_retry() or (payout.holder_changed and payout.payment is None):
+            typer.echo(
+                "The earlier attempt is closed. Run the same command to start a new attempt."
+            )
+        else:
+            typer.echo(
+                "The vault is free. Reconcile the earlier payment with Gaian before retrying."
+            )
 
 
 @app.command()
@@ -182,16 +225,24 @@ def pay(
 
     try:
         payout = _select_payout(services, payload, supplier_name, ceiling)
-        if payout.approved_ceiling != ceiling:
-            raise PayoutConflict(payout.id)
         if payout.revision:
             typer.echo(f"resuming payout {payout.id}")
-        outcome = services.run_payout(payout, _ConsoleEvents())
+        outcome = services.run_payout(replace(payout, approved_ceiling=ceiling), _ConsoleEvents())
     except typer.Exit:
         raise
     except CliConfigurationError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(error.exit_code) from None
+    except PayoutDuplicate as error:
+        if error.outcome == VopOutcome.DUPLICATE_INVOICE:
+            typer.echo("VoP blocked this payout.", err=True)
+        else:
+            typer.echo("This payout requires 2 approvals.", err=True)
+        raise typer.Exit(1) from None
+    except CliRefundPending as error:
+        _print_result(error.payout)
+        _report_refund(error.payout, resumed=False)
+        raise typer.Exit(1) from None
     except PayoutConflict:
         typer.echo("Payout terms conflict with the saved payout for this QR.", err=True)
         raise typer.Exit(1) from None
@@ -205,7 +256,10 @@ def pay(
     if outcome.id != payout.id:
         typer.echo(f"resuming payout {outcome.id}")
     _print_result(outcome)
-    if outcome.state in _UNSUCCESSFUL or outcome.outcome in _UNSUCCESSFUL:
+    if outcome.outcome in RETRYABLE_OUTCOMES:
+        _report_refund(outcome, resumed=bool(payout.revision or outcome.id != payout.id))
+        raise typer.Exit(1)
+    if outcome.state == PayoutState.NEEDS_REAPPROVAL:
         raise typer.Exit(1)
 
 

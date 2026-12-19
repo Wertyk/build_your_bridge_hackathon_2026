@@ -117,12 +117,13 @@ class VopResult:
     bank_name_supplier_account_on_file: bool | None = None
 
 
-def _find_duplicate(
+def find_duplicate(
     *,
     invoice_hash: str,
     keys: PaymentKeys | None,
     seen_invoices: Sequence[SeenInvoice],
 ) -> tuple[VopOutcome | None, DuplicateWarning | None]:
+    """Find a duplicate in payment history, giving exact matches precedence."""
     possible_duplicate = None
     for previous in seen_invoices:
         if invoice_hash == previous.invoice_hash:
@@ -150,7 +151,7 @@ def check_invoice_duplicates(
     seen_invoices: Sequence[SeenInvoice],
 ) -> VopResult:
     """Recheck a VoP decision against the invoices visible at write time."""
-    duplicate, warning = _find_duplicate(
+    duplicate, warning = find_duplicate(
         invoice_hash=invoice_hash, keys=keys, seen_invoices=seen_invoices
     )
     if duplicate == VopOutcome.DUPLICATE_INVOICE:
@@ -239,7 +240,7 @@ def verify_payee(
     if invoice_hash in seen_invoice_hashes:
         duplicate, warning = VopOutcome.DUPLICATE_INVOICE, None
     else:
-        duplicate, warning = _find_duplicate(
+        duplicate, warning = find_duplicate(
             invoice_hash=invoice_hash, keys=keys, seen_invoices=seen_invoices
         )
     if duplicate == VopOutcome.DUPLICATE_INVOICE:

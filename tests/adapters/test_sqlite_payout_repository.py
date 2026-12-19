@@ -10,7 +10,12 @@ from threading import Barrier
 import pytest
 
 from countersign.adapters.sqlite.payout_repository import SQLitePayoutRepository
-from countersign.application.ports import PaymentIdentityConflict, PayoutConflict, VaultBusy
+from countersign.application.ports import (
+    PaymentIdentityConflict,
+    PayoutConflict,
+    PayoutDuplicate,
+    VaultBusy,
+)
 from countersign.domain.payout import (
     GaianStatus,
     Order,
@@ -23,7 +28,7 @@ from countersign.domain.payout import (
     WithdrawalRef,
 )
 from countersign.domain.qr import generate_vietqr
-from countersign.domain.vop import BankDetails
+from countersign.domain.vop import BankDetails, VopOutcome
 
 D = Decimal
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
@@ -156,13 +161,13 @@ def test_sqlite_claims_one_vault_owner_across_connections(tmp_path):
     assert sum(record.active_vault == RAIL.vault_address for record in repo.list()) == 1
 
 
-def payment_qr(*, reencoded=False):
+def payment_qr(*, reencoded=False, purpose="INVOICE 42"):
     return generate_vietqr(
         bank_bin=RECIPIENT.bank_bin,
         account_number=RECIPIENT.account_number,
         amount=D("150.1234567"),
         merchant_name="Synthetic Shop" if reencoded else None,
-        purpose="invoice  42" if reencoded else "INVOICE 42",
+        purpose="invoice  42" if reencoded else purpose,
     )
 
 
@@ -187,6 +192,44 @@ def test_sqlite_claims_one_payment_intent_across_connections(tmp_path):
 
     (saved,) = SQLitePayoutRepository(path).list()
     assert set(claims) == {(saved.id, True), (saved.id, False)}
+
+
+def test_standalone_duplicate_check_and_insert_are_atomic(repository):
+    barrier = Barrier(2)
+
+    def claim(candidate):
+        barrier.wait(timeout=5)
+        try:
+            return repository.add_standalone(candidate)
+        except PayoutDuplicate as error:
+            return error.outcome
+
+    candidates = (
+        replace(payout(), qr=payment_qr()),
+        replace(payout("other", "other-key"), qr=payment_qr(purpose="INVOICE 43")),
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(claim, candidates))
+
+    (saved,) = repository.list()
+    assert set(claims) == {saved, VopOutcome.POSSIBLE_DUPLICATE}
+
+
+def test_sqlite_prioritizes_an_unsettled_vault_over_an_active_intent(tmp_path):
+    repo = SQLitePayoutRepository(tmp_path / "payouts.sqlite")
+    failed = repo.save(replace(payout(), qr=payment_qr(), rail=RAIL).transition(PayoutState.FAILED))
+    repeated = replace(payout("other", "other-key"), qr=payment_qr(reencoded=True))
+    # An attempt saved by the old CLI had an active intent but could not claim the vault.
+    active = repo.save(repeated)
+
+    assert repo.find_active_by_qr(repeated.qr) == active
+    assert repo.find_for_cli_by_qr(repeated.qr) == failed
+    with pytest.raises(PaymentIdentityConflict) as conflict:
+        repo.add_standalone(replace(repeated, id="third", idempotency_key="third-key"))
+    assert conflict.value.payout_id == failed.id
+
+    repo.save(failed.transition(PayoutState.REMAINDER_RETURNED))
+    assert repo.find_for_cli_by_qr(repeated.qr) == active
 
 
 @pytest.mark.parametrize(

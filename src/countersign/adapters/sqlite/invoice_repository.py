@@ -7,13 +7,12 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from countersign.application.read_payouts import PAYOUT_HISTORY_PREFIX
 from countersign.domain.batch import InvoiceRecord
-from countersign.domain.qr import QrError, parse_qr
+from countersign.domain.qr import parse_qr
 from countersign.domain.vop import VopOutcome
 from countersign.domain.vop.engine import SeenInvoice, check_invoice_duplicates, payment_keys
 
-from .payout_repository import _ACTIVE_INTENT
+from .payment_history import seen_payment_keys
 
 _INVOICE = TypeAdapter(InvoiceRecord)
 
@@ -52,44 +51,11 @@ class SQLiteInvoiceRepository:
             ).fetchall()
         return {row[0] for row in rows}
 
-    @staticmethod
-    def _seen_keys(conn: sqlite3.Connection) -> tuple[SeenInvoice, ...]:
-        rows = conn.execute(
-            """SELECT id, verified_hash, json_extract(CAST(payload AS TEXT), '$.qr') FROM invoices
-               WHERE verified_hash IS NOT NULL ORDER BY rowid"""
-        )
-        history = [
-            SeenInvoice(invoice_id, invoice_hash, payment_keys(parse_qr(qr)))
-            for invoice_id, invoice_hash, qr in rows
-        ]
-        payout_table = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'payouts'"
-        ).fetchone()
-        if payout_table is None:
-            return tuple(history)
-
-        # A single-invoice payout may use the invoice ID with no explicit batch_id.
-        payouts = conn.execute(
-            f"""SELECT id, json_extract(CAST(payload AS TEXT), '$.qr') FROM payouts
-               WHERE json_extract(CAST(payload AS TEXT), '$.batch_id') IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM invoices WHERE invoices.id = payouts.id)
-                 AND {_ACTIVE_INTENT}
-               ORDER BY rowid"""
-        )
-        for payout_id, qr in payouts:
-            try:
-                keys = payment_keys(parse_qr(qr))
-            except QrError:
-                # The payout repository also accepts snapshots without a parseable QR.
-                keys = None
-            history.append(SeenInvoice(f"{PAYOUT_HISTORY_PREFIX}{payout_id}", "", keys))
-        return tuple(history)
-
     def seen_keys(self) -> tuple[SeenInvoice, ...]:
         with closing(sqlite3.connect(self._path)) as conn:
             # Keep invoice and payout history on the same read snapshot.
             conn.execute("BEGIN")
-            return self._seen_keys(conn)
+            return seen_payment_keys(conn)
 
     @staticmethod
     def _insert(conn: sqlite3.Connection, invoice: InvoiceRecord) -> bool:
@@ -117,7 +83,7 @@ class SQLiteInvoiceRepository:
                     invoice.vop,
                     invoice_hash=invoice.invoice_hash,
                     keys=payment_keys(parse_qr(invoice.qr)),
-                    seen_invoices=self._seen_keys(conn),
+                    seen_invoices=seen_payment_keys(conn),
                 )
                 invoice = replace(invoice, vop=vop)
             if not self._insert(conn, invoice):

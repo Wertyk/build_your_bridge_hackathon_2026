@@ -21,7 +21,7 @@ from countersign.domain.payout import (
     Withdrawal,
     WithdrawalRef,
 )
-from countersign.domain.vop import BankDetails, Supplier
+from countersign.domain.vop import BankDetails, Supplier, VopOutcome
 from countersign.domain.vop.engine import SeenInvoice
 from countersign.domain.xdr_guard import ExpectedPayment, GuardResult
 
@@ -137,6 +137,14 @@ class VaultBusy(RuntimeError):
     """A different payout currently owns the vault."""
 
 
+class PayoutDuplicate(RuntimeError):
+    """A standalone payout cannot proceed under the current payment history."""
+
+    def __init__(self, outcome: VopOutcome) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
+
+
 class PayoutRepository(Protocol):
     def get(self, payout_id: str) -> Payout | None: ...
 
@@ -144,6 +152,10 @@ class PayoutRepository(Protocol):
 
     def save(self, payout: Payout) -> Payout:
         """Atomically compare revision, enforce key and active vault uniqueness, and save."""
+        ...
+
+    def add_standalone(self, payout: Payout) -> Payout:
+        """Check current payment history and reserve a new standalone payout atomically."""
         ...
 
     def list(self) -> list[Payout]: ...
