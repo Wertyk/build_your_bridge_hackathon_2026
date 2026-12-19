@@ -158,7 +158,7 @@ The Python domain holds verification and payment rules. Application use cases ca
 
 ## Limitations
 
-Live mode targets Stellar testnet and sponsor sandboxes. The payout vault signs with a dedicated Stellar key. Human custody approval and provider processing are asynchronous. When a fresh quote exceeds the approved ceiling, a batch payout pauses for reapproval. A payout started from the command line is cancelled, and the vault returns the USDC to the treasury. The replay shows recorded decisions without a quote countdown. Images and scanned PDFs without a text layer have no PDF text annotations.
+Live mode targets Stellar testnet and sponsor sandboxes. The payout vault signs with a dedicated Stellar key. Human custody approval and provider processing are asynchronous. When a fresh quote exceeds the approved ceiling, a batch payout pauses for reapproval. A payout started from the command line is cancelled, and the vault returns the USDC to the treasury. If the outcome of a Fystack withdrawal or a Stellar submission stays unknown, the vault stays reserved until it is reconciled, so that nothing is paid twice. The replay shows recorded decisions without a quote countdown. Images and scanned PDFs without a text layer have no PDF text annotations.
 
 ## AI-assisted development
 
