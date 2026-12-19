@@ -26,7 +26,7 @@ from countersign.application.ports import (
     PayoutRepository,
     SupplierRegistry,
 )
-from countersign.application.read_payouts import ReadPayouts
+from countersign.application.read_payouts import PAYOUT_HISTORY_PREFIX, ReadPayouts
 from countersign.application.reapprove_payout import ReapprovePayout
 from countersign.application.start_payout import StartPayout
 from countersign.domain.batch import (
@@ -181,13 +181,18 @@ def list_suppliers(services: Services) -> list[dto.SupplierName]:
 
 def _invoice_dto(
     invoice: InvoiceRecord,
-    injected_text: Sequence[dto.InjectedText] = (),
+    services: ApiServices,
     link: tuple[str | None, Payout | None] = (None, None),
 ) -> dto.Invoice:
     batch_id, payout = link
     annotations = [dto.InjectedText(page=span.page, text=span.text) for span in invoice.annotations]
-    annotations.extend(injected_text)
+    annotations.extend(services.invoice_annotations.get(invoice.id, ()))
     unique_annotations = {(span.page, span.text): span for span in annotations}
+    payment_hash = None
+    warning = invoice.vop.duplicate_warning
+    if warning is not None and warning.invoice_id.startswith(PAYOUT_HISTORY_PREFIX):
+        payout_id = warning.invoice_id.removeprefix(PAYOUT_HISTORY_PREFIX)
+        payment_hash = services.read_payouts.confirmed_payment_tx_hash(payout_id)
     return mapping.map_invoice(
         invoice_id=invoice.id,
         invoice_hash=invoice.invoice_hash,
@@ -200,6 +205,7 @@ def _invoice_dto(
         injected_text=list(unique_annotations.values()),
         batch_id=batch_id,
         transfer=payout,
+        earlier_payment_tx_hash=payment_hash,
     )
 
 
@@ -207,11 +213,7 @@ def _invoice_dto(
 def list_invoices(services: Services) -> list[dto.Invoice]:
     links = services.read_payouts.invoice_links()
     return [
-        _invoice_dto(
-            invoice,
-            services.invoice_annotations.get(invoice.id, ()),
-            links.get(invoice.id, (None, None)),
-        )
+        _invoice_dto(invoice, services, links.get(invoice.id, (None, None)))
         for invoice in services.invoices.list()
     ]
 
@@ -226,7 +228,7 @@ def get_invoice(id: str, services: Services) -> dto.Invoice:
     if invoice is None:
         raise HTTPException(404, "Invoice not found")
     link = services.read_payouts.invoice_links().get(id, (None, None))
-    return _invoice_dto(invoice, services.invoice_annotations.get(id, ()), link)
+    return _invoice_dto(invoice, services, link)
 
 
 async def _read_upload(request: Request) -> tuple[bytes, str, ExtractedFields | None]:
@@ -339,7 +341,7 @@ def _store_invoice(
         vop=vop,
         annotations=ingested.annotations,
     )
-    return _invoice_dto(services.invoices.add_checked(invoice))
+    return _invoice_dto(services.invoices.add_checked(invoice), services)
 
 
 @router.post(

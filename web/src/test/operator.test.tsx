@@ -214,17 +214,33 @@ it('uploads an invoice from an empty inbox, reports API detail and selects the r
   })
 })
 
-it('shows a possible duplicate and the same earlier invoice in the verdict and approval', async () => {
+const earlierPaymentHash = 'b'.repeat(64)
+const earlierPayoutReason = 'Same bank account and amount as an earlier payout made from the command line.'
+
+it.each([
+  ['earlier invoice', {
+    reason: 'Same bank account and amount as an earlier invoice.',
+    invoiceUrl: '/api/invoices/match',
+    paymentTxHash: null,
+  }],
+  ['earlier payout with a payment', {
+    reason: earlierPayoutReason,
+    invoiceUrl: null,
+    paymentTxHash: earlierPaymentHash,
+  }],
+  ['earlier payout without a payment', {
+    reason: earlierPayoutReason,
+    invoiceUrl: null,
+    paymentTxHash: null,
+  }],
+] as const)('shows a warning about an %s in the verdict and approval', async (_, duplicateWarning) => {
   const user = userEvent.setup()
   const invoice = await fixturesApi.getInvoice('new_payee')
   const batch = await fixturesApi.getBatch('batch-match')
   const duplicate = {
     ...invoice,
     vop: { ...invoice.vop, outcome: 'POSSIBLE_DUPLICATE' as const },
-    duplicateWarning: {
-      reason: 'The supplier and invoice number match an earlier invoice.',
-      invoiceUrl: '/api/invoices/match',
-    },
+    duplicateWarning,
   }
   sessionStorage.setItem(tokenKey, 'test-operator')
   renderAt(`/app/?invoice=${invoice.id}`, {
@@ -234,14 +250,29 @@ it('shows a possible duplicate and the same earlier invoice in the verdict and a
     createBatch: async () => ({ ...batch, invoiceIds: [invoice.id], requiredApprovals: 2 }),
   })
 
-  const warningLink = await screen.findByRole('link', { name: 'Earlier invoice' })
-  expect(warningLink).toHaveAttribute('href', '/app/invoices/match')
-  expect(screen.getByText(duplicate.duplicateWarning.reason)).toBeVisible()
+  function checkWarning(container: ReturnType<typeof within>) {
+    const warning = container.getByText(duplicateWarning.reason).closest('p')!
+    expect(warning).toBeVisible()
+    const links = within(warning)
+    if (duplicateWarning.invoiceUrl) {
+      expect(links.getByRole('link', { name: 'Earlier invoice' })).toHaveAttribute('href', '/app/invoices/match')
+    } else if (duplicateWarning.paymentTxHash) {
+      const payment = within(links.getByRole('group', { name: 'Earlier payment' }))
+      expect(payment.getByRole('link', { name: earlierPaymentHash })).toHaveAttribute(
+        'href', `https://stellar.expert/explorer/testnet/tx/${earlierPaymentHash}`,
+      )
+    } else {
+      expect(links.queryByRole('link')).toBeNull()
+    }
+  }
+
+  const verdict = await screen.findByRole('region', { name: `Verification of ${invoice.invoiceNumber}` })
+  checkWarning(within(verdict))
   await user.click(await screen.findByRole('checkbox', { name: `Include ${invoice.invoiceNumber} in batch` }))
   await user.click(screen.getByRole('button', { name: 'Approve batch' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Approve batch' }))
-  expect(await dialog.findByRole('link', { name: 'Earlier invoice' })).toHaveAttribute('href', '/app/invoices/match')
-  expect(dialog.getByText(duplicate.duplicateWarning.reason)).toBeVisible()
+  await dialog.findByText(duplicateWarning.reason)
+  checkWarning(dialog)
 })
 
 it('keeps a pending upload after a rejected token and resumes it with the verified operator', async () => {

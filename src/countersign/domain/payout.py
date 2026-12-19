@@ -408,7 +408,7 @@ class Payout:
         if self.bank_holder_changed(quote):
             raise InvalidTransition(
                 "Bank account holder changed since the check. "
-                "Cancel the payout and upload the invoice again."
+                "Cancel the payout and confirm the account with the supplier."
             )
         voters = {vote.operator for vote in self.reapprovals if vote.round == self.reapproval_round}
         if operator in voters:

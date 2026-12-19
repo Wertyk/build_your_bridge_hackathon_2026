@@ -69,7 +69,8 @@ class QrDetails(WireModel):
 
 class DuplicateWarning(WireModel):
     reason: str
-    invoice_url: str
+    invoice_url: str | None
+    payment_tx_hash: str | None
 
 
 class VopResult(WireModel):

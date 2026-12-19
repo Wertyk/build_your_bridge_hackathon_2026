@@ -165,7 +165,7 @@ class StartPayout:
         if payout.holder_changed:
             return (
                 f"{label}: the bank names a different account holder than at the check. "
-                "Upload the invoice again to check it."
+                "Confirm the account with the supplier through a channel you already trust."
             )
         detail = (
             "was sent to Gaian on Stellar and then failed at Gaian."

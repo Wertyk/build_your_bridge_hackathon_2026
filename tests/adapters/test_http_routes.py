@@ -964,7 +964,8 @@ def test_possible_duplicate_links_to_original_and_requires_distinct_approvals(sc
             assert vop["blocked"] is False
             assert vop["requiredApprovals"] == 2
             warning = invoice["duplicateWarning"]
-            assert warning["reason"] == "Same bank account and amount as an earlier invoice"
+            assert warning["reason"] == "Same bank account and amount as an earlier invoice."
+            assert warning["paymentTxHash"] is None
             assert (await client.get(warning["invoiceUrl"])).json() == original
             assert (await client.get(f"/api/invoices/{invoice['id']}")).json() == invoice
 
@@ -1531,11 +1532,15 @@ def test_retry_names_the_invoice_blocked_by_a_changed_holder(scenario, monkeypat
             assert "TRAN THI B" in events[-2]["message"]
             summary = (await client.get(f"/api/payouts/{payout_id}")).json()
             assert summary["decision"] is None
+            uploaded_again = await _upload(client)
+            assert uploaded_again.status_code == 201, uploaded_again.text
+            repeated_vop = uploaded_again.json()["vop"]
+            assert (repeated_vop["outcome"], repeated_vop["blocked"]) == ("DUPLICATE_INVOICE", True)
             retry = await _request_payout(client, payout_id, {"X-Idempotency-Key": "retry-holder"})
             assert retry.status_code == 409, retry.text
             assert retry.json()["detail"] == (
                 "INV-001: the bank names a different account holder than at the check. "
-                "Upload the invoice again to check it."
+                "Confirm the account with the supplier through a channel you already trust."
             )
             assert services.payouts.get(payout_id) == blocked
             gateway.place_order.assert_not_called()

@@ -161,7 +161,7 @@ def test_changed_holder_in_match_batch_cannot_be_reapproved_or_retried(batch_run
         start(batch.id, "retry")
     assert str(error.value) == (
         "third-invoice: the bank names a different account holder than at the check. "
-        "Upload the invoice again to check it."
+        "Confirm the account with the supplier through a channel you already trust."
     )
     assert payouts.get(blocked.id) == blocked
     assert len(payouts.list_for_batch(batch.id)) == 3
@@ -183,8 +183,12 @@ def test_legacy_holder_change_hold_cannot_be_reapproved(batch_run):
     batches.get.return_value = batch
     reapprove = ReapprovePayout(payouts, batches, gateways.clock)
 
-    with pytest.raises(InvalidTransition, match="Bank account holder changed since the check"):
+    with pytest.raises(InvalidTransition) as error:
         reapprove(held.id, "operator", held.reapproval_round, quote.id)
+    assert str(error.value) == (
+        "Bank account holder changed since the check. "
+        "Cancel the payout and confirm the account with the supplier."
+    )
     assert payouts.get(held.id) == held
 
 

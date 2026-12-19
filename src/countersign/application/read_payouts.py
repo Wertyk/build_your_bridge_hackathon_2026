@@ -14,7 +14,11 @@ from countersign.domain.payout import (
     Payout,
     PayoutState,
     Quote,
+    StellarStatus,
 )
+
+# Duplicate history uses this prefix for payments without an invoice record.
+PAYOUT_HISTORY_PREFIX = "payout:"
 
 
 @dataclass(frozen=True)
@@ -137,6 +141,13 @@ class ReadPayouts:
     def get(self, payout_id: str) -> PayoutContext | None:
         payout = self._payouts.get(payout_id)
         return self._context(payout) if payout is not None else None
+
+    def confirmed_payment_tx_hash(self, payout_id: str) -> str | None:
+        """Return the hash only when Stellar confirmed the payment; a signed one may never land."""
+        payout = self._payouts.get(payout_id)
+        if payout is None or payout.payment is None:
+            return None
+        return payout.payment.tx_hash if payout.stellar_status == StellarStatus.CONFIRMED else None
 
     def get_paid(self, payout_id: str) -> PayoutContext | None:
         payout = self._payouts.get(payout_id)

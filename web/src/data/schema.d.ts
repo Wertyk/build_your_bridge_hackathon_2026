@@ -421,7 +421,9 @@ export interface components {
         /** DuplicateWarning */
         DuplicateWarning: {
             /** Invoiceurl */
-            invoiceUrl: string;
+            invoiceUrl: string | null;
+            /** Paymenttxhash */
+            paymentTxHash: string | null;
             /** Reason */
             reason: string;
         };

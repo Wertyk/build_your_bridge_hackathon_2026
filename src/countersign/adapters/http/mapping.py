@@ -5,7 +5,11 @@ from datetime import datetime
 from decimal import Decimal
 from urllib.parse import quote, urljoin
 
-from countersign.application.read_payouts import PayoutContext, ReturnedRemainder
+from countersign.application.read_payouts import (
+    PAYOUT_HISTORY_PREFIX,
+    PayoutContext,
+    ReturnedRemainder,
+)
 from countersign.domain import payout, xdr_guard
 from countersign.domain import vop as domain_vop
 from countersign.domain.passport import PassportApproval, PaymentPassport
@@ -87,8 +91,23 @@ def map_invoice(
     injected_text: Sequence[dto.InjectedText] = (),
     batch_id: str | None = None,
     transfer: payout.Payout | None = None,
+    earlier_payment_tx_hash: str | None = None,
 ) -> dto.Invoice:
     warning = vop.duplicate_warning
+    duplicate_warning = None
+    if warning is not None:
+        if warning.invoice_id.startswith(PAYOUT_HISTORY_PREFIX):
+            duplicate_warning = dto.DuplicateWarning(
+                reason="Same bank account and amount as an earlier payout made from the command line.",
+                invoice_url=None,
+                payment_tx_hash=earlier_payment_tx_hash,
+            )
+        else:
+            duplicate_warning = dto.DuplicateWarning(
+                reason=warning.reason,
+                invoice_url=f"/api/invoices/{warning.invoice_id}",
+                payment_tx_hash=None,
+            )
     return dto.Invoice(
         id=invoice_id,
         invoice_hash=invoice_hash,
@@ -103,11 +122,7 @@ def map_invoice(
         qr=_map_qr_details(vop.bank_details),
         vop=map_vop(vop),
         injected_text=list(injected_text),
-        duplicate_warning=dto.DuplicateWarning(
-            reason=warning.reason, invoice_url=f"/api/invoices/{warning.invoice_id}"
-        )
-        if warning is not None
-        else None,
+        duplicate_warning=duplicate_warning,
     )
 
 

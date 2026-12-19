@@ -331,8 +331,26 @@
         "additionalProperties": false,
         "properties": {
           "invoiceUrl": {
-            "title": "Invoiceurl",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoiceurl"
+          },
+          "paymentTxHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paymenttxhash"
           },
           "reason": {
             "title": "Reason",
@@ -341,7 +359,8 @@
         },
         "required": [
           "reason",
-          "invoiceUrl"
+          "invoiceUrl",
+          "paymentTxHash"
         ],
         "title": "DuplicateWarning",
         "type": "object"

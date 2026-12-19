@@ -89,7 +89,7 @@ function sentenceFor(invoice: Invoice): string {
     : 'The bank returned no account holder for this QR.'
   switch (outcome) {
     case 'DUPLICATE_INVOICE':
-      return 'This invoice was already received. Paying it again would pay twice.'
+      return 'Countersign has seen this payment before. Paying it again could pay twice.'
     case 'MATCH':
       return bankName ? `The bank confirms this account belongs to ${bankName}.` : holder
     case 'NEW_PAYEE':
@@ -140,7 +140,7 @@ export function toVerdictView(invoice: Invoice, fileName?: string, paidAt?: stri
     blockedGuidance: !vop.blocked
       ? null
       : vop.outcome === 'DUPLICATE_INVOICE'
-        ? 'Check the earlier invoice in Batches or Passports. Countersign will not pay this QR again.'
+        ? 'Find the earlier invoice or payout and check whether it was paid. Countersign will not pay this QR.'
         : `Contact ${invoice.supplierName.trim() || 'the supplier'} through a channel you already trust. Countersign will not pay this QR.`,
     outcome: vop.outcome,
     blocked: vop.blocked,

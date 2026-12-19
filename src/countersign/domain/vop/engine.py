@@ -98,7 +98,7 @@ class NameDiff:
 @dataclass(frozen=True, slots=True)
 class DuplicateWarning:
     invoice_id: str
-    reason: str = "Same bank account and amount as an earlier invoice"
+    reason: str = "Same bank account and amount as an earlier invoice."
 
 
 @dataclass(frozen=True, slots=True)

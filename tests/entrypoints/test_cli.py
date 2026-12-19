@@ -1,6 +1,7 @@
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -314,23 +315,6 @@ def test_pending_payout_resumes_without_second_withdrawal(wired_cli):
     assert len(repository.list()) == 1
 
 
-def test_cli_can_retry_same_qr_after_failed_payout(wired_cli):
-    gateway, services, repository = wired_cli
-    gateway.withdrawal_state = WithdrawalStatus.FAILED
-    assert pay(services).exit_code == 1
-    (failed,) = repository.list()
-    assert failed.outcome == PayoutState.FAILED
-
-    gateway.withdrawal_state = WithdrawalStatus.SUCCESS
-    retried = pay(services)
-
-    assert retried.exit_code == 0, retried.output
-    (completed,) = [p for p in repository.list() if p.id != failed.id]
-    assert completed.outcome == PayoutState.COMPLETED
-    assert completed.idempotency_key != failed.idempotency_key
-    assert gateway.calls.count("withdrawal") == 2
-
-
 def test_changed_ceiling_cannot_restart_a_pending_payout(wired_cli):
     replay, services, repository = wired_cli
     replay.withdrawal_state = WithdrawalStatus.PENDING_APPROVAL
@@ -603,10 +587,33 @@ def test_standalone_cli_payout_is_seen_by_http_intake_and_cli_verify(
     assert saved.batch_id is None and saved.outcome == PayoutState.COMPLETED
     assert services.invoices.list() == []
 
-    qr = generate_vietqr(
+    qr = _invoice_qr(purpose)
+    verified = CliRunner().invoke(app, ["verify", qr, "--supplier-name", SUPPLIER])
+    invoice = _upload_qr(client, qr)
+
+    vop = invoice["vop"]
+    assert (vop["outcome"], vop["requiredApprovals"], vop["blocked"]) == (
+        outcome,
+        approvals,
+        approvals == 0,
+    )
+    assert f"VoP={cli_outcome} requiredApprovals={approvals}" in verified.output
+    assert verified.exit_code == int(approvals == 0), verified.output
+    if purpose is not None:
+        _assert_payout_warning(invoice, PAYMENT_HASH)
+    else:
+        assert "VoP blocked this payout." in verified.output
+        assert invoice["duplicateWarning"] is None
+    assert fystack.request_keys == [fystack_withdrawal_key(saved.idempotency_key)]
+
+
+def _invoice_qr(purpose):
+    return generate_vietqr(
         bank_bin="970407", account_number="00123456", amount=Decimal(79000), purpose=purpose
     )
-    verified = CliRunner().invoke(app, ["verify", qr, "--supplier-name", SUPPLIER])
+
+
+def _upload_qr(client, qr=QR):
     symbol = cv2.QRCodeEncoder_create().encode(qr)
     pixels = cv2.resize(symbol, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
     success, png = cv2.imencode(".png", pixels)
@@ -617,23 +624,126 @@ def test_standalone_cli_payout_is_seen_by_http_intake_and_cli_verify(
         data={"supplierName": SUPPLIER},
         headers={"Authorization": "Bearer demo-alice"},
     )
-
     assert uploaded.status_code == 201, uploaded.text
-    invoice = uploaded.json()
-    vop = invoice["vop"]
-    assert (vop["outcome"], vop["requiredApprovals"], vop["blocked"]) == (
-        outcome,
-        approvals,
-        approvals == 0,
-    )
-    assert f"VoP={cli_outcome} requiredApprovals={approvals}" in verified.output
-    assert verified.exit_code == int(approvals == 0), verified.output
-    if purpose is not None:
-        assert saved.id in invoice["duplicateWarning"]["reason"]
-    else:
-        assert "VoP blocked this payout." in verified.output
+    return uploaded.json()
+
+
+def _assert_payout_warning(invoice, tx_hash):
+    assert "/api/invoices/payout:" not in json.dumps(invoice)
+    assert invoice["duplicateWarning"] == {
+        "reason": "Same bank account and amount as an earlier payout made from the command line.",
+        "invoiceUrl": None,
+        "paymentTxHash": tx_hash,
+    }
+
+
+@pytest.mark.parametrize("retry_via", ["cli", "http"])
+def test_definitive_cli_nonpayment_releases_duplicate_history(shared_entrypoints, retry_via):
+    client, _, gateway, fystack, repository = shared_entrypoints
+    fystack.status = WithdrawalStatus.FAILED
+    result = pay(None)
+    assert result.exit_code == 1 and "VoP=Match" in result.output, result.output
+    (failed,) = repository.list()
+    assert failed.batch_id is None and failed.outcome == PayoutState.FAILED
+    assert failed.can_retry() and failed.payment is None
+    assert "submit" not in gateway.calls
+
+    if retry_via == "http":
+        invoice = _upload_qr(client)
+        assert invoice["vop"]["outcome"] == "MATCH"
+        assert not invoice["vop"]["blocked"]
         assert invoice["duplicateWarning"] is None
+        assert repository.list() == [failed]
+        return
+
+    fystack.status = WithdrawalStatus.SUCCESS
+    retried = pay(None)
+    assert retried.exit_code == 0 and "VoP=Match" in retried.output, retried.output
+    (completed,) = [payout for payout in repository.list() if payout.id != failed.id]
+    assert completed.outcome == PayoutState.COMPLETED
+    assert fystack.request_keys == [
+        fystack_withdrawal_key(failed.idempotency_key),
+        fystack_withdrawal_key(completed.idempotency_key),
+    ]
+    assert len(set(fystack.request_keys)) == 2
+    assert gateway.calls.count("submit") == 1
+
+
+@pytest.mark.parametrize(
+    ("phase", "state", "outcome", "submissions"),
+    [
+        ("completed", PayoutState.REMAINDER_RETURNED, PayoutState.COMPLETED, 1),
+        ("in-progress", PayoutState.WITHDRAWAL_REQUESTED, None, 0),
+        ("unknown-stellar", PayoutState.SUBMITTED, None, 1),
+    ],
+    ids=["completed", "in-progress", "unknown-stellar"],
+)
+def test_reserved_cli_intent_resumes_and_blocks_http_upload(
+    shared_entrypoints, monkeypatch, phase, state, outcome, submissions
+):
+    client, _, gateway, fystack, repository = shared_entrypoints
+    if phase == "in-progress":
+        fystack.status = WithdrawalStatus.PENDING_APPROVAL
+    elif phase == "unknown-stellar":
+        monkeypatch.setattr(gateway, "find_transaction", lambda *_, **__: LedgerStatus.NOT_FOUND)
+
+    result = pay(None)
+    assert result.exit_code == 0, result.output
+    (saved,) = repository.list()
+    assert (saved.state, saved.outcome) == (state, outcome)
+    assert saved.batch_id is None and not saved.can_retry()
+
+    repeated = pay(None)
+    assert repeated.exit_code == 0, repeated.output
+    assert f"resuming payout {saved.id}" in repeated.output
+    assert repository.list() == [saved]
     assert fystack.request_keys == [fystack_withdrawal_key(saved.idempotency_key)]
+    assert gateway.calls.count("submit") == submissions
+
+    invoice = _upload_qr(client)
+    assert (invoice["vop"]["outcome"], invoice["vop"]["blocked"]) == ("DUPLICATE_INVOICE", True)
+
+    # A signed or submitted hash is not a payment until Stellar confirms it.
+    similar = _upload_qr(client, _invoice_qr("Later reference"))
+    assert similar["vop"]["outcome"] == "POSSIBLE_DUPLICATE"
+    _assert_payout_warning(similar, PAYMENT_HASH if phase == "completed" else None)
+
+
+def test_standalone_payout_warning_reads_current_payment_hash_from_legacy_record(
+    shared_entrypoints, configured_environment
+):
+    client, _, _, fystack, repository = shared_entrypoints
+    fystack.status = WithdrawalStatus.PENDING_APPROVAL
+    assert pay(None).exit_code == 0
+    (saved,) = repository.list()
+    assert saved.payment is None
+
+    invoice = _upload_qr(client, _invoice_qr("Later reference"))
+    assert invoice["vop"]["outcome"] == "POSSIBLE_DUPLICATE"
+    _assert_payout_warning(invoice, None)
+
+    # A warning already persisted by TASK-53.1 used the same reference but included the ID in its reason.
+    _, db = configured_environment
+    with closing(sqlite3.connect(db)) as conn, conn:
+        legacy = json.dumps(
+            {
+                "invoice_id": f"payout:{saved.id}",
+                "reason": f"Same bank account and amount as earlier payout {saved.id}",
+            }
+        )
+        conn.execute(
+            "UPDATE invoices SET payload = json_set(CAST(payload AS TEXT), "
+            "'$.vop.duplicate_warning', json(?)) WHERE id = ?",
+            (legacy, invoice["id"]),
+        )
+
+    fystack.status = WithdrawalStatus.SUCCESS
+    resumed = pay(None)
+    assert resumed.exit_code == 0, resumed.output
+    assert repository.get(saved.id).outcome == PayoutState.COMPLETED
+    _assert_payout_warning(client.get(f"/api/invoices/{invoice['id']}").json(), PAYMENT_HASH)
+    (listed,) = client.get("/api/invoices").json()
+    _assert_payout_warning(listed, PAYMENT_HASH)
 
 
 @pytest.mark.parametrize("cli_qr", [QR, REENCODED_QR], ids=["same-qr", "reencoded-qr"])
