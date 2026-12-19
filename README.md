@@ -5,7 +5,7 @@ Verification of Payee for stablecoin-to-bank supplier payouts on Stellar.
 ![Countersign: a payout blocked because the bank names a different account holder](docs/media/countersign-demo.gif)
 
 - Live demo · [Landing](https://countersign-vop.fly.dev/) · [Read-only replay](https://countersign-vop.fly.dev/app/)
-- Demo video: added at submission <!-- VIDEO_URL -->
+- [Demo video (2:54)](https://youtu.be/HSEW3YZLIQw)
 - [Pitch deck (PDF, 8 slides)](docs/deck.pdf)
 - [Leer en español](README.es.md)
 
@@ -158,7 +158,7 @@ The Python domain holds verification and payment rules. Application use cases ca
 
 ## Limitations
 
-Live mode targets Stellar testnet and sponsor sandboxes. The payout vault signs with a dedicated Stellar key. Human custody approval and provider processing are asynchronous. When a fresh quote exceeds the approved ceiling, the payout pauses for reapproval. The replay shows recorded decisions without a quote countdown. Images and scanned PDFs without a text layer have no PDF text annotations.
+Live mode targets Stellar testnet and sponsor sandboxes. The payout vault signs with a dedicated Stellar key. Human custody approval and provider processing are asynchronous. When a fresh quote exceeds the approved ceiling, a batch payout pauses for reapproval. A payout started from the command line is cancelled, and the vault returns the USDC to the treasury. The replay shows recorded decisions without a quote countdown. Images and scanned PDFs without a text layer have no PDF text annotations.
 
 ## AI-assisted development
 
