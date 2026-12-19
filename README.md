@@ -35,7 +35,7 @@ For a registered supplier, the bank and account pair must be on file before name
 | No match | Name check fails | Blocked |
 | Details changed | Registered supplier's bank and account pair differs from the registry | Blocked |
 | Duplicate invoice | Same invoice hash or canonical payment identity | Blocked |
-| Possible duplicate | An otherwise payable invoice shares the bank account and amount of an earlier invoice, with changed payment purpose | 2 |
+| Possible duplicate | An otherwise payable invoice shares the bank account and amount of an earlier invoice or command-line payout, with a changed payment purpose | 2 |
 
 ## How it uses Stellar
 
